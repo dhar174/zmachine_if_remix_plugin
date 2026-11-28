@@ -366,13 +366,14 @@ void test("bounded rules through authenticated MCP launch, approve, gossip, offe
   await t.test("#26 A41 hidden-state canary is absent from both ordinary MCP response formats", async () => {
     const actor_id = "remix:distant-guard";
     const field = "world:private_note";
-    const canary = "The concealed test answer is QUARTZ-GULL-749.";
+    const canaries = [[actor_id, "The concealed test answer is QUARTZ-GULL-749."],
+      [npc, "The nearby guard's secret is IVORY-MOTH-451."]] as const;
     const request_id = "request:record-canary";
     const access = { owner_id: owner, session_id: head.session_id, branch_id: head.branch_id };
     const envelope = { ...head, owner_id: owner, version, request_id, intent: "editor",
       input: { kind: "line", text: "Record the private clue." } };
     const stage = take(fixture.service.prepareTurn(access, envelope, { ...head, owner_id: owner, version, request_id,
-      mode: "EDITOR", operations: [{ kind: "remix.assign", entity_id: actor_id, field, value: canary }],
+      mode: "EDITOR", operations: canaries.map(([entity_id, value]) => ({ kind: "remix.assign", entity_id, field, value })),
       declared_effects: [], amendment: null }));
     assert.equal(stage.kind, "prepared");
     const { candidate_id } = stage.handle;
@@ -381,32 +382,46 @@ void test("bounded rules through authenticated MCP launch, approve, gossip, offe
       { candidate_id, source: "approval", reference: grant.grant_id, diff_digest: stage.diff_digest }));
     head = (await read()).head;
 
-    const query = { kind: "fact", entity_id: actor_id, field };
+    const fact = (entity_id: string) => ({ kind: "fact", entity_id, field });
+    const knowledge = { kind: "knowledge", actor_id: npc };
     const exact = z.object({ fact: FactSelection });
-    const explicit = exact.parse(await fixture.call("inspect_session", { ...ref, expected_head: head, query })).fact;
-    assert.equal(explicit.status, "PRESENT");
-    assert.equal(explicit.fact.value, canary);
+    const memories = z.object({ memories: z.array(ContextMemory) });
+    const lookup = (query: object) => fixture.call("inspect_session", { ...ref, expected_head: head, query });
+    for (const [entity, canary] of canaries) {
+      const explicit = exact.parse(await lookup(fact(entity))).fact;
+      assert.equal(explicit.status, "PRESENT");
+      assert.equal(explicit.fact.value, canary);
+    }
+    assert.ok(memories.parse(await lookup(knowledge)).memories.some((memory) =>
+      memory.kind === "belief" && memory.topic === topic));
     const raw = async (name: string, args: object, token?: string) => {
       const response = z.object({ structuredContent: z.unknown(),
         content: z.array(z.object({ type: z.literal("text"), text: z.string() })).length(1),
       }).parse(await fixture.rpc("tools/call", { name, arguments: { ...ref, ...args } }, token));
       assert.deepEqual(JSON.parse(response.content[0]!.text), response.structuredContent);
-      assert.ok(!JSON.stringify(response).includes(canary));
+      const text = JSON.stringify(response);
+      for (const [, canary] of canaries) assert.ok(!text.includes(canary));
+      assert.ok(!text.includes(topic));
     };
     await raw("get_turn_context", { expected_head: head, focus_entity_id: actor_id });
     await mode("/play");
     const inspect = (query: object) => raw("inspect_session", { expected_head: head, query });
-    await raw("get_turn_context", { expected_head: head, focus_entity_id: actor_id });
-    await inspect(query);
-    await inspect({ kind: "facts" });
-    await inspect({ kind: "knowledge", actor_id: npc });
-    await inspect({ kind: "history" });
-    await inspect({ kind: "receipt", generation_id: envelope.generation_id, request_id });
+    for (const [entity] of canaries) {
+      await raw("get_turn_context", { expected_head: head, focus_entity_id: entity });
+      await inspect(fact(entity));
+      assert.deepEqual(exact.parse(await lookup(fact(entity))).fact, { status: "UNRESOLVED" });
+    }
+    for (const kind of ["facts", "rules", "offers", "history"]) await inspect({ kind });
+    await inspect({ kind: "rule", rule_id: rule.id });
+    await inspect(knowledge);
+    const ownerReceipt = { generation_id: envelope.generation_id, request_id };
+    const claims = speech.grounded_claims?.slice(0, 1);
+    assert.ok(claims?.length);
+    await inspect({ kind: "receipt", ...ownerReceipt });
+    await inspect({ kind: "narration", ...ownerReceipt, claims });
+    await inspect({ kind: "narration", ...id, claims });
     await raw("get_turn_context", { expected_head: head }, "other");
-    const ordinary = exact.parse(await fixture.call("inspect_session", { ...ref, query })).fact;
-    assert.deepEqual(ordinary, { status: "UNRESOLVED" });
-    const memories = z.object({ memories: z.array(ContextMemory) });
-    assert.deepEqual(memories.parse(await fixture.call("inspect_session", { ...ref, query: { kind: "knowledge", actor_id: npc } })).memories, []);
+    assert.deepEqual(memories.parse(await lookup(knowledge)).memories, []);
   });
 });
 
@@ -446,7 +461,9 @@ void test("#26 binds fixture reads to the head and flags unsupported narration",
   const before = fixtureRows(database);
 
   await t.test("stale and current heads", async () => {
-    assert.equal(outcome.parse(await fixture.call("get_turn_context", { ...ref, expected_head: opening.head })).status, "STALE_REVISION");
+    const stale = z.object({ status: z.literal("STALE_REVISION"), why: ReadExplanation }).parse(
+      await fixture.call("get_turn_context", { ...ref, expected_head: opening.head }));
+    assert.deepEqual(stale.why, { code: "stale_revision", rule_ids: [], capability_ids: [], evidence_ids: [] });
     const fresh = await fixture.call("get_turn_context", { ...ref, expected_head: current.head });
     assert.deepEqual(context.parse(fresh).context.retrieval?.scene,
       { id: "remix:room", owner: "remix" });
@@ -458,12 +475,16 @@ void test("#26 binds fixture reads to the head and flags unsupported narration",
     assert.ok(evidence_id);
     const query = {
       kind: "narration", generation_id: committed.generation_id, request_id: committed.request_id,
-      claims: [{ evidence_id, claim: { kind: "overlay.connect", connection: "remix:invented-exit",
-        from: "remix:room", to: "remix:invented-vault" } }],
+      claims: [
+        { evidence_id, claim: { kind: "overlay.connect", connection: "remix:invented-exit",
+          from: "remix:room", to: "remix:invented-vault" } },
+        { evidence_id, claim: { kind: "overlay.create", entity: "remix:imagined-key", entity_kind: "item", label: "Imagined key" } },
+        { evidence_id, claim: { kind: "promise", actor_id: "remix:player", text: "I guarantee safe passage." } },
+      ],
     };
     const readback = z.object({ narration: NarrationCheck }).parse(await fixture.call("inspect_session", { ...ref, expected_head: current.head, query }));
     assert.equal(readback.narration.status, "FALLBACK");
-    assert.deepEqual(readback.narration.defects, [{ index: 0, code: "UNSUPPORTED_CLAIM" }]);
+    assert.deepEqual(readback.narration.defects, [0, 1, 2].map((index) => ({ index, code: "UNSUPPORTED_CLAIM" })));
     assert.deepEqual(readback.narration.fallback.native_output, committed.native_output);
     assert.ok(committed.grounded_claims?.length);
     const correct = { ...query, claims: committed.grounded_claims };
@@ -480,7 +501,16 @@ void test("#26 binds fixture reads to the head and flags unsupported narration",
   assert.deepEqual(fixtureRows(database), before);
 
   await t.test("restore displaces the previous retrieval and preserves an exact historical receipt", async () => {
-    const restore = { version, target: { ...current.head, request_id: "request:undo-grounded-look" }, save_id };
+    const recorded = await fixture.record(current.head, "request:compiler-head", "assignment", "Name the room Revision Check.");
+    const compilerArgs = { ...ref, request_id: recorded.target.request_id, source_ref: recorded.action.source_ref };
+    assert.equal(outcome.parse(await fixture.call("get_turn_context", { ...compilerArgs, expected_head: opening.head })).status,
+      "STALE_REVISION");
+    assert.deepEqual(z.object({ compiler: compilerView }).parse(
+      await fixture.call("get_turn_context", { ...compilerArgs, expected_head: current.head })).compiler, recorded.compiler);
+    const editorCommit = await commitFixtureEdit(fixture, current.head, "request:displaced-editor", "assignment",
+      "Name the room After the Look.", assignment("presentation:label", "After the Look."));
+    const afterEdit = await read();
+    const restore = { version, target: { ...afterEdit.head, request_id: "request:undo-grounded-look" }, save_id };
     await reviewRestore(fixture, restore);
     assert.equal(outcome.parse(await fixture.call("restore_session", restore)).status, "RESTORED");
     const restored = await read();
@@ -493,6 +523,24 @@ void test("#26 binds fixture reads to the head and flags unsupported narration",
       kind: "receipt", generation_id: committed.generation_id, request_id: committed.request_id } });
     assert.deepEqual(inspection.parse(past).receipts, [committed]);
     assert.equal(z.object({ receipt_on_active_lineage: z.boolean() }).parse(past).receipt_on_active_lineage, false);
+    const historical = { generation_id: committed.generation_id, request_id: committed.request_id };
+    const ownerReceipt = { generation_id: editorCommit.target.generation_id, request_id: editorCommit.target.request_id };
+    const inspect = (query: object) => fixture.call("inspect_session", { ...ref, expected_head: restored.head, query });
+    const claims = committed.grounded_claims;
+    assert.ok(claims?.length);
+    const narration = z.object({ narration: NarrationCheck, receipt_on_active_lineage: z.boolean().optional() });
+    const displaced = narration.parse(await inspect({ kind: "narration", ...historical, claims }));
+    assert.equal(displaced.narration.status, "GROUNDED");
+    assert.equal(displaced.receipt_on_active_lineage, false);
+    const readOwner = () => inspect({ kind: "receipt", ...ownerReceipt }).then((value) => inspection.parse(value).receipts[0]);
+    assert.deepEqual((await readOwner())?.event_ids, []);
+    const checkOwner = () => inspect({ kind: "narration", ...ownerReceipt, claims }).then((value) => narration.parse(value));
+    const publicOwner = await checkOwner();
+    assert.equal(publicOwner.narration.status, "UNRESOLVED");
+    assert.equal(publicOwner.receipt_on_active_lineage, undefined);
+    assert.equal((await fixture.post("/fixture-mode", { ...restored.head, request_id: "request:history-editor", command: "/edit" })).status, 200);
+    assert.ok((await readOwner())?.event_ids.length);
+    assert.deepEqual(await checkOwner(), publicOwner);
   });
 });
 
@@ -508,20 +556,50 @@ void test("#26 reads the seeded native projection without taking a turn", async 
   assert.equal(current.retrieval?.scene?.owner, "native");
   assert.equal(current.retrieval?.scene?.id, current.native?.projection?.room.id);
   assert.ok(current.retrieval?.capability_ids.includes("capability:z5-line"));
+  const keys = current.retrieval?.facts.map(({ entity_id, field }) => canonicalJson([entity_id, field])) ?? [];
+  assert.ok(keys.length && new Set(keys).size === keys.length);
+  assert.ok(current.retrieval?.facts.every(({ entity_id }) => entity_id.startsWith("native:")));
   const database = join(directory, "fixture.sqlite");
   const before = fixtureRows(database);
-  const fact = async (entity_id: string) => z.object({ fact: FactSelection }).parse(await fixture.call("inspect_session", {
-    ...ref, expected_head: current.head, query: { kind: "fact", entity_id, field: "inventory:held" },
+  const fact = async (entity_id: string, field = "inventory:held", expected_head = current.head) => z.object({ fact: FactSelection }).parse(
+    await fixture.call("inspect_session", { ...ref, expected_head, query: { kind: "fact", entity_id, field },
   })).fact;
   assert.equal((await fact("native:object-30")).status, "ABSENT");
   assert.deepEqual(await fact("native:object-9999"), { status: "UNRESOLVED" });
+  assert.deepEqual(await fact("native:object-30", "world:private_note"), { status: "UNRESOLVED" });
+  const wrongBoundary = await fixture.call("prepare_turn", { version, target: { ...current.head, request_id: "request:wrong-grounded-boundary" },
+    action: { kind: "play", input: { kind: "character", value: "q" } } });
+  assert.deepEqual(z.object({ status: z.literal("CAPABILITY_MISSING"), why: ReadExplanation }).parse(wrongBoundary).why,
+    { code: "input_boundary", rule_ids: [], capability_ids: ["capability:z5-character"], evidence_ids: [] });
   assert.deepEqual(fixtureRows(database), before);
 
   const { result } = await commitFixtureInput(fixture, current.head, "request:grounded-inventory", { kind: "line", text: "inventory" });
-  assert.equal(receipt.parse(result).receipt.time_cost, 1);
+  const committed = receipt.parse(result).receipt;
+  assert.equal(committed.time_cost, 1);
+  assert.equal(committed.native_output.join(""), "You're carrying nothing.\n[F06:turn=2]\n\n>");
   const after = context.parse(await fixture.call("get_turn_context", ref)).context;
   assert.equal(after.clocks?.native, (current.clocks?.native ?? 0) + 1);
   assert.equal(after.clocks?.overlay, current.clocks?.overlay);
+  const receiptId = { request_id: committed.request_id, generation_id: committed.generation_id };
+  const inspect = (query: object) => fixture.call("inspect_session", { ...ref, expected_head: after.head, query });
+  assert.deepEqual(inspection.parse(await inspect({ kind: "receipt", ...receiptId })).receipts, [committed]);
+  assert.ok(committed.grounded_claims?.length === 1);
+  assert.deepEqual(committed.grounded_claims[0]?.claim, { kind: "outcome", result: "success" });
+  const check = async (claims: unknown) => z.object({ narration: NarrationCheck }).parse(
+    await inspect({ kind: "narration", ...receiptId, claims })).narration;
+  const grounded = await check(committed.grounded_claims);
+  const fallback = await check([{ ...committed.grounded_claims[0], claim: { kind: "outcome", result: "failure" } }]);
+  assert.equal(grounded.status, "GROUNDED");
+  assert.equal(fallback.status, "FALLBACK");
+  for (const result of [grounded, fallback]) {
+    assert.deepEqual(result.fallback.native_output.map((text) => Buffer.from(text)), committed.native_output.map((text) => Buffer.from(text)));
+  }
+
+  const taken = await commitFixtureInput(fixture, after.head, "request:grounded-held", { kind: "line", text: "take native:object-30" });
+  assert.equal(receipt.parse(taken.result).receipt.in_fiction_result, "success");
+  const held = await fact("native:object-30", "inventory:held", context.parse(await fixture.call("get_turn_context", ref)).context.head);
+  assert.equal(held.status, "PRESENT");
+  assert.equal(held.fact.value, true);
 });
 
 async function commitFixtureInput(fixture: Awaited<ReturnType<typeof harness>>, head: Context["head"], request_id: string,
@@ -578,8 +656,10 @@ void test("#25 crosses the pedestal with a frozen native checkpoint and an autho
     receipt.parse(await fixture.call("commit_turn", { ...request, ...(candidate ?? await stage(request)) })).receipt;
   const reject = async (action: unknown, status = "CAPABILITY_MISSING") => {
     const original = image();
-    assert.equal(outcome.parse(await fixture.call("prepare_turn", await args(action))).status, status);
+    const result = await fixture.call("prepare_turn", await args(action));
+    assert.equal(outcome.parse(result).status, status);
     assert.deepEqual(image(), original);
+    return result;
   };
   const line = (text: string) => ({ kind: "play", input: { kind: "line", text } });
   const anchor_id = "anchor:fixture-pedestal";
@@ -622,7 +702,9 @@ void test("#25 crosses the pedestal with a frozen native checkpoint and an autho
   const protectedAuthor = await args(authorAction);
   const switchForPreview = await fixture.post("/fixture-mode", { ...protectedAuthor.target, command: "/edit" });
   assert.equal(switchForPreview.status, 200, await switchForPreview.text());
-  await reject(authorAction, "POLICY_CONFLICT");
+  const deniedPassage = z.object({ why: ReadExplanation }).parse(await reject(authorAction, "POLICY_CONFLICT")).why;
+  assert.deepEqual(deniedPassage.rule_ids, ["rule:" + canonicalDigest(["rule", "rule:protect-vault-passage"])]);
+  assert.equal(deniedPassage.code, "matching_deny");
   const clearProtection = { version, target: { ...(await read()).head, request_id: "request:restore-before-protection" }, save_id: unregistered };
   await reviewRestore(fixture, clearProtection);
   assert.equal(outcome.parse(await fixture.call("restore_session", clearProtection)).status, "RESTORED");
@@ -693,7 +775,8 @@ void test("#25 crosses the pedestal with a frozen native checkpoint and an autho
   assert.ok(paused.operations.includes("overlay.speech"));
   assert.ok(!paused.operations.includes("play") && !paused.operations.includes("rule.install"));
   assert.deepEqual(image().native, before.native);
-  await reject(line("look"));
+  const pausedInput = z.object({ why: ReadExplanation }).parse(await reject(line("look"))).why;
+  assert.deepEqual(pausedInput, { code: "native_paused", rule_ids: [], capability_ids: ["capability:z5-line"], evidence_ids: [] });
   await reject(line("take Listening Alcove"));
   await reject({ kind: "mixed" }, "NEEDS_CLARIFICATION");
   const raw = await args(line("generate a shortcut"));
@@ -1983,7 +2066,7 @@ void test("all eight MCP tools use scoped loopback access, exact browser approva
       [assignment("presentation:inscription", "Different")]);
     assert.equal(outcome.parse(blocked.result).status, "POLICY_CONFLICT");
     const why = z.object({ why: ReadExplanation }).parse(blocked.result).why;
-    assert.ok(why.code && !JSON.stringify(why).includes("Change the inscription"));
+    assert.deepEqual(why, { code: "policy_conflict", rule_ids: played.retrieval?.protections, capability_ids: [], evidence_ids: [] });
     assert.deepEqual(context.parse(await call("get_turn_context", ref)).context, played);
 
     const amendment = await edit(played, "request:amendment", "amendment", "Replace inscription protection with label protection.",

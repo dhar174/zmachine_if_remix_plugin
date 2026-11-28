@@ -3,6 +3,7 @@ import { canonicalDigest, canonicalJson } from "../contracts.ts";
 import type { DurableReceipt, TurnImage } from "../turn/contracts.ts";
 import { worldView } from "../world/model.ts";
 import { worldNoteProof } from "../world/projection.ts";
+import { maxGroundedClaims } from "./read-contracts.ts";
 import type { inspectionQuery, GroundedClaim, NarrationCheck } from "./read-contracts.ts";
 import type { receiptView } from "./session-contracts.ts";
 
@@ -17,7 +18,8 @@ export function groundedReceipt(record: DurableReceipt, transition: { image: Tur
   const notes = world && view ? receipt.narration_facts.flatMap((text) => worldNoteProof(text, world, receipt.revision, view) ?? []) : [];
   const evidence_id = "receipt:" + canonicalDigest([receipt.session_id, receipt.branch_id, receipt.generation_id, receipt.request_id]);
   const outcome: Claim = { evidence_id, claim: { kind: "outcome", result: receipt.in_fiction_result } };
-  const claims = [outcome, ...notes].slice(0, 32);
+  const distinct = new Map(notes.map((note) => [canonicalJson(note), note]));
+  const claims = [outcome, ...distinct.values()].slice(0, maxGroundedClaims);
   return { claims, notes: notes.map(({ claim }) => canonicalJson(claim)) };
 }
 

@@ -3,6 +3,7 @@ import { RequestIdentity } from "../contracts.ts";
 import { WorldNote } from "../world/projection.ts";
 
 export const contextLimits = Object.freeze({ bytes: 16 * 1024, facts: 32, memories: 16, recent: 10, recentEvents: 32, protections: 128 });
+export const maxGroundedClaims = 33; // Up to 32 world effects and one receipt outcome.
 const version = z.literal("1.0.0");
 const id = z.string().min(1).max(256);
 const field = z.string().min(1).max(256);
@@ -49,7 +50,7 @@ export const GroundedClaim = z.strictObject({ evidence_id: id, claim: supportedC
 export const NarrationCheck = z.strictObject({
   status: z.enum(["GROUNDED", "FALLBACK", "UNRESOLVED"]),
   defects: z.array(z.strictObject({ index: z.int().nonnegative(), code: z.literal("UNSUPPORTED_CLAIM") })).max(16),
-  fallback: z.strictObject({ summary: z.string(), native_output: z.array(z.string()), claims: z.array(GroundedClaim).max(32) }),
+  fallback: z.strictObject({ summary: z.string(), native_output: z.array(z.string()), claims: z.array(GroundedClaim).max(maxGroundedClaims) }),
 });
 
 export const inspectionQuery = z.discriminatedUnion("kind", [

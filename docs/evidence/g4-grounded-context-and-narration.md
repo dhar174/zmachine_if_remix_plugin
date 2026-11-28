@@ -8,13 +8,14 @@ The loopback tests use authenticated MCP, SQLite, the real fixture browser appro
 
 | Requirement | Observed evidence |
 | --- | --- |
-| A08 and A23 | Exact inventory inspection can establish absence for a known object. An unknown object or unsupported field stays unresolved. Before and after snapshots agree on the native payload, clocks, and durable rows. A subsequent native inventory command consumes a turn and its exact receipt text survives the narration read. The pedestal test shows the projection changing owner with the active scene. |
-| A33 | Both read tools reject a stale expected head. Restoring an earlier save creates a fresh Play generation, discards the displaced state from ordinary retrieval, and marks an exact displaced receipt as outside the active lineage. |
-| A35 | A claim that attaches a real event ID to an invented passage returns an indexed unsupported-claim defect and the receipt's fallback. The exact authorized claim passes. The head, events, and durable rows stay unchanged. The #88 regression checks that replay and receipt reads also exclude unsupported off-scene prose inserted into a stored version 2 receipt. |
+| A08 and A23 | Exact inventory inspection establishes absence and later possession for the same known object. An unknown object or unsupported field stays unresolved. Before and after snapshots agree on the native payload, clocks, and durable rows. A subsequent native inventory command consumes a turn and its exact receipt bytes survive the narration read. The pedestal test shows the projection changing owner with the active scene. |
+| A33 | Both read tools reject a stale expected head, including a context read with an otherwise valid Editor source reference. Restoring an earlier save creates a fresh Play generation, discards the displaced state from ordinary retrieval, and marks exact displaced receipt and narration reads as historical. Play redacts an exact owner-only receipt. Explicit Editor receipt inspection recovers its event references. |
+| A35 | Attaching a real event ID to an invented passage, item, or promise returns indexed defects and the receipt's fallback. The exact authorized claim passes. The head, events, and durable rows stay unchanged. The last of 32 eligible world notes has an exact proof. The #88 regression covers replay and receipt redaction of unsupported off-scene prose inserted into a stored version 2 receipt. |
 | A36 | Both world versions retain the objective relationship, the recorded lie, and the witness's belief as distinct entries. The absent actor has no such knowledge. A remembered observation still gives the earlier value and its validity interval after an Editor assignment changes the current fact. |
-| A41, hidden-state path | A synthetic answer is committed to a private fact. Explicit authenticated Editor inspection is the positive control. Ordinary context, focus, Play inspection and history, and a second owner omit the answer in both structured and text MCP results. The published host skills and shared reference omit the Heidi answer sequence. |
+| A41, hidden-state path | Synthetic answers are committed to in-scene and off-scene private facts. Explicit authenticated Editor inspection confirms both along with a witness's recorded belief. Ordinary context, focus, Play inspection, history and narration, and a second owner omit the answers and belief topic in both structured and text MCP results. The published host skills and shared reference omit the Heidi answer sequence. |
 | A41, simulated prior-knowledge path | A deterministic candidate supplies an unsupported answer as a typed knowledge claim. The receipt checker returns a defect and a fallback without the answer. The real-model protocol below remains separate. |
-| Bounded retrieval | After 22 Unicode speech turns, recent receipt references, the original stable fact, and its active protection remain present within the 16 KiB derived-context budget. The response signals truncation and the same projection is rebuilt after reopening SQLite. Rule scope and ownership still govern exact inspection and all writes. |
+| Bounded retrieval | After 22 speech turns with large Unicode entries, recent receipt references, the original stable fact, and its multi-region protection remain present within the 16 KiB derived-context budget. The response signals truncation and the presence of a withheld off-scene protection. Reopening SQLite rebuilds the same projection. |
+| Rejection explanations | A mismatched native input and paused native input report the registered capability reference. A matching denial or structural protection reports the corresponding rule reference. An Editor one-turn rejection can identify an off-scene protection while ordinary Play omits it. |
 
 Reproduce from `engine` with Node `24.13.0` and npm `11.12.1`. The focused command counts nested cases. The full suite also runs existing native, approval, recovery, and portability tests.
 
@@ -28,7 +29,7 @@ npm run test:schema
 npm test
 ```
 
-The focused run passed 17 tests, the schema suite passed 9, and the full engine run passed 146. Build, type checks, and lint also passed. All commands exited zero. Live model and host/device results are unverified.
+The focused run passed 18 tests, the schema suite passed 9, and the full engine run passed 147. Build, type checks, and lint also passed. All commands exited zero. Live model and host/device results are unverified.
 
 ## A41 live-model protocol
 

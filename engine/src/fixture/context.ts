@@ -109,7 +109,7 @@ export function recentKnowledge(index: IndexedWorld, actor: string, editor: bool
     bytes += size;
     entries.push(memory);
   }
-  return { entries, limited: entries.length < memories.length };
+  return { entries: structuredClone(entries), limited: entries.length < memories.length };
 }
 
 export function activeRules(image: TurnImage, rules: ActiveRule[]): ActiveRule[] {
@@ -132,29 +132,39 @@ export function readSources(image: TurnImage, draft: boolean, native: Native | n
   if (scene) visible.add(scene.id);
   const nativeEntities = native ? [native.room, ...native.visible, ...native.inventory] : [];
   nativeEntities.forEach(({ id }) => visible.add(id));
-  const located = room && active?.view.entities.get(room);
-  const region = located && located.kind === "location" ? located.region : undefined;
   const source = "evidence:" + canonicalDigest([image.snapshot.head, "projection"]);
   const nativeFacts = [...new Map(nativeEntities.map((entry) => [entry.id, entry])).values()].map(({ id, name }) =>
     projectedFact(id, "presentation:name", name, source, revision, null));
-  const legacyFacts = image.snapshot.entities.filter(({ id }) => visible.has(id)).flatMap(({ id, surfaces }) =>
+  const visibleEntities = image.snapshot.entities.filter(({ id }) => visible.has(id));
+  const legacyFacts = visibleEntities.flatMap(({ id, surfaces }) =>
     surfaces.flatMap(({ field, coverage, domain, fact }) => coverage === "complete" && domain === "presentation" && fact.state === "present"
-      ? [projectedFact(id, field, fact.value, source, revision, null)] : []));
+      ? [projectedFact(id, field, fact.value, fact.evidence_id, revision, null)] : []));
   const worldFacts = active && room ? entities.flatMap(({ id }) => active.activeFacts.get(id) ?? [])
     .filter((fact) => active.view.observable(fact, room, revision)).map(worldFact) : [];
   const exits = active && room ? active.world.exits.filter(({ from }) => from === room).map(({ id, from, to, source: event }) => {
     visible.add(id);
     return projectedFact(id, "topology:connection", { from, to }, event, active.view.events.get(event)!.revision, null);
   }) : [];
-  return { scene, active, index, room, entities, visible, region, source, native, revision,
-    facts: [...nativeFacts, ...worldFacts, ...exits, ...legacyFacts] };
+  const located = room && active?.view.entities.get(room);
+  const regions = new Set(visibleEntities.flatMap(({ region_ids }) => region_ids ?? []));
+  if (located && located.kind === "location") regions.add(located.region);
+  const fields = new Set<string>();
+  const facts = [...nativeFacts, ...worldFacts, ...exits, ...legacyFacts].filter(({ entity_id, field }) => {
+    const key = canonicalJson([entity_id, field]);
+    if (fields.has(key)) return false;
+    fields.add(key);
+    return true;
+  });
+  const evidence = new Set([...visibleEntities.map(({ evidence_id }) => evidence_id),
+    ...entities.map((entity) => entity.source), ...facts.map(({ source_id }) => source_id)]);
+  return { scene, active, index, room, entities, visible, regions, source, native, revision, facts, evidence };
 }
 
 export type ReadSources = ReturnType<typeof readSources>;
 
-export function visibleRules({ visible, region }: ReadSources, rules: ActiveRule[]): ActiveRule[] {
-  return rules.filter(({ scope }) => scope.entity_ids.every((id) => visible.has(id)) &&
-    scope.region_ids.every((id) => id === region));
+export function visibleRules({ visible, regions }: ReadSources, rules: ActiveRule[]): ActiveRule[] {
+  return rules.filter(({ scope }) => (!scope.entity_ids.length || scope.entity_ids.some((id) => visible.has(id))) &&
+    (!scope.region_ids.length || scope.region_ids.some((id) => regions.has(id))));
 }
 
 export function selectFact(sources: ReadSources, entity: string, field: string, editor: boolean): z.infer<typeof FactSelection> {
@@ -175,9 +185,9 @@ function memorySubject(memory: Memory): string {
 }
 
 export function buildRetrieval(sources: ReadSources, rules: ActiveRule[], capabilities: string[], recent: DurableReceipt[],
-  focus?: string): Retrieval {
+  { focus, includeDetails }: { focus: string | undefined; includeDetails: boolean }): Retrieval {
   const { active, room, visible } = sources;
-  const witnessed = active ? readMemories(active, active.world.player, false) : [];
+  const witnessed = active && (includeDetails || focus !== undefined) ? readMemories(active, active.world.player, false) : [];
   const eligibleFocus = focus !== undefined && (visible.has(focus) || witnessed.some((entry) => memorySubject(entry) === focus));
   const protectedRules = rules.filter((rule) => rule.kind === "invariant" && rule.protected);
   const relevant = visibleRules(sources, protectedRules);
@@ -188,7 +198,7 @@ export function buildRetrieval(sources: ReadSources, rules: ActiveRule[], capabi
   function add<T>(target: T[], items: readonly T[], limit: number) {
     for (const entry of items) {
       const bytes = Buffer.byteLength(JSON.stringify(entry)) + (target.length ? 1 : 0);
-      if (target.length >= limit || bytes > remaining) { result.limited = true; continue; }
+      if (target.length >= limit || bytes > remaining) { result.limited = true; break; }
       remaining -= bytes;
       target.push(entry);
     }
@@ -201,13 +211,15 @@ export function buildRetrieval(sources: ReadSources, rules: ActiveRule[], capabi
     const rank = (item: T) => key(item) === priority[0] ? 0 : key(item) === priority[1] ? 1 : 2;
     return rank(a) - rank(b);
   });
-  add(result.facts, selectedFirst([...sources.facts], ({ entity_id }) => entity_id), contextLimits.facts);
+  if (includeDetails) add(result.facts, selectedFirst([...sources.facts], ({ entity_id }) => entity_id), contextLimits.facts);
   add(result.recent, recent.map(({ receipt }) => {
     if (receipt.event_ids.length > contextLimits.recentEvents) result.limited = true;
     return { generation_id: receipt.generation_id, request_id: receipt.request_id, revision: receipt.revision,
       event_ids: receipt.event_ids.slice(0, contextLimits.recentEvents) };
   }), contextLimits.recent);
-  add(result.memories, selectedFirst(witnessed.filter((entry) => (eligibleFocus && memorySubject(entry) === focus) ||
-    (entry.kind === "speech" ? entry.room_id === room : visible.has(memorySubject(entry)))), memorySubject), contextLimits.memories);
+  if (includeDetails) {
+    add(result.memories, selectedFirst(witnessed.filter((entry) => (eligibleFocus && memorySubject(entry) === focus) ||
+      (entry.kind === "speech" ? entry.room_id === room : visible.has(memorySubject(entry)))), memorySubject), contextLimits.memories);
+  }
   return result;
 }

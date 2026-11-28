@@ -4,7 +4,7 @@ import { CompilationInput, CompilationProposal, ModelInterpretation } from "../p
 import { startupRecord } from "../native/checkpoint.ts";
 import { Offer, OfferAccept, RuleDefinition, RuleStep } from "../world/rule-contracts.ts";
 import { BridgeAction, BridgeReceipt, BridgeScene, pedestalAnchor } from "../turn/bridge-contracts.ts";
-import { ContextRetrieval, GroundedClaim, ReadExplanation } from "./read-contracts.ts";
+import { ContextRetrieval, GroundedClaim, maxGroundedClaims, ReadExplanation } from "./read-contracts.ts";
 
 const version = z.literal("1.0.0");
 export const opaque = (prefix: string) => z.string().regex(new RegExp("^" + prefix + ":[0-9a-f-]{36}$", "u"));
@@ -77,7 +77,7 @@ export const receiptView = z.strictObject({
   native_output: z.array(z.string()), event_ids: z.array(z.string()), narration_facts: z.array(z.string()),
   time_cost: z.int().nonnegative(), in_fiction_result: z.enum(["success", "failure"]), warnings: z.array(z.string()),
   rule_ids: z.array(z.string()), capability_ids: z.array(z.string()),
-  grounded_claims: z.array(GroundedClaim).max(32).optional(), why: ReadExplanation.optional(),
+  grounded_claims: z.array(GroundedClaim).max(maxGroundedClaims).optional(), why: ReadExplanation.optional(),
   behavior_steps: z.array(RuleStep).max(32).optional(),
   bridge: BridgeReceipt.optional(),
 });

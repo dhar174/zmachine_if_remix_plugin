@@ -11,7 +11,7 @@ import { contextLimits } from "../fixture/read-contracts.ts";
 import type { ContextMemory, FactSelection, inspectionQuery, NarrationCheck } from "../fixture/read-contracts.ts";
 import { OfferAccept } from "../world/rule-contracts.ts";
 import { offerEligible } from "../world/rule-state.ts";
-import { heidiStory, isNativeStory, nativePayload, validateStoryBytes } from "../native/checkpoint.ts";
+import { heidiStory, isNativeStory, nativePayload, nativeStory, validateStoryBytes } from "../native/checkpoint.ts";
 import { createNativeFixtureExecutor, nativeContext, openNativeFixture } from "../native/executor.ts";
 import { coveredInput } from "../native/profiles.ts";
 import { compileDirective, selectDirectiveSubset } from "../policy/directive-compiler.ts";
@@ -19,7 +19,7 @@ import type { CompilationProposal, ModelInterpretation, SupportedSubsetSelection
 import { Authority } from "../auth/authority.ts";
 import type { Permit } from "../auth/authority.ts";
 import { CandidateHandle, HeadExpectation, RequestIdentity, TurnEnvelope as CoreTurnEnvelope, canonicalDigest, canonicalJson } from "../contracts.ts";
-import type { Result } from "../ports.ts";
+import type { Failure, Result } from "../ports.ts";
 import { CompilationInput } from "../policy/directive-contracts.ts";
 import { ResolverProposal } from "../policy/resolver-contracts.ts";
 import type { EffectPlan, Resolution, ResolverSnapshot } from "../policy/resolver-contracts.ts";
@@ -47,7 +47,12 @@ type InspectionQuery = z.infer<typeof inspectionQuery>;
 type FixtureInspection = { context: z.infer<typeof fixtureContext>; receipts: z.infer<typeof receiptView>[];
   receipt_on_active_lineage?: boolean; fact?: z.infer<typeof FactSelection>; rule?: z.infer<typeof fixtureContext>["rules"][number];
   memories?: z.infer<typeof ContextMemory>[]; narration?: z.infer<typeof NarrationCheck> };
-const nativePaused = () => failure("CAPABILITY_MISSING", "Native input is paused in the extension. Use the pedestal passage to return.");
+const fixtureCapability = "capability:fixture";
+const nativeInputCapability = (kind: "line" | "character") => "capability:z5-" + kind;
+const missingCapability = (message: string, code: string, capability: string) =>
+  withWhy(failure("CAPABILITY_MISSING", message), { code, rule_ids: [], capability_ids: [capability], evidence_ids: [] });
+const nativePaused = (kind: "line" | "character") => missingCapability(
+  "Native input is paused in the extension. Use the pedestal passage to return.", "native_paused", nativeInputCapability(kind));
 type Head = ReturnType<typeof expected>;
 type Prepared = { kind: "prepared"; handle: CandidateHandle; diff: string; diff_digest: string };
 type Preparation = Prepared | { kind: "committed"; record: DurableReceipt } |
@@ -55,6 +60,10 @@ type Preparation = Prepared | { kind: "committed"; record: DurableReceipt } |
 type Work = { image: TurnImage; stage: Stage; plan: EffectPlan; claim: string; draft: boolean; permit: Permit | undefined };
 type Commit = Result<DurableReceipt>;
 type BrowserOperations = Pick<Authority, "display" | "confirm" | "control" | "issueLease" | "revokeCandidate" | "revokeLease">;
+
+function withWhy({ error }: Extract<Result<never>, { ok: false }>, why: NonNullable<Failure["why"]>): Extract<Result<never>, { ok: false }> {
+  return { ok: false, error: { ...error, why } };
+}
 
 function expected(item: HeadExpectation): HeadExpectation {
   const { owner_id, session_id, branch_id, generation_id, expected_revision, expected_policy_revision } = item;
@@ -346,6 +355,14 @@ readonly fixtureProfile: FixtureProfile;
     return this.store.fixtureReceipts(checkpoint, limit, playerOnly).filter(({ receipt }) => branchKey(receipt) === branchKey(access));
   }
 
+  private fixtureSources(image: TurnImage, draft: boolean) {
+    const { checkpoint } = image;
+    const inside = checkpoint.bridge?.owner === "remix";
+    const native = isNativeStory(checkpoint.story_sha256) ? nativeContext(image, draft || inside) : undefined;
+    const sources = readSources(image, draft, native?.projection ?? null, this.contextIndex.read(image));
+    return { native, sources };
+  }
+
   private projectFixture(access: Access, options: FixtureRead, requestId?: string, purpose?: InspectionQuery["kind"]) {
     const base = this.fixtureBase(access);
     if (!base) return invalid();
@@ -360,18 +377,18 @@ readonly fixtureProfile: FixtureProfile;
     const inside = bridge?.owner === "remix";
     const anchorReady = !draft && (inside || atPedestal(image));
     const pending = draft || inside ? null : checkpoint.native_state.pending_input.kind;
-    const native = isNativeStory(checkpoint.story_sha256) ? nativeContext(image, draft || inside) : undefined;
-    const sources = readSources(image, draft, native?.projection ?? null, this.contextIndex.read(image));
+    const { native, sources } = this.fixtureSources(image, draft);
     const world = sources.active?.world;
     const projection = sources.active?.view;
     const editor = mode.value.mode === "EDITOR";
     const allRules = activeRules(image, this.fixtureRules(image));
     const rules = editor && purpose === "rules" ? allRules : visibleRules(sources, allRules);
     const capabilities = pending === "line" || pending === "character"
-      ? [native ? "capability:z5-" + pending : "capability:fixture"] : [];
+      ? [native ? nativeInputCapability(pending) : fixtureCapability] : [];
     if (anchorReady) capabilities.push(pedestalCapability);
     const recent = draft || purpose ? [] : this.fixtureHistory(access, checkpoint.checkpoint_id, contextLimits.recent + 1, true);
-    const retrieval = buildRetrieval(sources, allRules, capabilities, recent, options.focus_entity_id);
+    const retrieval = buildRetrieval(sources, allRules, capabilities, recent,
+      { focus: options.focus_entity_id, includeDetails: !purpose || purpose === "facts" });
 
     const facts = image.snapshot.entities.filter(({ id }) => sources.visible.has(id) || (!inside && id === fixtureRoom))
       .flatMap(({ id: entity_id, surfaces }) => surfaces.flatMap(({ field, coverage, domain, fact }) =>
@@ -533,16 +550,19 @@ readonly fixtureProfile: FixtureProfile;
       if (action.kind === "play") {
         if (prior?.receipt) return ok({ kind: "committed", record: prior.receipt });
         if (base.draft) return failure("NEEDS_APPROVAL", "Approve the initial directive before Play.");
-        if (base.image.checkpoint.bridge?.owner === "remix") return nativePaused();
         const input = action.input;
         if (canonicalDigest(base.image.snapshot.head) !== canonicalDigest(expected(envelope))) return stale();
+        if (base.image.checkpoint.bridge?.owner === "remix") return nativePaused(input.kind);
+        const native = isNativeStory(base.image.checkpoint.story_sha256);
+        const capability = native ? nativeInputCapability(input.kind) : fixtureCapability;
         const pending = base.image.checkpoint.native_state.pending_input.kind;
-        if (input.kind !== pending) return failure("CAPABILITY_MISSING", "Fixture input does not match the pending boundary.");
+        if (input.kind !== pending) return missingCapability("Fixture input does not match the pending boundary.", "input_boundary", capability);
         const operation = input.kind === "line" ? { kind: "native.line", text: input.text } :
           { kind: "native.character", value: input.value };
-        const declared = isNativeStory(base.image.checkpoint.story_sha256)
+        const declared = native
           ? coveredInput(base.image.checkpoint.story_sha256, nativePayload.parse(base.image.native).checkpoint, input) : ok([fixtureNativeWrite]);
-        if (!declared.ok) return declared;
+        if (!declared.ok) return declared.error.status === "CAPABILITY_MISSING"
+          ? missingCapability(declared.error.message, "unsupported_input", capability) : declared;
         return this.prepareTurn(access, envelope, { ...expected(envelope), version: "1.0.0", request_id: envelope.request_id,
           mode: "PLAY", operations: [operation], declared_effects: declared.value, amendment: null });
       }
@@ -593,8 +613,11 @@ readonly fixtureProfile: FixtureProfile;
       }
       if (compiled.clauses.some(({ status }) => status !== "supported")) {
         this.authority.finish(record.head, record.request_id);
-        if (compiled.diagnostics.some(({ code }) => code === "policy_conflict")) {
-          return failure("POLICY_CONFLICT", "A recorded directive conflicts with the current protected policy.");
+        const conflicts = compiled.diagnostics.filter(({ code }) => code === "policy_conflict");
+        if (conflicts.length > 0) {
+          const rule_ids = [...new Set(conflicts.flatMap(({ rule_id }) => rule_id ? [publicReference("rule", rule_id)] : []))].slice(0, 16);
+          return withWhy(failure("POLICY_CONFLICT", "A recorded directive conflicts with the current protected policy."),
+            { code: "policy_conflict", rule_ids, capability_ids: [], evidence_ids: [] });
         }
         return failure("NEEDS_CLARIFICATION", "Record a fully supported Editor instruction separately.");
       }
@@ -651,10 +674,6 @@ readonly fixtureProfile: FixtureProfile;
       if (query.kind !== "facts") context.facts = [];
       if (query.kind !== "rules") { context.rules = []; delete context.behavior_rules; }
       if (query.kind !== "offers") delete context.pending_offers;
-      if (context.retrieval && query.kind !== "facts") {
-        context.retrieval.facts = [];
-        context.retrieval.memories = [];
-      }
       const view: FixtureInspection = { context, receipts: [] };
       switch (query.kind) {
         case "fact":
@@ -744,8 +763,9 @@ readonly fixtureProfile: FixtureProfile;
 
   private snapshot(image: TurnImage, proposal: ResolverProposal, compiler: Stage["compiler"]): Result<ResolverSnapshot> {
     const checkpoint = image.checkpoint;
-    if (checkpoint.bridge?.owner === "remix" && proposal.operations.some(({ kind }) => kind === "native.line" || kind === "native.character")) {
-      return nativePaused();
+    if (checkpoint.bridge?.owner === "remix") {
+      const native = proposal.operations.find(({ kind }) => kind === "native.line" || kind === "native.character");
+      if (native) return nativePaused(native.kind === "native.line" ? "line" : "character");
     }
     const native = this.executor.project(structuredClone(image), structuredClone(proposal));
     if (!native.ok) return native;
@@ -760,18 +780,17 @@ readonly fixtureProfile: FixtureProfile;
   }
 
   private explainRejection(result: Extract<Resolution, { ok: false }> | Extract<Result<never>, { ok: false }>,
-    image: TurnImage): Extract<Result<never>, { ok: false }> {
+    image: TurnImage, draft: boolean, editor: boolean): Extract<Result<never>, { ok: false }> {
     if (!("trace" in result)) return result;
-    const read = this.projectFixture(image.snapshot.head, {}, undefined, "fact");
-    const context = read.ok ? read.value.context : undefined;
-    const visibleRules = new Set(context?.rules.map(({ id }) => id));
-    const capabilities = new Set(context?.retrieval?.capability_ids);
-    const evidence = new Set([...context?.facts.map(({ evidence_id }) => evidence_id) ?? [],
-      ...context?.retrieval?.facts.map(({ source_id }) => source_id) ?? []]);
-    return { ok: false, error: { ...result.error, why: { code: result.error.reason,
-      rule_ids: result.trace.rule_ids.map((id) => publicReference("rule", id)).filter((id) => visibleRules.has(id)).slice(0, 16),
+    const { native, sources } = this.fixtureSources(image, draft);
+    const allRules = activeRules(image, this.fixtureRules(image));
+    const rules = new Set((editor ? allRules : visibleRules(sources, allRules)).map(({ id }) => id));
+    const capabilities = new Set(native ? [nativeInputCapability("line"), nativeInputCapability("character")] : [fixtureCapability]);
+    if (image.checkpoint.story_sha256 === nativeStory) capabilities.add(pedestalCapability);
+    return withWhy(result, { code: result.error.reason,
+      rule_ids: result.trace.rule_ids.filter((id) => rules.has(id)).map((id) => publicReference("rule", id)).slice(0, 16),
       capability_ids: result.trace.capability_ids.filter((id) => capabilities.has(id)).slice(0, 16),
-      evidence_ids: result.trace.evidence_ids.filter((id) => evidence.has(id)).slice(0, 16) } } };
+      evidence_ids: result.trace.evidence_ids.filter((id) => sources.evidence.has(id)).slice(0, 16) });
   }
 
   prepareTurn(access: Access, rawEnvelope: unknown, rawProposal: unknown, trustedCompiler: unknown = null): Result<Preparation> {
@@ -855,18 +874,20 @@ readonly fixtureProfile: FixtureProfile;
       }
       const snapshot = this.snapshot(image, proposal, compiler.data);
       if (!snapshot.ok) return reject(snapshot);
+      const audience = this.authority.context(owner, wanted, envelope.request_id);
+      const editorAudience = audience.ok && audience.value.mode === "EDITOR";
       const editor = proposal.mode === "EDITOR" && !inspect;
       let stage: Stage;
       if (editor) {
         const prepared = this.authority.prepare(owner, snapshot.value, proposal, []);
-        if (!prepared.ok) return this.explainRejection(prepared, image);
+        if (!prepared.ok) return this.explainRejection(prepared, image, !live, editorAudience);
         const display = this.authority.display(owner, prepared.value.handle.candidate_id);
         if (!display.ok) return reject(display);
         stage = { handle: prepared.value.handle, diff: display.value.diff, diff_digest: display.value.digest,
           proposal, compiler: compiler.data, editor };
       } else {
         const resolved = this.authority.resolveWithoutGrant(owner, snapshot.value, proposal);
-        if (!resolved.ok) return reject(this.explainRejection(resolved, image));
+        if (!resolved.ok) return reject(this.explainRejection(resolved, image, !live, editorAudience));
         if (!supported(resolved.plan)) return reject(failure("CAPABILITY_MISSING", "This operation has no complete executor."));
         if (inspect) {
           const readable = new Set(resolved.plan.operations.flatMap(({ effects }) => effects.filter(({ change }) => change === "read")
@@ -895,7 +916,7 @@ readonly fixtureProfile: FixtureProfile;
     });
   }
 
-  private plan(access: Access, image: TurnImage, stage: Stage, permit: Permit | undefined, budget: TurnBudget): Result<EffectPlan> {
+  private plan(access: Access, image: TurnImage, stage: Stage, permit: Permit | undefined, budget: TurnBudget, draft: boolean): Result<EffectPlan> {
     const proposal = stage.proposal;
     if (canonicalDigest(proposal) !== stage.handle.proposal_digest || digest(stage.diff) !== stage.diff_digest) return invalid();
     if (Date.parse(stage.handle.expires_at) <= this.clock()) {
@@ -904,6 +925,7 @@ readonly fixtureProfile: FixtureProfile;
     const snapshot = this.snapshot(image, proposal, stage.compiler);
     if (!snapshot.ok) return snapshot;
     const owner = access.owner_id;
+    const audience = this.authority.context(owner, image.snapshot.head, proposal.request_id);
     if (stage.editor && (!permit || permit.candidate_id !== stage.handle.candidate_id || permit.diff_digest !== stage.diff_digest)) {
       return failure("NEEDS_APPROVAL", "The exact candidate needs current Editor authority.");
     }
@@ -911,7 +933,7 @@ readonly fixtureProfile: FixtureProfile;
       ? this.authority.resolveApproved(owner, snapshot.value, proposal, permit, budget)
       : this.authority.resolveWithoutGrant(owner, snapshot.value, proposal, budget);
     if (budget.remaining() <= 0) return timedOut();
-    if (!result.ok) return this.explainRejection(result, image);
+    if (!result.ok) return this.explainRejection(result, image, draft, audience.ok && audience.value.mode === "EDITOR");
     if (!supported(result.plan)) return failure("CAPABILITY_MISSING", "This operation has no complete executor.");
     if (result.plan.time === "native" && image.checkpoint.clocks.policy !== "native_running") {
       return failure("CAPABILITY_MISSING", "The native clock is paused.");
@@ -965,7 +987,7 @@ readonly fixtureProfile: FixtureProfile;
         if (!approval.ok) return approval;
         selectedPermit = { candidate_id: candidateId, source: "approval", reference: approval.value.grant_id, diff_digest: exact.diff };
       }
-      const plan = this.plan(access, image, stage, selectedPermit, budget);
+      const plan = this.plan(access, image, stage, selectedPermit, budget, !live);
       if (!plan.ok) return plan;
       const claim = randomUUID();
       this.store.claim(id, claim);
@@ -1061,7 +1083,7 @@ readonly fixtureProfile: FixtureProfile;
         const live = this.store.head(access);
         const current = work.draft && !live ? this.store.draft(access) : live;
         if (!current || current.checkpoint.checkpoint_id !== image.checkpoint.checkpoint_id) return stale();
-        const fresh = this.plan(access, current, request.stage, permit, budget);
+        const fresh = this.plan(access, current, request.stage, permit, budget, work.draft);
         if (!fresh.ok) return fresh;
         if (canonicalDigest(jsonEvent.parse(fresh.value)) !== canonicalDigest(jsonEvent.parse(plan))) return invalid();
         if (expired()) return timedOut();

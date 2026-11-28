@@ -182,14 +182,21 @@ void test("#26 A36 separates facts, witnessed observations and actor beliefs", a
 
 void test("#26 bounds long context and rebuilds stable facts and active protections after reopening", async (t) => {
   const guard = "remix:guard";
+  const distant = "remix:distant-guard";
   const field = "world:description";
+  const sharedRule = "rule:stable-description";
+  const privateRule = "rule:vault-private-note";
+  const opaqueRule = (id: string) => "rule:" + canonicalDigest(["rule", id]);
   const fx = setup(undefined, Date.now, undefined, ({ snapshot }) => {
-    snapshot.policy.policy_amendment.invariants.push({
-      id: "rule:stable-description", protected: true, supersedes: [],
-      scope: { origins: ["remix"], entity_ids: [guard], region_ids: ["region:market"], domains: ["presentation"] },
-      source: { source_id: snapshot.policy.sources[0]!.id, start: 0, end: 1 },
-      guard: { id: "field.unchanged", enforcement: "structural", parameters: { field } },
-    });
+    const source = { source_id: snapshot.policy.sources[0]!.id, start: 0, end: 1 };
+    snapshot.policy.policy_amendment.invariants.push(
+      { id: sharedRule, protected: true, supersedes: [], source,
+        scope: { origins: ["remix"], entity_ids: [guard, distant], region_ids: ["region:market", "region:vault"], domains: ["presentation"] },
+        guard: { id: "field.unchanged", enforcement: "structural", parameters: { field } } },
+      { id: privateRule, protected: true, supersedes: [], source,
+        scope: { origins: ["remix"], entity_ids: [distant], region_ids: ["region:vault"], domains: ["presentation"] },
+        guard: { id: "field.unchanged", enforcement: "structural", parameters: { field: "world:private_note" } } },
+    );
   });
   t.after(() => fx.close());
   const get = () => {
@@ -200,10 +207,28 @@ void test("#26 bounds long context and rebuilds stable facts and active protecti
   const original = get().retrieval!;
   const initialFact = original.facts.find(({ entity_id, field: key }) => entity_id === guard && key === field);
   assert.equal(initialFact?.source_id, "world-event:seed");
-  assert.equal(original.protections.length, 1);
+  assert.deepEqual(original.protections, [opaqueRule(sharedRule)]);
+  assert.equal(original.protections_withheld, true);
+  assert.equal(take(fx.service.inspectFixture(fx.access, { kind: "rule", rule_id: opaqueRule(privateRule) })).rule, undefined);
+  assert.equal(take(fx.service.inspectFixture(fx.access, { kind: "rule", rule_id: opaqueRule(sharedRule) })).rule?.id, opaqueRule(sharedRule));
+
+  const protectedEdits = [[guard, field, sharedRule], [distant, "world:private_note", privateRule]] as const;
+  for (const [entity_id, protectedField, ruleId] of protectedEdits) {
+    const text = "Attempt the protected edit for " + entity_id;
+    const blocked = fx.request("protected-" + entity_id, [{ kind: "remix.assign", entity_id,
+      field: protectedField, value: "Unapproved prose" }], "EDITOR", text);
+    take(fx.service.browser.control(fx.access.owner_id, fx.head().snapshot.head, blocked.envelope.request_id, "/edit " + text));
+    const rejection = fx.service.prepareTurn(fx.access, blocked.envelope, blocked.proposal);
+    assert.ok(!rejection.ok);
+    assert.equal(rejection.error.status, "POLICY_CONFLICT");
+    assert.equal(rejection.error.why?.code, "invariant_violation");
+    assert.ok(rejection.error.why?.rule_ids.includes(opaqueRule(ruleId)));
+    if (entity_id === guard) assert.deepEqual(rejection.error.why?.evidence_ids, [initialFact.source_id]);
+    assert.equal(get().mode, "PLAY");
+  }
 
   for (let index = 0; index < 22; index++) {
-    const text = "Long witness " + index + " " + "🌒".repeat(550);
+    const text = index === 0 ? "Old witness zero." : "Long witness " + index + " " + "🌒".repeat(550);
     await fx.commit(fx.request("long-" + index, [{ kind: "speech.record", text }], "PLAY", text));
   }
   const before = fx.head();
@@ -216,13 +241,42 @@ void test("#26 bounds long context and rebuilds stable facts and active protecti
   assert.equal(selected.recent[0]?.request_id, "request:long-21");
   assert.deepEqual(selected.protections, original.protections);
   assert.deepEqual(selected.facts.find(({ id }) => id === initialFact.id), initialFact);
-  assert.ok(!JSON.stringify(current).includes("Long witness 0 "));
+  assert.ok(!JSON.stringify(current).includes("Old witness zero."));
   const actor = take(fx.service.inspectFixture(fx.access, { kind: "knowledge", actor_id: "remix:player" }));
   assert.equal(actor.context.retrieval?.limited, true);
   assert.ok(Buffer.byteLength(JSON.stringify(actor.memories)) <= contextLimits.bytes);
+  const first = actor.memories?.[0];
+  assert.equal(first?.kind, "speech");
+  first.text = "Caller alteration";
+  const rebuiltActor = take(fx.service.inspectFixture(fx.access, { kind: "knowledge", actor_id: "remix:player" }));
+  assert.equal(rebuiltActor.memories?.[0]?.kind === "speech" && rebuiltActor.memories[0].text.startsWith("Long witness 21 "), true);
+  const scoped = take(fx.service.inspectFixture(fx.access, { kind: "rule", rule_id: opaqueRule(sharedRule) }));
+  assert.equal(scoped.context.retrieval?.limited, false);
   fx.reopen();
   assert.deepEqual(get(), current);
   assert.deepEqual(fx.head(), before);
+});
+
+void test("#26 grounds the last eligible world note at the turn limit", async (t) => {
+  const receivers = Array.from({ length: 32 }, (_, index) => "remix:receiver-" + index);
+  const fx = setup(undefined, Date.now, undefined, ({ snapshot }) => {
+    snapshot.world!.entities.push(...receivers.map((id) => ({ id, kind: "character" as const, label: id,
+      room: "remix:market", source: "world-event:seed" })));
+  });
+  t.after(() => fx.close());
+  const committed = await fx.commit(fx.request("ground-thirty-two", receivers.map((holder, index) => ({
+    kind: "overlay.create", entity_kind: "item", entity: "remix:proof-item-" + index,
+    holder, region: "region:market", label: "Proof Item " + index,
+  }))));
+  const view = fx.service.viewFixtureReceipt(committed);
+  assert.equal(view.narration_facts.length, 32);
+  assert.equal(view.grounded_claims?.length, 33);
+  const last = view.grounded_claims?.at(-1);
+  assert.equal(last?.claim.kind, "overlay.create");
+  assert.equal(last.claim.entity, "remix:proof-item-31");
+  const checked = take(fx.service.inspectFixture(fx.access, { kind: "narration", generation_id: view.generation_id,
+    request_id: view.request_id, claims: [last] }));
+  assert.equal(checked.narration?.status, "GROUNDED");
 });
 
 void test("arrival and speech require separate turns, and the newcomer hears the later speech", async (t) => {
