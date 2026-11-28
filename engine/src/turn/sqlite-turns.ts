@@ -224,11 +224,14 @@ export class SQLiteTurns {
       .run(area, key, canonicalJson(body));
   }
 
-  fixtureReceipts(checkpoint: string, limit: number): DurableReceipt[] {
-    return this.db.prepare(lineage +
-      "SELECT r.receipt FROM ancestry a JOIN requests r ON r.checkpoint=a.id WHERE r.receipt IS NOT NULL " +
-      "ORDER BY json_extract(r.receipt,'$.receipt.revision') DESC LIMIT ?",
-    ).all(checkpoint, limit).map(({ receipt }) => DurableReceipt.parse(parseJson(z.string().parse(receipt))));
+  fixtureReceipts(checkpoint: string, limit: number, playerOnly = false): DurableReceipt[] {
+    return this.db.prepare(`WITH RECURSIVE recent(id,depth) AS (
+      SELECT ?,0 UNION ALL SELECT l.parent,a.depth+1 FROM checkpoint_links l JOIN recent a ON a.id=l.id
+      WHERE l.parent IS NOT NULL AND a.depth<63
+    ) SELECT r.receipt FROM recent a JOIN requests r ON r.checkpoint=a.id
+      WHERE r.receipt IS NOT NULL AND (?=0 OR json_extract(r.receipt, '$.receipt.visibility')='player')
+      ORDER BY a.depth LIMIT ?`,
+    ).all(checkpoint, Number(playerOnly), limit).map(({ receipt }) => DurableReceipt.parse(parseJson(z.string().parse(receipt))));
   }
 
   isAncestor(checkpoint: string, historical: string): boolean {

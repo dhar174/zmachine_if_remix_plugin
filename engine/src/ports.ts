@@ -4,7 +4,9 @@ import type {
 } from "./contracts.ts";
 
 type Rejected = Extract<TurnReceipt, { message: string }>;
-export type Failure = Pick<Rejected, "status" | "message" | "retry" | "subtype">;
+export type Failure = Pick<Rejected, "status" | "message" | "retry" | "subtype"> & {
+  why?: { code: string; rule_ids: string[]; capability_ids: string[]; evidence_ids: string[] };
+};
 export type Result<T> = { ok: true; value: T } | { ok: false; error: Failure };
 
 export interface TrustedContext {
