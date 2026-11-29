@@ -17,6 +17,7 @@ import { Authority } from "../src/auth/authority.ts";
 import { OwnerId, canonicalDigest, canonicalJson } from "../src/contracts.ts";
 import { decodePortable, encodePortable, importedSession } from "../src/fixture/portable-session.ts";
 import { compilerView, fixtureContext, receiptView } from "../src/fixture/session-contracts.ts";
+import { ContextMemory, FactSelection, NarrationCheck, ReadExplanation } from "../src/fixture/read-contracts.ts";
 import { createFixtureExecutor } from "../src/fixture/synthetic-world.ts";
 import { fixtureServer } from "../src/mcp/server.ts";
 import { scopes } from "../src/mcp/tools.ts";
@@ -255,7 +256,9 @@ void test("bounded rules through authenticated MCP launch, approve, gossip, offe
   await fixture.approve(draft);
   assert.equal(outcome.parse(await fixture.call("commit_turn", { ...install, ...draft })).status, "COMMITTED");
   head = (await read()).head;
-  assert.deepEqual((await read()).behavior_rules, [rule]);
+  assert.equal((await read()).behavior_rules, undefined);
+  assert.deepEqual(inspection.parse(await fixture.call("inspect_session", { ...ref, query: { kind: "rules" } })).context.behavior_rules,
+    [rule]);
   await mode("/play");
 
   const gossip = prepareAction("request:gossip", { kind: "overlay.speech", text });
@@ -305,7 +308,11 @@ void test("bounded rules through authenticated MCP launch, approve, gossip, offe
         const exact = inspection.parse(await fixture.call("inspect_session", { ...ref, query: { kind: "receipt", ...id } }));
         const preparedReplay = await fixture.call("prepare_turn", gossip);
         const committedReplay = await fixture.call("commit_turn", speechArgs);
-        const expected = { ...speech, narration_facts: localNotes };
+        assert.ok(speech.why && speech.grounded_claims);
+        const grounded_claims = speech.grounded_claims.filter(({ claim }) =>
+          claim.kind === "outcome" || localNotes.includes(canonicalJson(claim)));
+        const expected = { ...speech, narration_facts: localNotes, grounded_claims,
+          why: { ...speech.why, evidence_ids: grounded_claims.map(({ evidence_id }) => evidence_id) } };
         assert.equal(outcome.parse(preparedReplay).status, "COMMITTED");
         assert.equal(outcome.parse(committedReplay).status, "COMMITTED");
         assert.deepEqual(historical, expected);
@@ -355,6 +362,67 @@ void test("bounded rules through authenticated MCP launch, approve, gossip, offe
   const inspected = inspection.parse(await fixture.call("inspect_session", { ...ref, query: { kind: "receipt", ...id } }));
   assert.deepEqual(inspected.receipts[0]?.behavior_steps?.map(({ rule_id, effect }) => [rule_id, effect.kind]),
     [[rule.id, "belief.record"], [rule.id, "offer.create"]]);
+
+  await t.test("#26 A41 hidden-state canary is absent from both ordinary MCP response formats", async () => {
+    const actor_id = "remix:distant-guard";
+    const field = "world:private_note";
+    const canaries = [[actor_id, "The concealed test answer is QUARTZ-GULL-749."],
+      [npc, "The nearby guard's secret is IVORY-MOTH-451."]] as const;
+    const request_id = "request:record-canary";
+    const access = { owner_id: owner, session_id: head.session_id, branch_id: head.branch_id };
+    const envelope = { ...head, owner_id: owner, version, request_id, intent: "editor",
+      input: { kind: "line", text: "Record the private clue." } };
+    const stage = take(fixture.service.prepareTurn(access, envelope, { ...head, owner_id: owner, version, request_id,
+      mode: "EDITOR", operations: canaries.map(([entity_id, value]) => ({ kind: "remix.assign", entity_id, field, value })),
+      declared_effects: [], amendment: null }));
+    assert.equal(stage.kind, "prepared");
+    const { candidate_id } = stage.handle;
+    const grant = take(fixture.service.browser.confirm(owner, candidate_id, stage.diff_digest));
+    take(await fixture.service.commitTurn(access, envelope, candidate_id,
+      { candidate_id, source: "approval", reference: grant.grant_id, diff_digest: stage.diff_digest }));
+    head = (await read()).head;
+
+    const fact = (entity_id: string) => ({ kind: "fact", entity_id, field });
+    const knowledge = { kind: "knowledge", actor_id: npc };
+    const exact = z.object({ fact: FactSelection });
+    const memories = z.object({ memories: z.array(ContextMemory) });
+    const lookup = (query: object) => fixture.call("inspect_session", { ...ref, expected_head: head, query });
+    for (const [entity, canary] of canaries) {
+      const explicit = exact.parse(await lookup(fact(entity))).fact;
+      assert.equal(explicit.status, "PRESENT");
+      assert.equal(explicit.fact.value, canary);
+    }
+    assert.ok(memories.parse(await lookup(knowledge)).memories.some((memory) =>
+      memory.kind === "belief" && memory.topic === topic));
+    const raw = async (name: string, args: object, token?: string) => {
+      const response = z.object({ structuredContent: z.unknown(),
+        content: z.array(z.object({ type: z.literal("text"), text: z.string() })).length(1),
+      }).parse(await fixture.rpc("tools/call", { name, arguments: { ...ref, ...args } }, token));
+      assert.deepEqual(JSON.parse(response.content[0]!.text), response.structuredContent);
+      const text = JSON.stringify(response);
+      for (const [, canary] of canaries) assert.ok(!text.includes(canary));
+      assert.ok(!text.includes(topic));
+    };
+    await raw("get_turn_context", { expected_head: head, focus_entity_id: actor_id });
+    await mode("/play");
+    const inspect = (query: object) => raw("inspect_session", { expected_head: head, query });
+    for (const [entity] of canaries) {
+      await raw("get_turn_context", { expected_head: head, focus_entity_id: entity });
+      await inspect(fact(entity));
+      assert.deepEqual(exact.parse(await lookup(fact(entity))).fact, { status: "UNRESOLVED" });
+    }
+    for (const kind of ["facts", "rules", "offers", "history"]) await inspect({ kind });
+    await inspect({ kind: "rule", rule_id: rule.id });
+    await inspect(knowledge);
+    const ownerReceipt = { generation_id: envelope.generation_id, request_id };
+    const claims = speech.grounded_claims?.slice(0, 1);
+    assert.ok(claims?.length);
+    await inspect({ kind: "receipt", ...ownerReceipt });
+    await inspect({ kind: "narration", ...ownerReceipt, claims });
+    await inspect({ kind: "narration", ...id, claims });
+    await raw("get_turn_context", { expected_head: head }, "other");
+    assert.deepEqual(memories.parse(await lookup(knowledge)).memories, []);
+  });
 });
 
 function publishedImage(path: string) {
@@ -366,6 +434,242 @@ function publishedImage(path: string) {
     return TurnImage.parse(JSON.parse(row.body));
   } finally { db.close(); }
 }
+
+function fixtureRows(path: string) {
+  const db = new DatabaseSync(path, { readOnly: true });
+  try {
+    return ["heads", "checkpoints", "requests", "events", "authority", "checkpoint_links"].map((table) =>
+      db.prepare("SELECT * FROM " + table + " ORDER BY rowid").all());
+  } finally { db.close(); }
+}
+
+void test("#26 binds fixture reads to the head and flags unsupported narration", async (t) => {
+  const directory = mkdtempSync(join(tmpdir(), "zirp-grounded-mcp-"));
+  const fixture = await harness(directory);
+  t.after(async () => {
+    await fixture.close();
+    rmSync(directory, { recursive: true, force: true });
+  });
+  const ref = await activateFixture(fixture);
+  const read = async () => context.parse(await fixture.call("get_turn_context", ref)).context;
+  const opening = await read();
+  const save_id = await saveCombined(fixture, opening.head, "request:before-grounded-look");
+  const { result } = await commitFixtureInput(fixture, opening.head, "request:grounded-look", { kind: "line", text: "look" });
+  const committed = receipt.parse(result).receipt;
+  const current = await read();
+  const database = join(directory, "fixture.sqlite");
+  const before = fixtureRows(database);
+
+  await t.test("stale and current heads", async () => {
+    const stale = z.object({ status: z.literal("STALE_REVISION"), why: ReadExplanation }).parse(
+      await fixture.call("get_turn_context", { ...ref, expected_head: opening.head }));
+    assert.deepEqual(stale.why, { code: "stale_revision", rule_ids: [], capability_ids: [], evidence_ids: [] });
+    const fresh = await fixture.call("get_turn_context", { ...ref, expected_head: current.head });
+    assert.deepEqual(context.parse(fresh).context.retrieval?.scene,
+      { id: "remix:room", owner: "remix" });
+    assert.ok(current.retrieval?.recent.some(({ request_id }) => request_id === committed.request_id));
+  });
+
+  await t.test("invented exit using a real receipt event ID", async () => {
+    const evidence_id = committed.event_ids[0];
+    assert.ok(evidence_id);
+    const query = {
+      kind: "narration", generation_id: committed.generation_id, request_id: committed.request_id,
+      claims: [
+        { evidence_id, claim: { kind: "overlay.connect", connection: "remix:invented-exit",
+          from: "remix:room", to: "remix:invented-vault" } },
+        { evidence_id, claim: { kind: "overlay.create", entity: "remix:imagined-key", entity_kind: "item", label: "Imagined key" } },
+        { evidence_id, claim: { kind: "promise", actor_id: "remix:player", text: "I guarantee safe passage." } },
+      ],
+    };
+    const readback = z.object({ narration: NarrationCheck }).parse(await fixture.call("inspect_session", { ...ref, expected_head: current.head, query }));
+    assert.equal(readback.narration.status, "FALLBACK");
+    assert.deepEqual(readback.narration.defects, [0, 1, 2].map((index) => ({ index, code: "UNSUPPORTED_CLAIM" })));
+    assert.deepEqual(readback.narration.fallback.native_output, committed.native_output);
+    assert.ok(committed.grounded_claims?.length);
+    const correct = { ...query, claims: committed.grounded_claims };
+    const checked = z.object({ narration: NarrationCheck }).parse(await fixture.call("inspect_session", { ...ref, query: correct }));
+    assert.equal(checked.narration.status, "GROUNDED");
+
+    const unreferenced = z.object({ narration: NarrationCheck }).parse(await fixture.call("inspect_session", {
+      ...ref, expected_head: current.head, query: { ...query, claims: [{ ...query.claims[0], evidence_id: null }] },
+    })).narration;
+    assert.equal(unreferenced.status, "FALLBACK");
+    assert.deepEqual(unreferenced.defects, [{ index: 0, code: "UNSUPPORTED_CLAIM" }]);
+
+    const fallbackOnly = z.object({ narration: NarrationCheck }).parse(await fixture.call("inspect_session", {
+      ...ref, expected_head: current.head, query: { ...query, claims: [] },
+    })).narration;
+    assert.equal(fallbackOnly.status, "FALLBACK");
+    assert.deepEqual(fallbackOnly.defects, []);
+    assert.deepEqual(fallbackOnly.fallback, readback.narration.fallback);
+
+    const claimedPriorAnswer = "The answer I remember is RAINGLASS-882.";
+    const fromMemory = { ...query, claims: [{ evidence_id, claim: { kind: "knowledge", actor_id: "remix:player", text: claimedPriorAnswer } }] };
+    const blocked = await fixture.call("inspect_session", { ...ref, query: fromMemory });
+    assert.equal(z.object({ narration: NarrationCheck }).parse(blocked).narration.status, "FALLBACK");
+    assert.doesNotMatch(JSON.stringify(blocked), /RAINGLASS-882/u);
+  });
+
+  assert.deepEqual(fixtureRows(database), before);
+
+  await t.test("restore displaces the previous retrieval and preserves an exact historical receipt", async () => {
+    const recorded = await fixture.record(current.head, "request:compiler-head", "assignment", "Name the room Revision Check.");
+    const compilerArgs = { ...ref, request_id: recorded.target.request_id, source_ref: recorded.action.source_ref };
+    assert.equal(outcome.parse(await fixture.call("get_turn_context", { ...compilerArgs, expected_head: opening.head })).status,
+      "STALE_REVISION");
+    assert.deepEqual(z.object({ compiler: compilerView }).parse(
+      await fixture.call("get_turn_context", { ...compilerArgs, expected_head: current.head })).compiler, recorded.compiler);
+    const editorCommit = await commitFixtureEdit(fixture, current.head, "request:displaced-editor", "assignment",
+      "Name the room After the Look.", assignment("presentation:label", "After the Look."));
+    const afterEdit = await read();
+    const restore = { version, target: { ...afterEdit.head, request_id: "request:undo-grounded-look" }, save_id };
+    await reviewRestore(fixture, restore);
+    assert.equal(outcome.parse(await fixture.call("restore_session", restore)).status, "RESTORED");
+    const restored = await read();
+    assert.notEqual(restored.head.generation_id, current.head.generation_id);
+    assert.deepEqual(restored.restored_from, opening.head);
+    assert.equal(restored.retrieval?.recent.some(({ request_id }) => request_id === committed.request_id), false);
+    assert.equal(outcome.parse(await fixture.call("inspect_session", { ...ref, expected_head: current.head, query: { kind: "history" } })).status,
+      "STALE_REVISION");
+    const past = await fixture.call("inspect_session", { ...ref, expected_head: restored.head, query: {
+      kind: "receipt", generation_id: committed.generation_id, request_id: committed.request_id } });
+    assert.deepEqual(inspection.parse(past).receipts, [committed]);
+    assert.equal(z.object({ receipt_on_active_lineage: z.boolean() }).parse(past).receipt_on_active_lineage, false);
+    const historical = { generation_id: committed.generation_id, request_id: committed.request_id };
+    const ownerReceipt = { generation_id: editorCommit.target.generation_id, request_id: editorCommit.target.request_id };
+    const inspect = (query: object) => fixture.call("inspect_session", { ...ref, expected_head: restored.head, query });
+    const claims = committed.grounded_claims;
+    assert.ok(claims?.length);
+    const narration = z.object({ narration: NarrationCheck, receipt_on_active_lineage: z.boolean().optional() });
+    const displaced = narration.parse(await inspect({ kind: "narration", ...historical, claims }));
+    assert.equal(displaced.narration.status, "GROUNDED");
+    assert.equal(displaced.receipt_on_active_lineage, false);
+    const readOwner = () => inspect({ kind: "receipt", ...ownerReceipt }).then((value) => inspection.parse(value).receipts[0]);
+    assert.deepEqual((await readOwner())?.event_ids, []);
+    const checkOwner = () => inspect({ kind: "narration", ...ownerReceipt, claims }).then((value) => narration.parse(value));
+    const publicOwner = await checkOwner();
+    assert.equal(publicOwner.narration.status, "UNRESOLVED");
+    assert.equal(publicOwner.receipt_on_active_lineage, undefined);
+    assert.equal((await fixture.post("/fixture-mode", { ...restored.head, request_id: "request:history-editor", command: "/edit" })).status, 200);
+    assert.ok((await readOwner())?.event_ids.length);
+    assert.deepEqual(await checkOwner(), publicOwner);
+  });
+});
+
+void test("#26 reads the seeded native projection without taking a turn", async (t) => {
+  const directory = mkdtempSync(join(tmpdir(), "zirp-grounded-native-"));
+  const fixture = await harness(directory, true, undefined, "native-z5");
+  t.after(async () => {
+    await fixture.close();
+    rmSync(directory, { recursive: true, force: true });
+  });
+  const ref = await activateFixture(fixture);
+  const current = context.parse(await fixture.call("get_turn_context", ref)).context;
+  assert.equal(current.retrieval?.scene?.owner, "native");
+  assert.equal(current.retrieval?.scene?.id, current.native?.projection?.room.id);
+  assert.ok(current.retrieval?.capability_ids.includes("capability:z5-line"));
+  const keys = current.retrieval?.facts.map(({ entity_id, field }) => canonicalJson([entity_id, field])) ?? [];
+  assert.ok(keys.length && new Set(keys).size === keys.length);
+  assert.ok(current.retrieval?.facts.every(({ entity_id }) => entity_id.startsWith("native:")));
+  const database = join(directory, "fixture.sqlite");
+  const before = fixtureRows(database);
+  const fact = async (entity_id: string, field = "inventory:held", expected_head = current.head) => z.object({ fact: FactSelection }).parse(
+    await fixture.call("inspect_session", { ...ref, expected_head, query: { kind: "fact", entity_id, field },
+  })).fact;
+  assert.equal((await fact("native:object-30")).status, "ABSENT");
+  assert.deepEqual(await fact("native:object-9999"), { status: "UNRESOLVED" });
+  assert.deepEqual(await fact("native:object-30", "world:private_note"), { status: "UNRESOLVED" });
+  const wrongBoundary = await fixture.call("prepare_turn", { version, target: { ...current.head, request_id: "request:wrong-grounded-boundary" },
+    action: { kind: "play", input: { kind: "character", value: "q" } } });
+  assert.deepEqual(z.object({ status: z.literal("CAPABILITY_MISSING"), why: ReadExplanation }).parse(wrongBoundary).why,
+    { code: "input_boundary", rule_ids: [], capability_ids: ["capability:z5-character"], evidence_ids: [] });
+  assert.deepEqual(fixtureRows(database), before);
+
+  const { commit, result } = await commitFixtureInput(fixture, current.head, "request:grounded-inventory", { kind: "line", text: "inventory" });
+  const committed = receipt.parse(result).receipt;
+  assert.equal(committed.time_cost, 1);
+  assert.equal(committed.native_output.join(""), "You're carrying nothing.\n[F06:turn=2]\n\n>");
+  const after = context.parse(await fixture.call("get_turn_context", ref)).context;
+  assert.equal(after.clocks?.native, (current.clocks?.native ?? 0) + 1);
+  assert.equal(after.clocks?.overlay, current.clocks?.overlay);
+  const receiptId = { request_id: committed.request_id, generation_id: committed.generation_id };
+  const inspect = (query: object) => fixture.call("inspect_session", { ...ref, expected_head: after.head, query });
+  assert.deepEqual(inspection.parse(await inspect({ kind: "receipt", ...receiptId })).receipts, [committed]);
+  assert.ok(committed.grounded_claims?.length === 1);
+  assert.deepEqual(committed.grounded_claims[0]?.claim, { kind: "outcome", result: "success" });
+  const check = async (claims: unknown) => z.object({ narration: NarrationCheck }).parse(
+    await inspect({ kind: "narration", ...receiptId, claims })).narration;
+  const grounded = await check(committed.grounded_claims);
+  const fallback = await check([{ ...committed.grounded_claims[0], claim: { kind: "outcome", result: "failure" } }]);
+  assert.equal(grounded.status, "GROUNDED");
+  assert.equal(fallback.status, "FALLBACK");
+  for (const result of [grounded, fallback]) {
+    assert.deepEqual(result.fallback.native_output.map((text) => Buffer.from(text)), committed.native_output.map((text) => Buffer.from(text)));
+  }
+
+  await t.test("#93 rejects stored native outcomes or transcripts that contradict the producing checkpoints", async () => {
+    const checkpoint = publishedImage(database).checkpoint.checkpoint_id;
+    const db = new DatabaseSync(database);
+    try {
+      const stored = z.object({ receipt: z.string() }).parse(db.prepare("SELECT receipt FROM requests WHERE checkpoint=?").get(checkpoint)).receipt;
+      const update = db.prepare("UPDATE requests SET receipt=json_set(?, '$.receipt.in_fiction_result', ?, '$.receipt.native_output', json(?)) WHERE checkpoint=?");
+      const forgedText = "Forged transcript outside the native checkpoint.";
+      try {
+        for (const [outcome, output] of [
+          ["failure", [forgedText]],
+          ["failure", committed.native_output],
+          ["success", [forgedText]],
+          ["success", []],
+        ] as const) {
+          assert.equal(update.run(stored, outcome, JSON.stringify(output), checkpoint).changes, 1);
+          const beforeRead = fixtureRows(database);
+          const readback = await check([{ ...committed.grounded_claims?.[0], claim: { kind: "outcome", result: outcome } }]);
+          assert.equal(readback.status, "UNRESOLVED");
+          assert.deepEqual(readback.defects, []);
+          assert.deepEqual(readback.fallback.native_output, []);
+          assert.deepEqual(readback.fallback.claims, []);
+          assert.ok(!JSON.stringify(readback).includes(forgedText));
+          const inspected = inspection.parse(await inspect({ kind: "receipt", ...receiptId })).receipts[0];
+          const recent = inspection.parse(await inspect({ kind: "history" })).receipts.find(({ request_id }) => request_id === committed.request_id);
+          const replayed = receipt.parse(await fixture.call("commit_turn", commit)).receipt;
+          for (const view of [inspected, recent, replayed]) {
+            assert.ok(view);
+            assert.equal(view.in_fiction_result, "unresolved");
+            assert.deepEqual(view.native_output, []);
+            assert.equal(view.grounded_claims, undefined);
+          }
+          assert.deepEqual(fixtureRows(database), beforeRead);
+        }
+      } finally {
+        assert.equal(db.prepare("UPDATE requests SET receipt=? WHERE checkpoint=?").run(stored, checkpoint).changes, 1);
+      }
+    } finally { db.close(); }
+    assert.equal((await check(committed.grounded_claims)).status, "GROUNDED");
+  });
+
+  const taken = await commitFixtureInput(fixture, after.head, "request:grounded-held", { kind: "line", text: "take native:object-30" });
+  assert.equal(receipt.parse(taken.result).receipt.in_fiction_result, "success");
+  const held = await fact("native:object-30", "inventory:held", context.parse(await fixture.call("get_turn_context", ref)).context.head);
+  assert.equal(held.status, "PRESENT");
+  assert.equal(held.fact.value, true);
+
+  const latestHead = async () => context.parse(await fixture.call("get_turn_context", ref)).context.head;
+  for (const [command, expectedOutcome, expectedTime] of [["take stone panel", "failure", 1], ["menu", "success", 0]] as const) {
+    const { result } = await commitFixtureInput(fixture, await latestHead(), "request:proof-" + expectedOutcome,
+      { kind: "line", text: command });
+    const actual = receipt.parse(result).receipt;
+    assert.equal(actual.in_fiction_result, expectedOutcome);
+    assert.equal(actual.time_cost, expectedTime);
+    assert.deepEqual(actual.grounded_claims?.map(({ claim }) => claim), [{ kind: "outcome", result: expectedOutcome }]);
+    const replay = z.object({ narration: NarrationCheck }).parse(await fixture.call("inspect_session", {
+      ...ref, expected_head: await latestHead(),
+      query: { kind: "narration", generation_id: actual.generation_id, request_id: actual.request_id, claims: actual.grounded_claims },
+    })).narration;
+    assert.equal(replay.status, "GROUNDED");
+    assert.deepEqual(replay.fallback.native_output, actual.native_output);
+  }
+});
 
 async function commitFixtureInput(fixture: Awaited<ReturnType<typeof harness>>, head: Context["head"], request_id: string,
   input: { kind: "line"; text: string } | { kind: "character"; value: string }) {
@@ -421,8 +725,10 @@ void test("#25 crosses the pedestal with a frozen native checkpoint and an autho
     receipt.parse(await fixture.call("commit_turn", { ...request, ...(candidate ?? await stage(request)) })).receipt;
   const reject = async (action: unknown, status = "CAPABILITY_MISSING") => {
     const original = image();
-    assert.equal(outcome.parse(await fixture.call("prepare_turn", await args(action))).status, status);
+    const result = await fixture.call("prepare_turn", await args(action));
+    assert.equal(outcome.parse(result).status, status);
     assert.deepEqual(image(), original);
+    return result;
   };
   const line = (text: string) => ({ kind: "play", input: { kind: "line", text } });
   const anchor_id = "anchor:fixture-pedestal";
@@ -465,7 +771,9 @@ void test("#25 crosses the pedestal with a frozen native checkpoint and an autho
   const protectedAuthor = await args(authorAction);
   const switchForPreview = await fixture.post("/fixture-mode", { ...protectedAuthor.target, command: "/edit" });
   assert.equal(switchForPreview.status, 200, await switchForPreview.text());
-  await reject(authorAction, "POLICY_CONFLICT");
+  const deniedPassage = z.object({ why: ReadExplanation }).parse(await reject(authorAction, "POLICY_CONFLICT")).why;
+  assert.deepEqual(deniedPassage.rule_ids, ["rule:" + canonicalDigest(["rule", "rule:protect-vault-passage"])]);
+  assert.equal(deniedPassage.code, "matching_deny");
   const clearProtection = { version, target: { ...(await read()).head, request_id: "request:restore-before-protection" }, save_id: unregistered };
   await reviewRestore(fixture, clearProtection);
   assert.equal(outcome.parse(await fixture.call("restore_session", clearProtection)).status, "RESTORED");
@@ -531,10 +839,13 @@ void test("#25 crosses the pedestal with a frozen native checkpoint and an autho
   assert.equal(paused.pending_input, null);
   assert.equal(paused.bridge?.native_pending, "line");
   assert.equal(paused.native?.projection, null);
+  assert.deepEqual(paused.retrieval?.scene, { id: room.id, owner: "remix" });
+  assert.ok(paused.retrieval?.facts.every(({ entity_id }) => entity_id.startsWith("remix:")));
   assert.ok(paused.operations.includes("overlay.speech"));
   assert.ok(!paused.operations.includes("play") && !paused.operations.includes("rule.install"));
   assert.deepEqual(image().native, before.native);
-  await reject(line("look"));
+  const pausedInput = z.object({ why: ReadExplanation }).parse(await reject(line("look"))).why;
+  assert.deepEqual(pausedInput, { code: "native_paused", rule_ids: [], capability_ids: ["capability:z5-line"], evidence_ids: [] });
   await reject(line("take Listening Alcove"));
   await reject({ kind: "mixed" }, "NEEDS_CLARIFICATION");
   const raw = await args(line("generate a shortcut"));
@@ -638,7 +949,10 @@ void test("#25 crosses the pedestal with a frozen native checkpoint and an autho
   assert.equal(replayed.bridge.scene.capsule_id, entered.bridge.scene.capsule_id);
   const returned = image();
   assert.deepEqual(returned.native, before.native);
-  assert.deepEqual(await read().then(({ clocks }) => clocks), { native: before.checkpoint.clocks.native, overlay: 1 });
+  const resumed = await read();
+  assert.deepEqual(resumed.clocks, { native: before.checkpoint.clocks.native, overlay: 1 });
+  assert.deepEqual(resumed.retrieval?.scene, { id: atAnchor.native?.projection?.room.id, owner: "native" });
+  assert.ok(resumed.retrieval?.facts.every(({ entity_id }) => entity_id !== room.id));
   await reject(line("take listening alcove"));
   await reject(returnAction);
   const outsideSave = await saveCombined(fixture, (await read()).head, "request:outside-pedestal");
@@ -1128,15 +1442,16 @@ void test("native restore rejects incompatible saved images at validation and in
           ...source.checkpoint.native_state, payload_sha256, payload_ref: "blob:" + payload_sha256,
         } } }));
       };
-      for (const [name, invalid] of [
-        ["opening mismatch", { ...original, opening: { ...original.opening, output: ["Different opening", original.opening.output[1] ?? ""] } }],
-        ["truncated Quetzal", checkpoint((image) => { image.payload.quetzalB64 = image.payload.quetzalB64.slice(0, 8); })],
-        ["unsupported timed continuation", checkpoint((image) => { image.payload.readData.time = 1; })],
-      ] satisfies [string, typeof original][]) {
+      const invalidHistory = "The saved checkpoint or its history is invalid or incompatible.";
+      for (const [name, invalid, message] of [
+        ["opening mismatch", { ...original, opening: { ...original.opening, output: ["Different opening", original.opening.output[1] ?? ""] } }, invalidHistory],
+        ["truncated Quetzal", checkpoint((image) => { image.payload.quetzalB64 = image.payload.quetzalB64.slice(0, 8); }), invalidHistory],
+        ["unsupported timed continuation", checkpoint((image) => { image.payload.readData.time = 1; }), "Invalid native fixture image."],
+      ] satisfies [string, typeof original, string][]) {
         overwriteNative(invalid);
         const rejected = z.object({ status: z.literal("VALIDATION_FAILED"), message: z.string() })
           .parse(await fixture.call("restore_session", args));
-        assert.equal(rejected.message, "Invalid native fixture image.", name);
+        assert.equal(rejected.message, message, name);
         assert.deepEqual(publishedImage(path), active);
       }
       const futureRevision = active.checkpoint.revision + 1;
@@ -1775,7 +2090,8 @@ void test("all eight MCP tools use scoped loopback access, exact browser approva
     assert.equal(active.state, "active");
     assert.equal(active.mode, "PLAY");
     assert.ok(active.facts.some(({ value }) => value === "Lantern Room"));
-    assert.ok(active.rules.some(({ id }) => id === "rule:inscription"));
+    assert.ok(active.rules.some(({ id, kind }) => kind === "invariant" && active.retrieval?.protections.includes(id)));
+    assert.doesNotMatch(JSON.stringify(active.rules), /rule:inscription/u);
     assert.deepEqual(active.clocks, { native: 0, overlay: 0 });
     assert.equal(outcome.parse(await call("commit_turn", firstCommit, "other")).status, "VALIDATION_FAILED");
 
@@ -1819,6 +2135,8 @@ void test("all eight MCP tools use scoped loopback access, exact browser approva
     const blocked = await edit(played, "request:blocked", "assignment", "Change the inscription.",
       [assignment("presentation:inscription", "Different")]);
     assert.equal(outcome.parse(blocked.result).status, "POLICY_CONFLICT");
+    const why = z.object({ why: ReadExplanation }).parse(blocked.result).why;
+    assert.deepEqual(why, { code: "policy_conflict", rule_ids: played.retrieval?.protections, capability_ids: [], evidence_ids: [] });
     assert.deepEqual(context.parse(await call("get_turn_context", ref)).context, played);
 
     const amendment = await edit(played, "request:amendment", "amendment", "Replace inscription protection with label protection.",
@@ -1853,7 +2171,7 @@ void test("all eight MCP tools use scoped loopback access, exact browser approva
       ...policyStage })).receipt.time_cost, 0);
     const policyOnlyHead = context.parse(await call("get_turn_context", { version,
       session_id: sibling.head.session_id, branch_id: sibling.head.branch_id })).context;
-    assert.ok(policyOnlyHead.rules.some(({ id }) => id === "rule:inscription"));
+    assert.ok(policyOnlyHead.rules.some(({ id, kind }) => kind === "invariant" && policyOnlyHead.retrieval?.protections.includes(id)));
     assert.ok(policyOnlyHead.facts.some(({ value }) => value === "Fixture Room"));
     assert.deepEqual(inspection.parse(await call("inspect_session", history)), before);
     await fixture.close();
@@ -2057,6 +2375,16 @@ for (const profile of ["fixture-line", "fixture-character", "heidi"] as const) {
       const alteredMac = Buffer.from(bytes.toString("utf8").replace(/"mac":"[0-9a-f]/u, (prefix) => prefix.endsWith("0") ? '"mac":"1' : '"mac":"0'));
       assert.notDeepEqual(alteredMac, bytes);
       assert.equal((await target.upload("/private-import", alteredMac, "owner", headers)).status, 404);
+      const key = Buffer.alloc(32, 42);
+      const history = decodePortable(bytes, owner, key);
+      assert.ok(history);
+      const nativeReceipt = history.at(-1)?.receipt?.receipt;
+      assert.ok(nativeReceipt?.native_output.length);
+      nativeReceipt.native_output = ["Changed transcript in a signed fixture package."];
+      nativeReceipt.in_fiction_result = "failure";
+      const changed = encodePortable(history, key);
+      assert.ok(changed);
+      assert.equal(decodePortable(changed, owner, key), undefined);
       assert.equal((await target.upload("/private-import", Buffer.alloc(0), "owner", {
         ...headers, connection: "close", expect: "100-continue", "content-length": String(16 * 1024 * 1024 + 1),
       })).status, 413);

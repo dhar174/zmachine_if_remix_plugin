@@ -129,8 +129,8 @@ function prepare(rawInput: unknown, rawModel: unknown): Prepared | Failure {
   const diagnostics: Diagnostic[] = [];
   const sourceById = new Map(input.sources.map((source) => [source.id, source]));
   for (const [index, clause] of clauses.entries()) {
-    const note = (code: Diagnostic["code"], message: string) =>
-      diagnostics.push({ code, path: ["interpretation", "clauses", index], clause_id: clause.id, message });
+    const note = (code: Diagnostic["code"], message: string, rule_id?: string) =>
+      diagnostics.push({ code, path: ["interpretation", "clauses", index], clause_id: clause.id, message, ...(rule_id ? { rule_id } : {}) });
     const source = sourceById.get(clause.source.source_id);
     if (source?.origin === "play" || source?.provenance !== "caller_recorded") {
       note("untrusted_source", "Source is not a caller-recorded initial or Editor directive");
@@ -150,7 +150,7 @@ function prepare(rawInput: unknown, rawModel: unknown): Prepared | Failure {
       }
     }
     for (const old of input.active_rules) {
-      if (conflicts(input, old, clause)) note("policy_conflict", `Proposed effects conflict with active rule ${old.id}`);
+      if (conflicts(input, old, clause)) note("policy_conflict", `Proposed effects conflict with active rule ${old.id}`, old.id);
     }
   }
   for (const [id, points] of sources) {

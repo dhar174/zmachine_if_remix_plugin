@@ -34,7 +34,7 @@ const objectCommands = new Map<string, Command>([
 export function resolveInput(input: NativeInput): NativeInput {
   return input.kind === "line" ? { kind: "line", text: objectCommands.get(input.text) ?? input.text } : input;
 }
-const menuChoice = /^[abq]$/iu;
+const menuChoices = { a: "alpha", b: "beta", q: "quit" };
 const ambiguous = /^(?:examine|inspect|take) (?:the )?(?:brass )?tokens?$/iu;
 const entityScope: Partial<Record<Command, (view: View) => boolean>> = {
   "take brass key": ({ room, holder }) => holder === room || holder === objects.player,
@@ -59,7 +59,7 @@ const fieldNames = Object.keys(fields) as Field[];
 export function nativeEffects(view: View, input: NativeInput) {
   input = resolveInput(input);
   if (view.pending.kind !== input.kind) return failure("CAPABILITY_MISSING", "Input does not match the native prompt.");
-  if (input.kind === "character") return menuChoice.test(input.value) ? ok([effect("turns"), effect("pending")]) :
+  if (input.kind === "character") return Object.hasOwn(menuChoices, input.value.toLowerCase()) ? ok([effect("turns"), effect("pending")]) :
     failure("NEEDS_CLARIFICATION", "The native menu accepts a, b, or q.");
   if (ambiguous.test(input.text) && view.room === objects.gallery) {
     return failure("NEEDS_CLARIFICATION", "Which brass token do you mean, the red token or the blue token?");
@@ -119,9 +119,8 @@ export function projectEntities(view: View): EntityProjection[] {
 // command. Changed world state, elapsed turns, and boundary are checked separately.
 function storyOutcome(before: View, after: View, input: NativeInput, output: string): "success" | "failure" | null {
   if (input.kind === "character") {
-    const choices = { a: "alpha", b: "beta", q: "quit" };
-    const key = input.value.toLowerCase() as keyof typeof choices;
-    return output.includes("[F07:menu-choice=" + choices[key] + "]") && after.pending.kind === "line" ? "success" : null;
+    const key = input.value.toLowerCase() as keyof typeof menuChoices;
+    return output.includes("[F07:menu-choice=" + menuChoices[key] + "]") && after.pending.kind === "line" ? "success" : null;
   }
   switch (input.text) {
     case "menu": return output.includes("[F07:menu-open]") && after.pending.kind === "character" ? "success" : null;
@@ -177,4 +176,18 @@ export function observe(before: View, after: View, input: NativeInput) {
       effects.some(({ field }) => !allowed.has(field)) || unexpectedFailureEffect) return invalid();
   return ok({ outcome, time_cost, output: [output], effects,
     events: chime ? [{ kind: "native_timer", event: "chime", turn: after.turns }] : [] });
+}
+
+const receiptLines = Object.keys(commands).map((text) => ({ kind: "line" as const, text }));
+const receiptChoices = Object.keys(menuChoices).map((value) => ({ kind: "character" as const, value }));
+
+/** Historical receipts do not store the command. Require agreement among all matching qualified observations. */
+export function observeFixtureReceipt(before: View, after: View) {
+  const inputs = before.pending.kind === "character" ? receiptChoices : receiptLines;
+  const observations = inputs.flatMap((input) => {
+    const result = observe(before, after, input);
+    return result.ok ? [result.value] : [];
+  });
+  const expected = observations[0];
+  if (expected && observations.every(({ outcome }) => outcome === expected.outcome)) return expected;
 }

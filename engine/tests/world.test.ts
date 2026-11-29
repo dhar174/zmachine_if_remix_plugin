@@ -12,6 +12,7 @@ import { compileDirective } from "../src/policy/directive-compiler.ts";
 import { decodePortable, encodePortable, relocatePortable } from "../src/fixture/portable-session.ts";
 import type { PortableEntry } from "../src/fixture/portable-session.ts";
 import { publicHead, target as recoveryTarget } from "../src/fixture/session-contracts.ts";
+import { contextLimits } from "../src/fixture/read-contracts.ts";
 import { buildImage, executeWorld, validateImage } from "../src/turn/execution.ts";
 import { resolvePolicy } from "../src/policy/policy-resolver.ts";
 import { fixtureTools, scopes } from "../src/mcp/tools.ts";
@@ -20,7 +21,7 @@ import { TurnService } from "../src/turn/service.ts";
 import { limits, TurnImage } from "../src/turn/contracts.ts";
 import { turnBudget } from "../src/turn/limits.ts";
 import type { DurableReceipt, FaultPoint } from "../src/turn/contracts.ts";
-import { activeFact, remixStateRef } from "../src/world/model.ts";
+import { activeFact, remixStateRef, World } from "../src/world/model.ts";
 import { runWorldPlan } from "../src/world/operations.ts";
 import { fixtureImage } from "../src/fixture/synthetic-world.ts";
 import { openNativeFixture } from "../src/native/executor.ts";
@@ -127,6 +128,191 @@ void test("A01/A36 speech and belief require real participation and preserve obj
   assert.equal(canonicalJson(TurnImage.parse(JSON.parse(canonicalJson(fx.head())))), canonicalJson(fx.head()));
 });
 
+void test("#26 A36 separates facts, witnessed observations and actor beliefs", async (t) => {
+  for (const version of ["1.0.0", "2.0.0"] as const) await t.test(version, async (sub) => {
+    const fx = setup(undefined, Date.now, undefined, (image) => {
+      if (version === "2.0.0") image.snapshot.world = World.parse({ ...image.snapshot.world, version, rules: [], offers: [] });
+    });
+    sub.after(() => fx.close());
+    const player = "remix:player";
+    const guard = "remix:guard";
+    const absent = "remix:distant-guard";
+    const field = "world:description";
+    const relationship = "relationship:remix:player";
+    const initial = activeFact(fx.head().snapshot.world!, guard, field)!;
+    fx.mode("edit");
+    await fx.commit(fx.request("original-relationship", [{ kind: "remix.assign", entity_id: guard,
+      field: relationship, value: "acquaintance" }], "EDITOR"));
+    fx.mode("play");
+    await fx.commit(fx.request("observation", [{ kind: "observation.record", observer: player, subject: guard, field }]));
+    const lie = "We have known each other since childhood.";
+    await fx.commit(fx.request("lie", [{ kind: "speech.record", text: lie }], "PLAY", lie));
+    const speech = fx.head().snapshot.world!.events.find(({ kind }) => kind === "speech")!;
+    assert.equal(speech.kind, "speech");
+    await fx.commit(fx.request("belief", [{ kind: "belief.update", character: guard, evidence: speech.id }]));
+    fx.mode("edit");
+    const updated = "The guard now wears a blue cloak.";
+    const changed = await fx.commit(fx.request("replace-description", [{ kind: "remix.assign", entity_id: guard, field, value: updated }], "EDITOR"));
+    const inspect = (query: Parameters<typeof fx.service.inspectFixture>[1]) => take(fx.service.inspectFixture(fx.access, query));
+    const knowledge = (actor_id: string) => inspect({ kind: "knowledge", actor_id }).memories;
+    assert.deepEqual(knowledge(guard)?.map((memory) => [memory.kind, memory.kind === "belief" ? memory.evidence_id : memory.source_id]),
+      [["belief", speech.id], ["speech", speech.id]]);
+    assert.deepEqual(knowledge(absent), []);
+    const privateNote = { kind: "fact", entity_id: guard, field: "world:private_note" } as const;
+    assert.equal(inspect(privateNote).fact?.status, "PRESENT");
+
+    fx.mode("play");
+    const current = take(fx.service.readFixture(fx.access, undefined, { focus_entity_id: guard })).retrieval!;
+    assert.deepEqual(current.scene, { id: "remix:market", owner: "remix" });
+    assert.equal(current.focus, "VISIBLE");
+    const observed = current.memories.find(({ kind }) => kind === "observation");
+    assert.equal(observed?.kind, "observation");
+    assert.equal(observed.fact.value, initial.value);
+    assert.equal(observed.fact.source_id, initial.source);
+    assert.equal(observed.fact.until_revision, changed.receipt.revision);
+    assert.equal(current.facts.find(({ entity_id, field: key }) => entity_id === guard && key === field)?.value, updated);
+    assert.equal(current.facts.find(({ field }) => field === relationship)?.value, "acquaintance");
+    assert.deepEqual(current.memories.find(({ kind }) => kind === "speech"), { kind: "speech", speaker_id: player,
+      room_id: "remix:market", text: lie, source_id: speech.id, from_revision: speech.revision, until_revision: null });
+    assert.deepEqual(knowledge(guard), []);
+    assert.deepEqual(knowledge(absent), []);
+    assert.deepEqual(inspect(privateNote).fact, { status: "UNRESOLVED" });
+  });
+});
+
+void test("#26 bounds long context and rebuilds stable facts and active protections after reopening", async (t) => {
+  const guard = "remix:guard";
+  const distant = "remix:distant-guard";
+  const field = "world:description";
+  const sharedRule = "rule:stable-description";
+  const privateRule = "rule:vault-private-note";
+  const opaqueRule = (id: string) => "rule:" + canonicalDigest(["rule", id]);
+  const fx = setup(undefined, Date.now, undefined, ({ snapshot }) => {
+    const source = { source_id: snapshot.policy.sources[0]!.id, start: 0, end: 1 };
+    snapshot.policy.policy_amendment.invariants.push(
+      { id: sharedRule, protected: true, supersedes: [], source,
+        scope: { origins: ["remix"], entity_ids: [guard, distant], region_ids: ["region:market", "region:vault"], domains: ["presentation"] },
+        guard: { id: "field.unchanged", enforcement: "structural", parameters: { field } } },
+      { id: privateRule, protected: true, supersedes: [], source,
+        scope: { origins: ["remix"], entity_ids: [distant], region_ids: ["region:vault"], domains: ["presentation"] },
+        guard: { id: "field.unchanged", enforcement: "structural", parameters: { field: "world:private_note" } } },
+    );
+  });
+  t.after(() => fx.close());
+  const get = () => {
+    const { session_id, branch_id, generation_id, expected_revision, expected_policy_revision } = fx.head().snapshot.head;
+    return take(fx.service.readFixture(fx.access, undefined,
+      { expected_head: { session_id, branch_id, generation_id, expected_revision, expected_policy_revision }, focus_entity_id: guard }));
+  };
+  const original = get().retrieval!;
+  const initialFact = original.facts.find(({ entity_id, field: key }) => entity_id === guard && key === field);
+  assert.equal(initialFact?.source_id, "world-event:seed");
+  assert.deepEqual(original.protections, [opaqueRule(sharedRule)]);
+  assert.equal(original.protections_withheld, true);
+  assert.equal(take(fx.service.inspectFixture(fx.access, { kind: "rule", rule_id: opaqueRule(privateRule) })).rule, undefined);
+  assert.equal(take(fx.service.inspectFixture(fx.access, { kind: "rule", rule_id: opaqueRule(sharedRule) })).rule?.id, opaqueRule(sharedRule));
+
+  const protectedEdits = [[guard, field, sharedRule], [distant, "world:private_note", privateRule]] as const;
+  for (const [entity_id, protectedField, ruleId] of protectedEdits) {
+    const text = "Attempt the protected edit for " + entity_id;
+    const blocked = fx.request("protected-" + entity_id, [{ kind: "remix.assign", entity_id,
+      field: protectedField, value: "Unapproved prose" }], "EDITOR", text);
+    take(fx.service.browser.control(fx.access.owner_id, fx.head().snapshot.head, blocked.envelope.request_id, "/edit " + text));
+    const rejection = fx.service.prepareTurn(fx.access, blocked.envelope, blocked.proposal);
+    assert.ok(!rejection.ok);
+    assert.equal(rejection.error.status, "POLICY_CONFLICT");
+    assert.equal(rejection.error.why?.code, "invariant_violation");
+    assert.ok(rejection.error.why?.rule_ids.includes(opaqueRule(ruleId)));
+    if (entity_id === guard) assert.deepEqual(rejection.error.why?.evidence_ids, [initialFact.source_id]);
+    assert.equal(get().mode, "PLAY");
+  }
+
+  for (let index = 0; index < 22; index++) {
+    const text = index === 0 ? "Old witness zero." : "Long witness " + index + " " + "🌒".repeat(550);
+    await fx.commit(fx.request("long-" + index, [{ kind: "speech.record", text }], "PLAY", text));
+  }
+  const before = fx.head();
+  const current = get();
+  const selected = current.retrieval!;
+  assert.equal(selected.limited, true);
+  assert.ok(Buffer.byteLength(JSON.stringify(selected)) <= contextLimits.bytes);
+  assert.ok(selected.memories.length > 0 && selected.memories.length <= contextLimits.memories);
+  assert.equal(selected.recent.length, contextLimits.recent);
+  assert.equal(selected.recent[0]?.request_id, "request:long-21");
+  assert.deepEqual(selected.protections, original.protections);
+  assert.deepEqual(selected.facts.find(({ id }) => id === initialFact.id), initialFact);
+  assert.ok(!JSON.stringify(current).includes("Old witness zero."));
+  const actor = take(fx.service.inspectFixture(fx.access, { kind: "knowledge", actor_id: "remix:player" }));
+  assert.equal(actor.context.retrieval?.limited, true);
+  assert.ok(Buffer.byteLength(JSON.stringify(actor.memories)) <= contextLimits.bytes);
+  const first = actor.memories?.[0];
+  assert.equal(first?.kind, "speech");
+  first.text = "Caller alteration";
+  const rebuiltActor = take(fx.service.inspectFixture(fx.access, { kind: "knowledge", actor_id: "remix:player" }));
+  assert.equal(rebuiltActor.memories?.[0]?.kind === "speech" && rebuiltActor.memories[0].text.startsWith("Long witness 21 "), true);
+  const scoped = take(fx.service.inspectFixture(fx.access, { kind: "rule", rule_id: opaqueRule(sharedRule) }));
+  assert.equal(scoped.context.retrieval?.limited, false);
+  fx.reopen();
+  assert.deepEqual(get(), current);
+  assert.deepEqual(fx.head(), before);
+});
+
+void test("#93 signals an incomplete lineage scan even when no Play receipt fits", async (t) => {
+  const fx = setup();
+  t.after(() => fx.close());
+  const text = "Remember this market conversation.";
+  const { receipt } = await fx.commit(fx.request("older-play", [{ kind: "speech.record", text }], "PLAY", text));
+  const get = () => take(fx.service.readFixture(fx.access)).retrieval!;
+  fx.mode("edit");
+  const boundaries: Array<{ count: number; limited: boolean; receipts: string[] }> = [];
+  for (let count = 1; count <= 64; count++) {
+    await fx.commit(fx.request("editor-history-" + count, [{ kind: "remix.assign", entity_id: "remix:guard",
+      field: "world:description", value: "Edited description " + count }], "EDITOR"));
+    if (count >= 62) {
+      const { limited, recent } = get();
+      boundaries.push({ count, limited, receipts: recent.map(({ request_id }) => request_id) });
+    }
+  }
+  fx.mode("play");
+  const before = fx.head();
+  assert.deepEqual(get().recent, []);
+  assert.equal(get().limited, true);
+  assert.deepEqual(boundaries, [
+    { count: 62, limited: false, receipts: [receipt.request_id] },
+    { count: 63, limited: true, receipts: [receipt.request_id] },
+    { count: 64, limited: true, receipts: [] },
+  ]);
+  const exact = take(fx.service.inspectFixture(fx.access, { kind: "receipt", generation_id: receipt.generation_id, request_id: receipt.request_id }));
+  assert.equal(exact.receipt_on_active_lineage, true);
+  assert.equal(exact.receipts[0]?.request_id, receipt.request_id);
+  const history = take(fx.service.inspectFixture(fx.access, { kind: "history", limit: 2 }));
+  assert.equal(history.receipts.length, 2);
+  assert.equal(history.context.retrieval?.limited, true);
+  assert.deepEqual(fx.head(), before);
+});
+
+void test("#26 grounds the last eligible world note at the turn limit", async (t) => {
+  const receivers = Array.from({ length: 32 }, (_, index) => "remix:receiver-" + index);
+  const fx = setup(undefined, Date.now, undefined, ({ snapshot }) => {
+    snapshot.world!.entities.push(...receivers.map((id) => ({ id, kind: "character" as const, label: id,
+      room: "remix:market", source: "world-event:seed" })));
+  });
+  t.after(() => fx.close());
+  const committed = await fx.commit(fx.request("ground-thirty-two", receivers.map((holder, index) => ({
+    kind: "overlay.create", entity_kind: "item", entity: "remix:proof-item-" + index,
+    holder, region: "region:market", label: "Proof Item " + index,
+  }))));
+  const view = fx.service.viewFixtureReceipt(committed);
+  assert.equal(view.narration_facts.length, 32);
+  assert.equal(view.grounded_claims?.length, 33);
+  const last = view.grounded_claims?.at(-1);
+  assert.equal(last?.claim.kind, "overlay.create");
+  assert.equal(last.claim.entity, "remix:proof-item-31");
+  const checked = take(fx.service.inspectFixture(fx.access, { kind: "narration", generation_id: view.generation_id,
+    request_id: view.request_id, claims: [last] }));
+  assert.equal(checked.narration?.status, "GROUNDED");
+});
+
 void test("arrival and speech require separate turns, and the newcomer hears the later speech", async (t) => {
   const fx = setup();
   t.after(() => fx.close());
@@ -174,7 +360,13 @@ void test("A19/A30 generated identities and topology remain atomic through fault
   assert.equal(changed.error.subtype, "IDEMPOTENCY_CONFLICT");
   const connection = { kind: "overlay.connect", connection: "remix:market-exit", from: "remix:market", to: "remix:stall" } as const;
   await fx.commit(fx.request("connect", [connection]));
-  assert.deepEqual(fx.head().snapshot.world?.exits.map(({ from, to }) => [from, to]), [[connection.from, connection.to]]);
+  const exit = fx.head().snapshot.world?.exits[0];
+  assert.ok(exit);
+  assert.deepEqual([exit.from, exit.to], [connection.from, connection.to]);
+  const inspected = take(fx.service.inspectFixture(fx.access, { kind: "fact", entity_id: connection.connection, field: "topology:connection" }));
+  assert.equal(inspected.fact?.status, "PRESENT");
+  assert.deepEqual(inspected.fact.fact.value, { from: exit.from, to: exit.to });
+  assert.equal(inspected.fact.fact.source_id, exit.source);
 });
 
 void test("A02 overlay item grant is a one-time Editor operation with reversible containment", async (t) => {
@@ -611,7 +803,7 @@ void test("A07 initial speech and rule installation resolve protected dependenci
   assert.ok(result.trace.rule_ids.includes("rule:vault"));
   assert.equal((await rejectPlay(speech, attempt)).status, "POLICY_CONFLICT");
   assert.equal(speech.head().snapshot.world!.beliefs.length, 0);
-  assert.equal(speech.store.fixtureReceipts(speech.head().checkpoint.checkpoint_id, 10)
+  assert.equal(speech.store.fixtureReceipts(speech.head().checkpoint.checkpoint_id, 10).records
     .some(({ receipt }) => receipt.request_id === attempt.envelope.request_id), false);
 
   await seedMarketGossip(install);
@@ -706,7 +898,7 @@ void test("one monotonic turn deadline rolls back a cascade that expires during 
   assert.equal(rejected.error.status, "ABORTED");
   assert.equal(rejected.error.retry, "same_request");
   assert.deepEqual(fx.head(), before);
-  assert.equal(fx.store.fixtureReceipts(before.checkpoint.checkpoint_id, 10)
+  assert.equal(fx.store.fixtureReceipts(before.checkpoint.checkpoint_id, 10).records
     .some(({ receipt }) => receipt.request_id === action.envelope.request_id), false);
   expire = false;
   assert.equal(take(await attempt()).receipt.event_ids.length, 3);

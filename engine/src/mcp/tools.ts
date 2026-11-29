@@ -1,8 +1,10 @@
 import { z } from "zod";
 import { HeadExpectation } from "../contracts.ts";
 import { restoreResult, saveId, saveResult } from "../fixture/recovery-contracts.ts";
-import { compilerView, digest, fixtureContext, opaque, preparedAction, receiptView, requestAction, requestId,
+import { compilerView, digest, fixtureContext, opaque, preparedAction, publicHead, receiptView, requestAction, requestId,
   sessionRef, target } from "../fixture/session-contracts.ts";
+import { contextEntity, ContextMemory, contextLimits, FactSelection, inspectionQuery, NarrationCheck,
+  ReadExplanation } from "../fixture/read-contracts.ts";
 import type { Failure, Result } from "../ports.ts";
 import { failure, ok } from "../turn/contracts.ts";
 import type { TurnService } from "../turn/service.ts";
@@ -11,21 +13,15 @@ export const scopes = { read: "probe:read", launch: "probe:import", stage: "prob
 export type Principal = { owner: z.infer<typeof HeadExpectation.shape.owner_id>; scopes: ReadonlySet<string> };
 const version = z.literal("1.0.0");
 const ref = sessionRef.extend({ version });
-const contextInput = ref.extend({ request_id: requestId.optional(), source_ref: opaque("source").optional() });
+const readOptions = { expected_head: publicHead.optional(), focus_entity_id: contextEntity.optional() };
+const contextInput = ref.extend({ ...readOptions, request_id: requestId.optional(), source_ref: opaque("source").optional() });
 const controlInput = ref.extend({ request_id: requestId, mode: z.enum(["PLAY", "EDITOR"]) });
-const historyQuery = z.discriminatedUnion("kind", [
-  z.strictObject({ kind: z.literal("facts") }),
-  z.strictObject({ kind: z.literal("rules") }),
-  z.strictObject({ kind: z.literal("offers") }),
-  z.strictObject({ kind: z.literal("history"), limit: z.int().min(1).max(10).optional() }),
-  z.strictObject({ kind: z.literal("receipt"), generation_id: target.shape.generation_id, request_id: requestId }),
-]);
 const failureView = z.strictObject({
   version,
   status: z.enum(["VALIDATION_FAILED", "NEEDS_CLARIFICATION", "NEEDS_APPROVAL", "STALE_REVISION", "POLICY_CONFLICT",
     "CAPABILITY_MISSING", "ABORTED", "INSUFFICIENT_SCOPE"]),
   message: z.string(), retry: z.enum(["none", "same_request", "refresh"]),
-  subtype: z.literal("IDEMPOTENCY_CONFLICT").optional(),
+  subtype: z.literal("IDEMPOTENCY_CONFLICT").optional(), why: ReadExplanation.optional(),
 });
 const view = z.strictObject({ status: z.literal("CONTEXT"), context: fixtureContext, compiler: compilerView.optional() });
 const approvalLink = z.string().url();
@@ -43,7 +39,9 @@ const inactive = z.strictObject({ status: z.literal("INACTIVE"), proposal_digest
     requires: z.array(z.string()) })).max(512) });
 const committed = z.strictObject({ status: z.literal("COMMITTED"), receipt: receiptView });
 const inspection = z.strictObject({ status: z.literal("INSPECTION"), context: fixtureContext,
-  receipts: z.array(receiptView).max(10), receipt_on_active_lineage: z.boolean().optional() });
+  receipts: z.array(receiptView).max(contextLimits.recent), receipt_on_active_lineage: z.boolean().optional(),
+  fact: FactSelection.optional(), rule: fixtureContext.shape.rules.element.optional(),
+  memories: z.array(ContextMemory).max(contextLimits.memories).optional(), narration: NarrationCheck.optional() });
 
 function route<T extends z.ZodObject, V extends z.ZodType>(
   input: T, output: V, scope: string, description: string, write: boolean, destructive: boolean,
@@ -96,20 +94,15 @@ export function fixtureTools(service: TurnService, origin: string, browserAvaila
         return result.ok ? ok({ status: "CONTEXT" as const, context: result.value }) : result;
       }),
     get_turn_context: route(contextInput, view, scopes.read,
-      "Read bounded fixture context. A browser-recorded source reference returns authorized text and compiler inputs.",
+      "Read the bounded active scene and witnessed context. Supply expected_head to require the exact revision. A browser-recorded source reference returns authorized compiler inputs.",
       false, false, (who, args) => {
         const access = scoped(who, args);
         if (!args.source_ref) {
-          const result = service.readFixture(access, args.request_id);
+          const result = service.readFixture(access, args.request_id, args);
           return result.ok ? ok({ status: "CONTEXT" as const, context: result.value }) : result;
         }
-        const compiler = service.fixtureCompilerView(access, args.source_ref);
-        if (!compiler.ok) return compiler;
-        if (args.request_id && args.request_id !== compiler.value.request_id) {
-          return failure("VALIDATION_FAILED", "Invalid or unavailable fixture target.");
-        }
-        const result = service.readFixture(access, compiler.value.request_id);
-        return result.ok ? ok({ status: "CONTEXT" as const, context: result.value, compiler: compiler.value }) : result;
+        const result = service.fixtureCompilerContext(access, args.source_ref, args);
+        return result.ok ? ok({ status: "CONTEXT" as const, ...result.value }) : result;
       }),
     set_input_mode: route(controlInput, z.strictObject({ status: z.literal("NEEDS_BROWSER_CONTROL"), control_url: approvalLink,
       current_mode: z.enum(["PLAY", "EDITOR"]), requested_mode: z.enum(["PLAY", "EDITOR"]) }), scopes.read,
@@ -149,10 +142,10 @@ export function fixtureTools(service: TurnService, origin: string, browserAvaila
           args.candidate_id, args.diff_digest, browserAvailable);
         return result.ok ? ok(committedView(service.viewFixtureReceipt(result.value))) : result;
       }),
-    inspect_session: route(ref.extend({ query: historyQuery }), inspection, scopes.read,
-      "Read an authorized fixture head and bounded facts, rules or receipts. This never advances time.",
+    inspect_session: route(ref.extend({ ...readOptions, query: inspectionQuery }), inspection, scopes.read,
+      "Inspect authorized facts, rules, knowledge or receipts. Check proposed narration against an exact committed receipt. These reads cost no game time.",
       false, false, (who, args) => {
-        const result = service.inspectFixture(scoped(who, args), args.query);
+        const result = service.inspectFixture(scoped(who, args), args.query, args);
         return result.ok ? ok({ status: "INSPECTION" as const, ...result.value }) : result;
       }),
     save_session: route(z.strictObject({ version, target }), saveResult, scopes.commit,
@@ -171,8 +164,11 @@ export function fixtureTools(service: TurnService, origin: string, browserAvaila
   };
 }
 
-export function toolFailure({ status, message, retry, subtype }: Failure) {
-  return failureView.omit({ version: true }).parse({ status, message, retry, ...(subtype ? { subtype } : {}) });
+export function toolFailure({ status, message, retry, subtype, why }: Failure) {
+  const explanation = why ?? (["POLICY_CONFLICT", "CAPABILITY_MISSING", "STALE_REVISION"].includes(status)
+    ? { code: status.toLowerCase(), rule_ids: [], capability_ids: [], evidence_ids: [] } : undefined);
+  return failureView.omit({ version: true }).parse({ status, message, retry, ...(subtype ? { subtype } : {}),
+    ...(explanation ? { why: explanation } : {}) });
 }
 
 export function insufficientScope() {

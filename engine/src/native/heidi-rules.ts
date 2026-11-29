@@ -74,6 +74,13 @@ export function observeHeidi(before: View, after: View, input: NativeInput) {
     events: after.dead === 2 ? [{ kind: "native_ending", outcome: "won" }] : [] });
 }
 
+export function observeHeidiReceipt(before: View, after: View) {
+  const step = walkthrough[before.turns];
+  if (!step) return;
+  const result = observeHeidi(before, after, { kind: "line", text: step.command });
+  if (result.ok) return result.value;
+}
+
 export function heidiEntities(view: View): EntityProjection[] {
   const entities = new Map<string, EntityProjection>();
   for (const name of fieldNames) {

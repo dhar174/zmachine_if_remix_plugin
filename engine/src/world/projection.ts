@@ -107,40 +107,42 @@ export function ownedByWorld(world: World, id: string): boolean {
 }
 
 
-const worldNote = z.discriminatedUnion("kind", [
-  z.strictObject({ kind: z.literal("offer.created"), id: z.string(), item: z.string(),
-    giver: z.string(), recipient: z.string() }),
-  z.strictObject({ kind: z.literal("speech"), speaker: z.string(), text: z.string() }),
-  z.strictObject({ kind: z.literal("overlay.create"), entity: z.string(), entity_kind: z.enum(["location", "character", "item"]),
-    label: z.string(), room: z.string().optional(), holder: z.string().optional() }),
-  z.strictObject({ kind: z.literal("overlay.connect"), connection: z.string(), from: z.string(), to: z.string() }),
-  z.strictObject({ kind: z.literal("inventory.transfer"), item: z.string(), from: z.string(), to: z.string() }),
+const noteId = z.string().min(1).max(256);
+export const WorldNote = z.discriminatedUnion("kind", [
+  z.strictObject({ kind: z.literal("offer.created"), id: noteId, item: noteId, giver: noteId, recipient: noteId }),
+  z.strictObject({ kind: z.literal("speech"), speaker: noteId, text: z.string().min(1).max(2048) }),
+  z.strictObject({ kind: z.literal("overlay.create"), entity: noteId, entity_kind: z.enum(["location", "character", "item"]),
+    label: z.string().min(1).max(256), room: noteId.optional(), holder: noteId.optional() }),
+  z.strictObject({ kind: z.literal("overlay.connect"), connection: noteId, from: noteId, to: noteId }),
+  z.strictObject({ kind: z.literal("inventory.transfer"), item: noteId, from: noteId, to: noteId }),
 ]);
 
 /** Revalidate structured narration against the revision that produced it. */
-export function visibleWorldNote(text: string, world: World | undefined, revision: number): string | undefined {
-  if (!world) return;
+export function worldNoteProof(text: string, world: World, revision: number, view = worldView(world)) {
   let raw: unknown;
   try { raw = JSON.parse(text); } catch { return; }
-  const parsed = worldNote.safeParse(raw);
+  const parsed = WorldNote.safeParse(raw);
   if (!parsed.success) return;
   const note = parsed.data;
-  const { entities, events, roomOf } = worldView(world);
+  const { entities, events, roomOf, factBefore } = view;
   const scene = roomOf(world.player, revision);
   if (!scene) return;
   const createdAt = (source: string) => events.get(source)?.revision === revision;
+  const proof = (evidence_id: string) => ({ evidence_id, claim: note });
   switch (note.kind) {
     case "offer.created": {
       const offer = world.version === "2.0.0" && world.offers.find(({ id }) => id === note.id);
       if (!offer || !createdAt(offer.id) || offer.item !== note.item || offer.giver !== note.giver ||
           offer.recipient !== note.recipient || offer.recipient !== world.player ||
           roomOf(offer.giver, revision) !== scene || roomOf(offer.item, revision) !== scene) return;
-      break;
+      return proof(offer.id);
     }
-    case "speech":
-      if (!world.events.some((event) => event.kind === "speech" && event.revision === revision && event.room === scene &&
-          event.speaker === note.speaker && event.text === note.text)) return;
-      break;
+    case "speech": {
+      const event = world.events.find((entry) => entry.kind === "speech" && entry.revision === revision && entry.room === scene &&
+        entry.speaker === note.speaker && entry.text === note.text &&
+        (entry.speaker === world.player || entry.listeners.includes(world.player)));
+      return event && proof(event.id);
+    }
     case "overlay.create": {
       const entity = entities.get(note.entity);
       if (!entity || entity.kind === "location" || entity.kind !== note.entity_kind || entity.label !== note.label ||
@@ -148,19 +150,23 @@ export function visibleWorldNote(text: string, world: World | undefined, revisio
           (entity.kind === "character" ? note.room !== entity.room || note.holder !== undefined :
             note.room !== undefined || !world.facts.some((fact) => fact.subject === entity.id &&
               fact.field === "inventory:holder" && fact.from === revision && fact.value === note.holder))) return;
-      break;
+      return proof(entity.source);
     }
-    case "overlay.connect":
-      if (!world.exits.some((exit) => exit.id === note.connection && exit.from === scene && exit.from === note.from &&
-          exit.to === note.to && createdAt(exit.source))) return;
-      break;
+    case "overlay.connect": {
+      const exit = world.exits.find((entry) => entry.id === note.connection && entry.from === scene && entry.from === note.from &&
+        entry.to === note.to && createdAt(entry.source));
+      return exit && proof(exit.source);
+    }
     case "inventory.transfer": {
       if ([note.item, note.from, note.to].some((id) => roomOf(id, revision) !== scene)) return;
-      const placements = world.facts.filter((fact) => fact.subject === note.item && fact.field === "inventory:holder");
-      if (!placements.some((fact) => fact.until === revision && fact.value === note.from) ||
-          !placements.some((fact) => fact.from === revision && fact.value === note.to)) return;
-      break;
+      const placement = world.facts.find((fact) => fact.subject === note.item && fact.field === "inventory:holder" &&
+        fact.from === revision && fact.value === note.to && factBefore(note.item, fact.field, fact.source)?.value === note.from);
+      return placement && proof(placement.source);
     }
   }
-  return canonicalJson(note);
+}
+
+export function visibleWorldNote(text: string, world: World, revision: number): string | undefined {
+  const proof = worldNoteProof(text, world, revision);
+  return proof && canonicalJson(proof.claim);
 }

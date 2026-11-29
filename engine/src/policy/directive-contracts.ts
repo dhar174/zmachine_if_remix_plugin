@@ -61,7 +61,7 @@ const diagnostic = z.strictObject({
   code: z.enum(["invalid", "stale_context", "invalid_source", "duplicate_id", "invalid_reference",
     "cyclic_lineage", "uncovered_source", "untrusted_source", "unresolved", "policy_conflict",
     "unsupported_guard", "unsafe_partition", "unsupported_dependency"]),
-  path, clause_id: id.optional(), message: z.string(),
+  path, clause_id: id.optional(), rule_id: id.optional(), message: z.string(),
 });
 const clauseRecord = z.strictObject({
   id, source: span, quote: z.string(), requires: z.array(id),

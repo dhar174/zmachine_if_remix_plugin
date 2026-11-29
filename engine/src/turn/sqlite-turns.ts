@@ -224,11 +224,21 @@ export class SQLiteTurns {
       .run(area, key, canonicalJson(body));
   }
 
-  fixtureReceipts(checkpoint: string, limit: number): DurableReceipt[] {
-    return this.db.prepare(lineage +
-      "SELECT r.receipt FROM ancestry a JOIN requests r ON r.checkpoint=a.id WHERE r.receipt IS NOT NULL " +
-      "ORDER BY json_extract(r.receipt,'$.receipt.revision') DESC LIMIT ?",
-    ).all(checkpoint, limit).map(({ receipt }) => DurableReceipt.parse(parseJson(z.string().parse(receipt))));
+  fixtureReceipts(checkpoint: string, limit: number, playerOnly = false) {
+    const lastDepth = 63;
+    const rows = this.db.prepare(`WITH RECURSIVE recent(id,depth) AS (
+      SELECT ?,0 UNION ALL SELECT l.parent,a.depth+1 FROM checkpoint_links l JOIN recent a ON a.id=l.id
+      WHERE l.parent IS NOT NULL AND a.depth<?
+    ), selected AS (
+      SELECT a.depth,r.receipt FROM recent a JOIN requests r ON r.checkpoint=a.id
+      WHERE r.receipt IS NOT NULL AND (?=0 OR json_extract(r.receipt, '$.receipt.visibility')='player')
+      ORDER BY a.depth LIMIT ?
+    )
+    SELECT s.receipt,b.scan_limited FROM (
+      SELECT EXISTS(SELECT 1 FROM recent a JOIN checkpoint_links l ON l.id=a.id WHERE a.depth=? AND l.parent IS NOT NULL) AS scan_limited
+    ) b LEFT JOIN selected s ON true ORDER BY s.depth`).all(checkpoint, lastDepth, Number(playerOnly), limit, lastDepth);
+    const records = rows.flatMap(({ receipt }) => receipt === null ? [] : [DurableReceipt.parse(parseJson(z.string().parse(receipt)))]);
+    return { records, scanLimited: rows[0]?.scan_limited === 1 };
   }
 
   isAncestor(checkpoint: string, historical: string): boolean {

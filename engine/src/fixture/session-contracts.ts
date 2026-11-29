@@ -4,6 +4,7 @@ import { CompilationInput, CompilationProposal, ModelInterpretation } from "../p
 import { startupRecord } from "../native/checkpoint.ts";
 import { Offer, OfferAccept, RuleDefinition, RuleStep } from "../world/rule-contracts.ts";
 import { BridgeAction, BridgeReceipt, BridgeScene, pedestalAnchor } from "../turn/bridge-contracts.ts";
+import { ContextRetrieval, GroundedClaim, maxGroundedClaims, ReadExplanation } from "./read-contracts.ts";
 
 const version = z.literal("1.0.0");
 export const opaque = (prefix: string) => z.string().regex(new RegExp("^" + prefix + ":[0-9a-f-]{36}$", "u"));
@@ -62,6 +63,7 @@ export const fixtureContext = z.strictObject({
     .max(64).optional(),
   clocks: z.strictObject({ native: z.int().nonnegative(), overlay: z.int().nonnegative() }).nullable(),
   facts: visibleFacts, rules: publicRules, native: nativeContext.optional(), restored_from: publicHead.optional(),
+  retrieval: ContextRetrieval.optional(),
 });
 export const compilerView = z.strictObject({
   source_ref: opaque("source"), source_id: z.string(), text: z.string(),
@@ -73,8 +75,9 @@ export const receiptView = z.strictObject({
   version, ...publicHead.pick({ session_id: true, branch_id: true, generation_id: true }).shape, request_id: requestId,
   status: z.literal("COMMITTED"), revision: z.int().nonnegative(), policy_revision: z.int().nonnegative(),
   native_output: z.array(z.string()), event_ids: z.array(z.string()), narration_facts: z.array(z.string()),
-  time_cost: z.int().nonnegative(), in_fiction_result: z.enum(["success", "failure"]), warnings: z.array(z.string()),
+  time_cost: z.int().nonnegative(), in_fiction_result: z.enum(["success", "failure", "unresolved"]), warnings: z.array(z.string()),
   rule_ids: z.array(z.string()), capability_ids: z.array(z.string()),
+  grounded_claims: z.array(GroundedClaim).max(maxGroundedClaims).optional(), why: ReadExplanation.optional(),
   behavior_steps: z.array(RuleStep).max(32).optional(),
   bridge: BridgeReceipt.optional(),
 });

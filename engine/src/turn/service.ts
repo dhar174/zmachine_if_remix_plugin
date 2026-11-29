@@ -4,10 +4,14 @@ import { capture, compilationRecord, compilerView, fixtureContext, launchRecord,
   receiptView, requestAction, sessionRef, sourceRecord, subset, target } from "../fixture/session-contracts.ts";
 import { fixtureGuards, fixtureImage, fixtureNativeWrite, fixtureRoom, fixtureStory, rulesFixtureImage } from "../fixture/synthetic-world.ts";
 import type { FixtureProfile } from "../fixture/synthetic-world.ts";
-import { activeFact, worldView } from "../world/model.ts";
+import { activeRules, buildRetrieval, FixtureContextIndex, publicReference, recentKnowledge, readSources, ruleSummary, selectFact,
+  visibleRules } from "../fixture/context.ts";
+import { checkNarration, groundedReceipt } from "../fixture/narration.ts";
+import { contextLimits } from "../fixture/read-contracts.ts";
+import type { ContextMemory, FactSelection, inspectionQuery, NarrationCheck } from "../fixture/read-contracts.ts";
 import { OfferAccept } from "../world/rule-contracts.ts";
 import { offerEligible } from "../world/rule-state.ts";
-import { heidiStory, isNativeStory, nativePayload, validateStoryBytes } from "../native/checkpoint.ts";
+import { heidiStory, isNativeStory, nativePayload, nativeStory, validateStoryBytes } from "../native/checkpoint.ts";
 import { createNativeFixtureExecutor, nativeContext, openNativeFixture } from "../native/executor.ts";
 import { coveredInput } from "../native/profiles.ts";
 import { compileDirective, selectDirectiveSubset } from "../policy/directive-compiler.ts";
@@ -15,18 +19,18 @@ import type { CompilationProposal, ModelInterpretation, SupportedSubsetSelection
 import { Authority } from "../auth/authority.ts";
 import type { Permit } from "../auth/authority.ts";
 import { CandidateHandle, HeadExpectation, RequestIdentity, TurnEnvelope as CoreTurnEnvelope, canonicalDigest, canonicalJson } from "../contracts.ts";
-import type { Result } from "../ports.ts";
+import type { Failure, Result } from "../ports.ts";
 import { CompilationInput } from "../policy/directive-contracts.ts";
 import { ResolverProposal } from "../policy/resolver-contracts.ts";
-import type { EffectPlan, ResolverSnapshot } from "../policy/resolver-contracts.ts";
+import type { EffectPlan, Resolution, ResolverSnapshot } from "../policy/resolver-contracts.ts";
 import { DurableReceipt, TurnImage, conflict, failure, invalid, limits, ok, stale } from "./contracts.ts";
 import type { Access, FaultPoint, Stage, TurnExecutor } from "./contracts.ts";
 import { turnBudget } from "./limits.ts";
 import type { TurnBudget } from "./limits.ts";
 import { buildImage, executeBridge, executeWorld, jsonEvent, supported, validateImage } from "./execution.ts";
-import { BridgeAction, isBridgeAction, pedestalAnchor } from "./bridge-contracts.ts";
+import { BridgeAction, isBridgeAction, pedestalAnchor, pedestalCapability } from "./bridge-contracts.ts";
 import { atPedestal, bridgeContext, bridgeReceipt, publicBridge } from "./extension-bridge.ts";
-import { visibleWorldNote, worldInspection } from "../world/projection.ts";
+import { worldInspection } from "../world/projection.ts";
 import { SQLiteTurns, branchKey } from "./sqlite-turns.ts";
 import type { TurnStore } from "./sqlite-turns.ts";
 import { FixtureRecovery } from "../fixture/recovery.ts";
@@ -38,7 +42,17 @@ const TurnEnvelope = CoreTurnEnvelope.extend({
   fixture_action_digest: z.string().regex(/^[0-9a-f]{64}$/u).optional(),
 });
 type TurnEnvelope = z.infer<typeof TurnEnvelope>;
-const nativePaused = () => failure("CAPABILITY_MISSING", "Native input is paused in the extension. Use the pedestal passage to return.");
+type FixtureRead = { expected_head?: z.infer<typeof publicHead> | undefined; focus_entity_id?: string | undefined };
+type InspectionQuery = z.infer<typeof inspectionQuery>;
+type FixtureInspection = { context: z.infer<typeof fixtureContext>; receipts: z.infer<typeof receiptView>[];
+  receipt_on_active_lineage?: boolean; fact?: z.infer<typeof FactSelection>; rule?: z.infer<typeof fixtureContext>["rules"][number];
+  memories?: z.infer<typeof ContextMemory>[]; narration?: z.infer<typeof NarrationCheck> };
+const fixtureCapability = "capability:fixture";
+const nativeInputCapability = (kind: "line" | "character") => "capability:z5-" + kind;
+const missingCapability = (message: string, code: string, capability: string) =>
+  withWhy(failure("CAPABILITY_MISSING", message), { code, rule_ids: [], capability_ids: [capability], evidence_ids: [] });
+const nativePaused = (kind: "line" | "character") => missingCapability(
+  "Native input is paused in the extension. Use the pedestal passage to return.", "native_paused", nativeInputCapability(kind));
 type Head = ReturnType<typeof expected>;
 type Prepared = { kind: "prepared"; handle: CandidateHandle; diff: string; diff_digest: string };
 type Preparation = Prepared | { kind: "committed"; record: DurableReceipt } |
@@ -46,6 +60,10 @@ type Preparation = Prepared | { kind: "committed"; record: DurableReceipt } |
 type Work = { image: TurnImage; stage: Stage; plan: EffectPlan; claim: string; draft: boolean; permit: Permit | undefined };
 type Commit = Result<DurableReceipt>;
 type BrowserOperations = Pick<Authority, "display" | "confirm" | "control" | "issueLease" | "revokeCandidate" | "revokeLease">;
+
+function withWhy({ error }: Extract<Result<never>, { ok: false }>, why: NonNullable<Failure["why"]>): Extract<Result<never>, { ok: false }> {
+  return { ok: false, error: { ...error, why } };
+}
 
 function expected(item: HeadExpectation): HeadExpectation {
   const { owner_id, session_id, branch_id, generation_id, expected_revision, expected_policy_revision } = item;
@@ -79,6 +97,7 @@ const unavailable =() => failure("ABORTED", "Turn storage or execution is unavai
 export class TurnService {
   private readonly store: TurnStore;
   private readonly authority: Authority;
+  private readonly contextIndex = new FixtureContextIndex();
   private readonly inFlight = new Map<string, { digest: string; candidate: string; diff: string; promise: Promise<Commit>; abort: AbortController }>();
   private inTransaction = false;
   readonly browser: BrowserOperations;
@@ -332,60 +351,88 @@ readonly fixtureProfile: FixtureProfile;
       ...generation_rules.map((rule) => ({ ...rule, kind: "permission" as const }))];
   }
 
-  readFixture(access: Access, requestId?: string): Result<z.infer<typeof fixtureContext>> {
+  private fixtureHistory(access: Access, checkpoint: string, limit: number, playerOnly = false) {
+    const { records, scanLimited } = this.store.fixtureReceipts(checkpoint, limit, playerOnly);
+    return { records: records.filter(({ receipt }) => branchKey(receipt) === branchKey(access)), scanLimited };
+  }
+
+  private fixtureSources(image: TurnImage, draft: boolean) {
+    const { checkpoint } = image;
+    const inside = checkpoint.bridge?.owner === "remix";
+    const native = isNativeStory(checkpoint.story_sha256) ? nativeContext(image, draft || inside) : undefined;
+    const sources = readSources(image, draft, native?.projection ?? null, this.contextIndex.read(image));
+    return { native, sources };
+  }
+
+  private projectFixture(access: Access, options: FixtureRead, requestId?: string, purpose?: InspectionQuery["kind"]) {
+    const base = this.fixtureBase(access);
+    if (!base) return invalid();
+    const { image, draft } = base;
+    const { checkpoint } = image;
+    const mode = this.authority.context(access.owner_id, image.snapshot.head, requestId);
+    if (!mode.ok) return mode;
+    const head = this.publicFixtureHead(image.snapshot.head);
+    if (options.expected_head && canonicalJson(options.expected_head) !== canonicalJson(head)) return stale();
+
+    const bridge = checkpoint.bridge;
+    const inside = bridge?.owner === "remix";
+    const anchorReady = !draft && (inside || atPedestal(image));
+    const pending = draft || inside ? null : checkpoint.native_state.pending_input.kind;
+    const { native, sources } = this.fixtureSources(image, draft);
+    const world = sources.active?.world;
+    const projection = sources.active?.view;
+    const editor = mode.value.mode === "EDITOR";
+    const allRules = activeRules(image, this.fixtureRules(image));
+    const rules = editor && purpose === "rules" ? allRules : visibleRules(sources, allRules);
+    const capabilities = pending === "line" || pending === "character"
+      ? [native ? nativeInputCapability(pending) : fixtureCapability] : [];
+    if (anchorReady) capabilities.push(pedestalCapability);
+    const recent = draft || purpose ? undefined : this.fixtureHistory(access, checkpoint.checkpoint_id, contextLimits.recent + 1, true);
+    const retrieval = buildRetrieval(sources, allRules, capabilities, recent?.records ?? [],
+      { focus: options.focus_entity_id, includeDetails: !purpose || purpose === "facts" });
+    if (recent?.scanLimited) retrieval.limited = true;
+
+    const facts = image.snapshot.entities.filter(({ id }) => sources.visible.has(id) || (!inside && id === fixtureRoom))
+      .flatMap(({ id: entity_id, surfaces }) => surfaces.flatMap(({ field, coverage, domain, fact }) =>
+      coverage === "complete" && domain === "presentation" && fact.state === "present" && typeof fact.value === "string"
+        ? [{ entity_id, field, value: fact.value, evidence_id: fact.evidence_id }] : []));
+    if (inside) {
+      const description = sources.facts.find(({ entity_id, field }) => entity_id === bridge.room_id && field === "world:description");
+      if (description && typeof description.value === "string") facts.push({ entity_id: description.entity_id,
+        field: description.field, value: description.value, evidence_id: description.source_id });
+    }
+    const behavior = world?.version === "2.0.0" && projection ? {
+      ...(editor && purpose === "rules" ? { behavior_rules: world.rules.map(({ definition }) => definition) } : {}),
+      pending_offers: world.offers.filter(({ consumed_by, recipient, giver, item }) => consumed_by === null &&
+        recipient === world.player && offerEligible(world, projection, giver, item, checkpoint.revision)).slice(0, 32)
+        .map(({ id, giver, recipient, item }) => ({ id, giver, recipient, item })),
+    } : {};
+    const restored_from = draft ? undefined : this.store.restoreOrigin(image.snapshot.head);
+    const context = fixtureContext.parse({
+      ...(restored_from ? { restored_from } : {}),
+      head, state: draft ? "draft" : "active", mode: mode.value.mode, story_sha256: checkpoint.story_sha256,
+      pending_input: pending,
+      operations: draft ? ["initial_directive"] : [
+        ...(!inside ? ["play"] : []), "editor_assignment", "policy_amendment", "inspect",
+        ...(world ? bridge && world.version === "1.0.0" ? ["overlay.speech"] :
+          ["rule.install", "overlay.speech", "offer.accept"] : []),
+        ...(inside ? ["bridge.return"] : anchorReady && bridge ? ["bridge.enter"] :
+          anchorReady && !image.snapshot.world ? ["bridge.author"] : [])],
+      ...(anchorReady ? { extension_anchor: pedestalAnchor } : {}),
+      ...(bridge ? { bridge: publicBridge(bridge) } : {}),
+      ...(world ? { overlay_entities: sources.entities.slice(0, 64).map(({ id, label, kind }) => ({ id, label, kind })) } : {}), ...behavior,
+      clocks: draft ? null : { native: checkpoint.clocks.native, overlay: checkpoint.clocks.overlay },
+      facts: draft ? [] : facts.slice(0, contextLimits.facts),
+      ...(native ? { native } : {}),
+      rules: rules.slice(0, contextLimits.protections).map((rule) => ruleSummary(rule, editor && purpose === "rules")), retrieval,
+    });
+    return ok({ context, image, draft, editor, sources, allRules });
+  }
+
+  readFixture(access: Access, requestId?: string, options: FixtureRead = {}): Result<z.infer<typeof fixtureContext>> {
     return this.atomic(() => {
-      const base = this.fixtureBase(access);
-      if (!base) return invalid();
-      const { image, draft } = base;
-      const story = image.checkpoint.story_sha256;
-      const mode = this.authority.context(access.owner_id, image.snapshot.head, requestId);
-      if (!mode.ok) return mode;
-      const head = this.publicFixtureHead(image.snapshot.head);
-      const facts = image.snapshot.entities.flatMap(({ id: entity_id, surfaces }) =>
-        surfaces.flatMap(({ field, coverage, domain, fact }) =>
-          coverage === "complete" && domain === "presentation" && fact.state === "present" && typeof fact.value === "string"
-            ? [{ entity_id, field, value: fact.value, evidence_id: fact.evidence_id }] : []));
-      const restored_from = draft ? undefined : this.store.restoreOrigin(image.snapshot.head);
-      const bridge = image.checkpoint.bridge;
-      const inside = bridge?.owner === "remix";
-      const anchorReady = !draft && (inside || atPedestal(image));
-      const world = !draft && (!bridge || inside) && image.snapshot.world;
-      const projection = world ? worldView(world) : undefined;
-      const revision = image.checkpoint.revision;
-      const editor = mode.value.mode === "EDITOR";
-      const scene = world && projection?.roomOf(world.player, revision);
-      const visible = world && world.entities.filter(({ id }) => editor || projection?.roomOf(id, revision) === scene)
-        .slice(0, 64).map(({ id, label, kind }) => ({ id, label, kind }));
-      if (inside && world) {
-        const description = activeFact(world, bridge.room_id, "world:description");
-        if (description) facts.push({ entity_id: bridge.room_id, field: description.field,
-          value: description.value, evidence_id: description.source });
-      }
-      const behavior = world && world.version === "2.0.0" && projection ? {
-        ...(editor ? { behavior_rules: world.rules.map(({ definition }) => definition) } : {}),
-        pending_offers: world.offers.filter(({ consumed_by, recipient, giver, item }) => consumed_by === null &&
-          recipient === world.player && offerEligible(world, projection, giver, item, revision)).slice(0, 32)
-          .map(({ id, giver, recipient, item }) => ({ id, giver, recipient, item })),
-      } : {};
-      return ok(fixtureContext.parse({
-        ...(restored_from ? { restored_from } : {}),
-        head, state: draft ? "draft" : "active", mode: mode.value.mode, story_sha256: story,
-        pending_input: draft || inside ? null : image.checkpoint.native_state.pending_input.kind,
-        operations: draft ? ["initial_directive"] : [
-          ...(!inside ? ["play"] : []), "editor_assignment", "policy_amendment", "inspect",
-          ...(world ? bridge && world.version === "1.0.0" ? ["overlay.speech"] :
-            ["rule.install", "overlay.speech", "offer.accept"] : []),
-          ...(inside ? ["bridge.return"] : anchorReady && bridge ? ["bridge.enter"] :
-            anchorReady && !image.snapshot.world ? ["bridge.author"] : [])],
-        ...(anchorReady ? { extension_anchor: pedestalAnchor } : {}),
-        ...(bridge ? { bridge: publicBridge(bridge) } : {}),
-        ...(visible ? { overlay_entities: visible } : {}), ...behavior,
-        clocks: draft ? null : { native: image.checkpoint.clocks.native, overlay: image.checkpoint.clocks.overlay },
-        facts: draft ? [] : facts,
-        ...(isNativeStory(story) ? { native: nativeContext(image, draft || inside) } : {}),
-        rules: this.fixtureRules(image).slice(0, 128).map(({ id, kind, source, supersedes }) =>
-          ({ id, kind, source_id: source.source_id, supersedes })),
-      }));
+      const projected = this.projectFixture(access, options, requestId);
+      return projected.ok ? ok(projected.value.context) : projected;
     });
   }
 
@@ -434,15 +481,19 @@ readonly fixtureProfile: FixtureProfile;
     return ok({ context, record, fields });
   }
 
-  fixtureCompilerView(access: Access, ref: string): Result<z.infer<typeof compilerView>> {
+  fixtureCompilerContext(access: Access, ref: string, options: FixtureRead & { request_id?: string | undefined }) {
     return this.atomic(() => {
       const compiled = this.fixtureCompilation(access, ref);
       if (!compiled.ok) return compiled;
       const { record, context, fields } = compiled.value;
-      return ok(compilerView.parse({ source_ref: ref, source_id: record.source.id, text: record.source.text,
+      if (options.request_id && options.request_id !== record.request_id) return invalid();
+      const current = this.projectFixture(access, options, record.request_id);
+      if (!current.ok) return current;
+      const compiler = compilerView.parse({ source_ref: ref, source_id: record.source.id, text: record.source.text,
         request_id: record.request_id, purpose: record.purpose, context_digest: canonicalDigest(context),
         active_rules: context.active_rules, guards: context.guards, fields,
-      }));
+      });
+      return ok({ context: current.value.context, compiler });
     });
   }
 
@@ -501,16 +552,19 @@ readonly fixtureProfile: FixtureProfile;
       if (action.kind === "play") {
         if (prior?.receipt) return ok({ kind: "committed", record: prior.receipt });
         if (base.draft) return failure("NEEDS_APPROVAL", "Approve the initial directive before Play.");
-        if (base.image.checkpoint.bridge?.owner === "remix") return nativePaused();
         const input = action.input;
         if (canonicalDigest(base.image.snapshot.head) !== canonicalDigest(expected(envelope))) return stale();
+        if (base.image.checkpoint.bridge?.owner === "remix") return nativePaused(input.kind);
+        const native = isNativeStory(base.image.checkpoint.story_sha256);
+        const capability = native ? nativeInputCapability(input.kind) : fixtureCapability;
         const pending = base.image.checkpoint.native_state.pending_input.kind;
-        if (input.kind !== pending) return failure("CAPABILITY_MISSING", "Fixture input does not match the pending boundary.");
+        if (input.kind !== pending) return missingCapability("Fixture input does not match the pending boundary.", "input_boundary", capability);
         const operation = input.kind === "line" ? { kind: "native.line", text: input.text } :
           { kind: "native.character", value: input.value };
-        const declared = isNativeStory(base.image.checkpoint.story_sha256)
+        const declared = native
           ? coveredInput(base.image.checkpoint.story_sha256, nativePayload.parse(base.image.native).checkpoint, input) : ok([fixtureNativeWrite]);
-        if (!declared.ok) return declared;
+        if (!declared.ok) return declared.error.status === "CAPABILITY_MISSING"
+          ? missingCapability(declared.error.message, "unsupported_input", capability) : declared;
         return this.prepareTurn(access, envelope, { ...expected(envelope), version: "1.0.0", request_id: envelope.request_id,
           mode: "PLAY", operations: [operation], declared_effects: declared.value, amendment: null });
       }
@@ -561,8 +615,11 @@ readonly fixtureProfile: FixtureProfile;
       }
       if (compiled.clauses.some(({ status }) => status !== "supported")) {
         this.authority.finish(record.head, record.request_id);
-        if (compiled.diagnostics.some(({ code }) => code === "policy_conflict")) {
-          return failure("POLICY_CONFLICT", "A recorded directive conflicts with the current protected policy.");
+        const conflicts = compiled.diagnostics.filter(({ code }) => code === "policy_conflict");
+        if (conflicts.length > 0) {
+          const rule_ids = [...new Set(conflicts.flatMap(({ rule_id }) => rule_id ? [publicReference("rule", rule_id)] : []))].slice(0, 16);
+          return withWhy(failure("POLICY_CONFLICT", "A recorded directive conflicts with the current protected policy."),
+            { code: "policy_conflict", rule_ids, capability_ids: [], evidence_ids: [] });
         }
         return failure("NEEDS_CLARIFICATION", "Record a fully supported Editor instruction separately.");
       }
@@ -610,66 +667,99 @@ readonly fixtureProfile: FixtureProfile;
     return this.commitTurn(access, this.fixtureEnvelope(access, request, action), candidate, undefined, { diff, browserAvailable });
   }
 
-  inspectFixture(access: Access, query:
-    { kind: "facts" | "rules" | "offers" } | { kind: "history"; limit?: number | undefined } |
-    ({ kind: "receipt" } & Pick<z.infer<typeof target>, "generation_id" | "request_id">)) {
-    return this.atomic((): Result<{ context: z.infer<typeof fixtureContext>; receipts: z.infer<typeof receiptView>[];
-      receipt_on_active_lineage?: boolean }> => {
-      const view = this.readFixture(access);
-      if (!view.ok) return view;
-      const context = { ...view.value, facts: query.kind === "facts" ? view.value.facts : [],
-        rules: query.kind === "rules" ? view.value.rules : [] };
-      if (query.kind !== "rules") delete context.behavior_rules;
+  inspectFixture(access: Access, query: InspectionQuery, options: FixtureRead = {}): Result<FixtureInspection> {
+    return this.atomic<FixtureInspection>(() => {
+      const projected = this.projectFixture(access, options, undefined, query.kind);
+      if (!projected.ok) return projected;
+      const { context, image, sources, editor, allRules, draft } = projected.value;
+      const { checkpoint_id } = image.checkpoint;
+      if (query.kind !== "facts") context.facts = [];
+      if (query.kind !== "rules") { context.rules = []; delete context.behavior_rules; }
       if (query.kind !== "offers") delete context.pending_offers;
-      const base = this.store.head(access);
-      if (query.kind === "receipt") {
-        const receipt = this.store.request(requestKey({ ...access, generation_id: query.generation_id,
-          request_id: query.request_id }))?.receipt;
-        if (!receipt) return ok({ context, receipts: [] });
-        return ok({ context, receipts: [this.viewFixtureReceipt(receipt)], receipt_on_active_lineage: !!base &&
-          this.store.isAncestor(base.checkpoint.checkpoint_id, receipt.receipt.post_checkpoint) });
+      const view: FixtureInspection = { context, receipts: [] };
+      switch (query.kind) {
+        case "fact":
+          view.fact = draft ? { status: "UNRESOLVED" } : selectFact(sources, query.entity_id, query.field, editor);
+          break;
+        case "rule": {
+          const allowed = editor ? allRules : visibleRules(sources, allRules);
+          const rule = allowed.find(({ id }) => (editor && id === query.rule_id) || publicReference("rule", id) === query.rule_id);
+          if (!draft && rule) view.rule = ruleSummary(rule, editor);
+          break;
+        }
+        case "knowledge": {
+          const index = !draft && (editor ? sources.index : sources.active);
+          const knowledge = index && index.view.entities.get(query.actor_id)?.kind === "character" &&
+            (editor || query.actor_id === index.world.player)
+            ? recentKnowledge(index, query.actor_id, editor) : undefined;
+          view.memories = knowledge?.entries ?? [];
+          if (context.retrieval && knowledge?.limited) context.retrieval.limited = true;
+          break;
+        }
+        case "receipt":
+        case "narration": {
+          const { generation_id, request_id } = query;
+          const found = this.store.request(requestKey({ ...access, generation_id, request_id }))?.receipt;
+          const record = found && branchKey(found.receipt) === branchKey(access) && found.receipt.generation_id === generation_id &&
+            found.receipt.request_id === request_id ? found : undefined;
+          if (record && (query.kind === "receipt" || record.receipt.visibility === "player")) {
+            view.receipt_on_active_lineage = !draft && this.store.isAncestor(checkpoint_id, record.receipt.post_checkpoint);
+          }
+          if (query.kind === "receipt" && record) view.receipts = [this.viewFixtureReceipt(record, editor)];
+          if (query.kind === "narration") view.narration = checkNarration(record && this.viewFixtureReceipt(record, false), query.claims);
+          break;
+        }
+        case "history": {
+          if (!draft) {
+            const limit = query.limit ?? contextLimits.recent;
+            const { records, scanLimited } = this.fixtureHistory(access, checkpoint_id, limit + 1);
+            view.receipts = records.slice(0, limit).map((record) => this.viewFixtureReceipt(record, editor));
+            if (context.retrieval && (scanLimited || records.length > limit)) context.retrieval.limited = true;
+          }
+          break;
+        }
       }
-      const receipts = base && query.kind === "history" ? this.store.fixtureReceipts(base.checkpoint.checkpoint_id, query.limit ?? 10)
-        .map((record) => this.viewFixtureReceipt(record)) : [];
-      return ok({ context, receipts });
+      return ok(view);
     });
   }
 
-  viewFixtureReceipt(record: DurableReceipt): z.infer<typeof receiptView> {
+  viewFixtureReceipt(record: DurableReceipt, explicitEditor?: boolean): z.infer<typeof receiptView> {
     const {
       version, session_id, branch_id, generation_id, request_id, status, revision, policy_revision,
       native_output, event_ids, narration_facts, time_cost, in_fiction_result, warnings,
     } = record.receipt;
     const base = { version, session_id, branch_id, generation_id, request_id, status, revision, policy_revision,
       time_cost, in_fiction_result };
-    const view = this.readFixture(record.receipt);
-    const editor = view.ok && view.value.mode === "EDITOR";
-    if (record.receipt.visibility === "owner" && !editor) {
-      return receiptView.parse({ ...base, native_output: [], event_ids: [], narration_facts: [], warnings: [], rule_ids: [], capability_ids: [] });
-    }
-    let facts = narration_facts;
-    const transition = editor || record.bridge || (record.receipt.visibility === "player" && narration_facts.length > 0)
-      ? this.store.receiptTransition(requestKey(record.receipt), record) : undefined;
+    const live = explicitEditor === undefined ? this.fixtureBase(record.receipt) : undefined;
+    const mode = live && this.authority.context(record.receipt.owner_id, live.image.snapshot.head);
+    const editor = explicitEditor ?? (mode?.ok === true && mode.value.mode === "EDITOR");
+    const transition = this.store.receiptTransition(requestKey(record.receipt), record);
     const validTransition = transition && validateImage(transition.image, this.executor).ok &&
       (!transition.previous || validateImage(transition.previous, this.executor).ok) ? transition : undefined;
+    const concealed = record.receipt.visibility === "owner" && !editor;
+    if (!validTransition || concealed) {
+      return receiptView.parse({ ...base, in_fiction_result: validTransition ? in_fiction_result : "unresolved",
+        native_output: [], event_ids: concealed ? [] : event_ids, narration_facts: [], warnings: [], rule_ids: [], capability_ids: [] });
+    }
+    let facts = narration_facts;
+    const grounded = record.receipt.visibility === "player" ? groundedReceipt(record, validTransition) : undefined;
     if (record.receipt.visibility === "player" && narration_facts.length > 0) {
-      if (!validTransition) {
-        facts = [];
-      } else if (validTransition.worldChanged) {
-        facts = narration_facts.flatMap((note) => {
-          const visible = visibleWorldNote(note, validTransition.image.snapshot.world, revision);
-          return visible === undefined ? [] : [visible];
-        });
+      if (validTransition.worldChanged) {
+        facts = grounded?.notes ?? [];
       } else {
         // Preserve legacy prose and its existing exclusion of structured world notes.
         facts = narration_facts.filter((note) => !note.trimStart().startsWith("{"));
       }
     }
-    const steps = editor && validTransition?.image.snapshot.world?.events
+    const steps = editor && validTransition.image.snapshot.world?.events
       .flatMap((event) => event.kind === "rule.effect" && event.revision === revision ? [event.step] : []);
+    const rule_ids = editor ? record.rule_ids : record.rule_ids.map((id) => publicReference("rule", id));
     return receiptView.parse({ ...base, native_output, event_ids, narration_facts: facts, warnings,
-      rule_ids: record.rule_ids, capability_ids: record.capability_ids,
-      ...(record.bridge && validTransition ? { bridge: record.bridge } : {}),
+      rule_ids, capability_ids: record.capability_ids,
+      ...(grounded ? { grounded_claims: grounded.claims, why: { code: in_fiction_result === "success" ? "committed" : "attempt_failed",
+        rule_ids: rule_ids.slice(0, 16), capability_ids: record.capability_ids.slice(0, 16),
+        evidence_ids: [...new Set(grounded.claims.map(({ evidence_id }) => evidence_id))].slice(0, 16) } } : {}),
+      ...(record.bridge ? { bridge: record.bridge } : {}),
       ...(steps && steps.length > 0 ? { behavior_steps: steps } : {}) });
   }
 
@@ -680,8 +770,9 @@ readonly fixtureProfile: FixtureProfile;
 
   private snapshot(image: TurnImage, proposal: ResolverProposal, compiler: Stage["compiler"]): Result<ResolverSnapshot> {
     const checkpoint = image.checkpoint;
-    if (checkpoint.bridge?.owner === "remix" && proposal.operations.some(({ kind }) => kind === "native.line" || kind === "native.character")) {
-      return nativePaused();
+    if (checkpoint.bridge?.owner === "remix") {
+      const native = proposal.operations.find(({ kind }) => kind === "native.line" || kind === "native.character");
+      if (native) return nativePaused(native.kind === "native.line" ? "line" : "character");
     }
     const native = this.executor.project(structuredClone(image), structuredClone(proposal));
     if (!native.ok) return native;
@@ -693,6 +784,20 @@ readonly fixtureProfile: FixtureProfile;
     const extension = checkpoint.bridge || proposal.operations.some(isBridgeAction) ? bridgeContext(image) : undefined;
     return ok({ ...image.snapshot, native: native.value, compiler_context: compiler,
       ...(extension ? { extension_anchor: extension } : {}) });
+  }
+
+  private explainRejection(result: Extract<Resolution, { ok: false }> | Extract<Result<never>, { ok: false }>,
+    image: TurnImage, draft: boolean, editor: boolean): Extract<Result<never>, { ok: false }> {
+    if (!("trace" in result)) return result;
+    const { native, sources } = this.fixtureSources(image, draft);
+    const allRules = activeRules(image, this.fixtureRules(image));
+    const rules = new Set((editor ? allRules : visibleRules(sources, allRules)).map(({ id }) => id));
+    const capabilities = new Set(native ? [nativeInputCapability("line"), nativeInputCapability("character")] : [fixtureCapability]);
+    if (image.checkpoint.story_sha256 === nativeStory) capabilities.add(pedestalCapability);
+    return withWhy(result, { code: result.error.reason,
+      rule_ids: result.trace.rule_ids.filter((id) => rules.has(id)).map((id) => publicReference("rule", id)).slice(0, 16),
+      capability_ids: result.trace.capability_ids.filter((id) => capabilities.has(id)).slice(0, 16),
+      evidence_ids: result.trace.evidence_ids.filter((id) => sources.evidence.has(id)).slice(0, 16) });
   }
 
   prepareTurn(access: Access, rawEnvelope: unknown, rawProposal: unknown, trustedCompiler: unknown = null): Result<Preparation> {
@@ -776,18 +881,20 @@ readonly fixtureProfile: FixtureProfile;
       }
       const snapshot = this.snapshot(image, proposal, compiler.data);
       if (!snapshot.ok) return reject(snapshot);
+      const audience = this.authority.context(owner, wanted, envelope.request_id);
+      const editorAudience = audience.ok && audience.value.mode === "EDITOR";
       const editor = proposal.mode === "EDITOR" && !inspect;
       let stage: Stage;
       if (editor) {
         const prepared = this.authority.prepare(owner, snapshot.value, proposal, []);
-        if (!prepared.ok) return prepared;
+        if (!prepared.ok) return this.explainRejection(prepared, image, !live, editorAudience);
         const display = this.authority.display(owner, prepared.value.handle.candidate_id);
         if (!display.ok) return reject(display);
         stage = { handle: prepared.value.handle, diff: display.value.diff, diff_digest: display.value.digest,
           proposal, compiler: compiler.data, editor };
       } else {
         const resolved = this.authority.resolveWithoutGrant(owner, snapshot.value, proposal);
-        if (!resolved.ok) return reject(resolved);
+        if (!resolved.ok) return reject(this.explainRejection(resolved, image, !live, editorAudience));
         if (!supported(resolved.plan)) return reject(failure("CAPABILITY_MISSING", "This operation has no complete executor."));
         if (inspect) {
           const readable = new Set(resolved.plan.operations.flatMap(({ effects }) => effects.filter(({ change }) => change === "read")
@@ -816,7 +923,7 @@ readonly fixtureProfile: FixtureProfile;
     });
   }
 
-  private plan(access: Access, image: TurnImage, stage: Stage, permit: Permit | undefined, budget: TurnBudget): Result<EffectPlan> {
+  private plan(access: Access, image: TurnImage, stage: Stage, permit: Permit | undefined, budget: TurnBudget, draft: boolean): Result<EffectPlan> {
     const proposal = stage.proposal;
     if (canonicalDigest(proposal) !== stage.handle.proposal_digest || digest(stage.diff) !== stage.diff_digest) return invalid();
     if (Date.parse(stage.handle.expires_at) <= this.clock()) {
@@ -825,6 +932,7 @@ readonly fixtureProfile: FixtureProfile;
     const snapshot = this.snapshot(image, proposal, stage.compiler);
     if (!snapshot.ok) return snapshot;
     const owner = access.owner_id;
+    const audience = this.authority.context(owner, image.snapshot.head, proposal.request_id);
     if (stage.editor && (!permit || permit.candidate_id !== stage.handle.candidate_id || permit.diff_digest !== stage.diff_digest)) {
       return failure("NEEDS_APPROVAL", "The exact candidate needs current Editor authority.");
     }
@@ -832,7 +940,7 @@ readonly fixtureProfile: FixtureProfile;
       ? this.authority.resolveApproved(owner, snapshot.value, proposal, permit, budget)
       : this.authority.resolveWithoutGrant(owner, snapshot.value, proposal, budget);
     if (budget.remaining() <= 0) return timedOut();
-    if (!result.ok) return result;
+    if (!result.ok) return this.explainRejection(result, image, draft, audience.ok && audience.value.mode === "EDITOR");
     if (!supported(result.plan)) return failure("CAPABILITY_MISSING", "This operation has no complete executor.");
     if (result.plan.time === "native" && image.checkpoint.clocks.policy !== "native_running") {
       return failure("CAPABILITY_MISSING", "The native clock is paused.");
@@ -886,7 +994,7 @@ readonly fixtureProfile: FixtureProfile;
         if (!approval.ok) return approval;
         selectedPermit = { candidate_id: candidateId, source: "approval", reference: approval.value.grant_id, diff_digest: exact.diff };
       }
-      const plan = this.plan(access, image, stage, selectedPermit, budget);
+      const plan = this.plan(access, image, stage, selectedPermit, budget, !live);
       if (!plan.ok) return plan;
       const claim = randomUUID();
       this.store.claim(id, claim);
@@ -982,7 +1090,7 @@ readonly fixtureProfile: FixtureProfile;
         const live = this.store.head(access);
         const current = work.draft && !live ? this.store.draft(access) : live;
         if (!current || current.checkpoint.checkpoint_id !== image.checkpoint.checkpoint_id) return stale();
-        const fresh = this.plan(access, current, request.stage, permit, budget);
+        const fresh = this.plan(access, current, request.stage, permit, budget, work.draft);
         if (!fresh.ok) return fresh;
         if (canonicalDigest(jsonEvent.parse(fresh.value)) !== canonicalDigest(jsonEvent.parse(plan))) return invalid();
         if (expired()) return timedOut();
