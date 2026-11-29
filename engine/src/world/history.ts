@@ -4,6 +4,7 @@ import { canonicalDigest, canonicalJson } from "../contracts.ts";
 import type { CanonicalValue, Json } from "../contracts.ts";
 import type { DurableReceipt, TurnImage } from "../turn/contracts.ts";
 import type { TurnBudget } from "../turn/limits.ts";
+import { nativeReceiptMatches } from "../native/profiles.ts";
 import { operationTime, proposalOperations } from "../policy/resolver-contracts.ts";
 import type { ResolverProposal } from "../policy/resolver-contracts.ts";
 import { remixStateRef, validWorld } from "./model.ts";
@@ -145,6 +146,7 @@ export function persistedTransitionValid(previous: TurnImage | undefined, image:
   if (!worldTransitionValid(previous, image, rows, record?.receipt.request_id, receiptWorldTurn(record, durableDigest))) return false;
   if (!record) return !image.checkpoint.bridge || previous !== undefined && sameFrozenNative(previous, image) &&
     previous.checkpoint.clocks.overlay === image.checkpoint.clocks.overlay;
+  if (!nativeReceiptMatches(previous, image, record.receipt, rows)) return false;
   const first = record.world_proposal?.operations[0];
   const transition = first && isBridgeAction(first) ? first.kind : undefined;
   const expected = bridgeReceipt(previous, image, transition);

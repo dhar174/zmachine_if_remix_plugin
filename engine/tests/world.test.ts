@@ -257,6 +257,40 @@ void test("#26 bounds long context and rebuilds stable facts and active protecti
   assert.deepEqual(fx.head(), before);
 });
 
+void test("#93 signals an incomplete lineage scan even when no Play receipt fits", async (t) => {
+  const fx = setup();
+  t.after(() => fx.close());
+  const text = "Remember this market conversation.";
+  const { receipt } = await fx.commit(fx.request("older-play", [{ kind: "speech.record", text }], "PLAY", text));
+  const get = () => take(fx.service.readFixture(fx.access)).retrieval!;
+  fx.mode("edit");
+  const boundaries: Array<{ count: number; limited: boolean; receipts: string[] }> = [];
+  for (let count = 1; count <= 64; count++) {
+    await fx.commit(fx.request("editor-history-" + count, [{ kind: "remix.assign", entity_id: "remix:guard",
+      field: "world:description", value: "Edited description " + count }], "EDITOR"));
+    if (count >= 62) {
+      const { limited, recent } = get();
+      boundaries.push({ count, limited, receipts: recent.map(({ request_id }) => request_id) });
+    }
+  }
+  fx.mode("play");
+  const before = fx.head();
+  assert.deepEqual(get().recent, []);
+  assert.equal(get().limited, true);
+  assert.deepEqual(boundaries, [
+    { count: 62, limited: false, receipts: [receipt.request_id] },
+    { count: 63, limited: true, receipts: [receipt.request_id] },
+    { count: 64, limited: true, receipts: [] },
+  ]);
+  const exact = take(fx.service.inspectFixture(fx.access, { kind: "receipt", generation_id: receipt.generation_id, request_id: receipt.request_id }));
+  assert.equal(exact.receipt_on_active_lineage, true);
+  assert.equal(exact.receipts[0]?.request_id, receipt.request_id);
+  const history = take(fx.service.inspectFixture(fx.access, { kind: "history", limit: 2 }));
+  assert.equal(history.receipts.length, 2);
+  assert.equal(history.context.retrieval?.limited, true);
+  assert.deepEqual(fx.head(), before);
+});
+
 void test("#26 grounds the last eligible world note at the turn limit", async (t) => {
   const receivers = Array.from({ length: 32 }, (_, index) => "remix:receiver-" + index);
   const fx = setup(undefined, Date.now, undefined, ({ snapshot }) => {
@@ -769,7 +803,7 @@ void test("A07 initial speech and rule installation resolve protected dependenci
   assert.ok(result.trace.rule_ids.includes("rule:vault"));
   assert.equal((await rejectPlay(speech, attempt)).status, "POLICY_CONFLICT");
   assert.equal(speech.head().snapshot.world!.beliefs.length, 0);
-  assert.equal(speech.store.fixtureReceipts(speech.head().checkpoint.checkpoint_id, 10)
+  assert.equal(speech.store.fixtureReceipts(speech.head().checkpoint.checkpoint_id, 10).records
     .some(({ receipt }) => receipt.request_id === attempt.envelope.request_id), false);
 
   await seedMarketGossip(install);
@@ -864,7 +898,7 @@ void test("one monotonic turn deadline rolls back a cascade that expires during 
   assert.equal(rejected.error.status, "ABORTED");
   assert.equal(rejected.error.retry, "same_request");
   assert.deepEqual(fx.head(), before);
-  assert.equal(fx.store.fixtureReceipts(before.checkpoint.checkpoint_id, 10)
+  assert.equal(fx.store.fixtureReceipts(before.checkpoint.checkpoint_id, 10).records
     .some(({ receipt }) => receipt.request_id === action.envelope.request_id), false);
   expire = false;
   assert.equal(take(await attempt()).receipt.event_ids.length, 3);

@@ -351,8 +351,9 @@ readonly fixtureProfile: FixtureProfile;
       ...generation_rules.map((rule) => ({ ...rule, kind: "permission" as const }))];
   }
 
-  private fixtureHistory(access: Access, checkpoint: string, limit: number, playerOnly = false): DurableReceipt[] {
-    return this.store.fixtureReceipts(checkpoint, limit, playerOnly).filter(({ receipt }) => branchKey(receipt) === branchKey(access));
+  private fixtureHistory(access: Access, checkpoint: string, limit: number, playerOnly = false) {
+    const { records, scanLimited } = this.store.fixtureReceipts(checkpoint, limit, playerOnly);
+    return { records: records.filter(({ receipt }) => branchKey(receipt) === branchKey(access)), scanLimited };
   }
 
   private fixtureSources(image: TurnImage, draft: boolean) {
@@ -386,9 +387,10 @@ readonly fixtureProfile: FixtureProfile;
     const capabilities = pending === "line" || pending === "character"
       ? [native ? nativeInputCapability(pending) : fixtureCapability] : [];
     if (anchorReady) capabilities.push(pedestalCapability);
-    const recent = draft || purpose ? [] : this.fixtureHistory(access, checkpoint.checkpoint_id, contextLimits.recent + 1, true);
-    const retrieval = buildRetrieval(sources, allRules, capabilities, recent,
+    const recent = draft || purpose ? undefined : this.fixtureHistory(access, checkpoint.checkpoint_id, contextLimits.recent + 1, true);
+    const retrieval = buildRetrieval(sources, allRules, capabilities, recent?.records ?? [],
       { focus: options.focus_entity_id, includeDetails: !purpose || purpose === "facts" });
+    if (recent?.scanLimited) retrieval.limited = true;
 
     const facts = image.snapshot.entities.filter(({ id }) => sources.visible.has(id) || (!inside && id === fixtureRoom))
       .flatMap(({ id: entity_id, surfaces }) => surfaces.flatMap(({ field, coverage, domain, fact }) =>
@@ -707,10 +709,15 @@ readonly fixtureProfile: FixtureProfile;
           if (query.kind === "narration") view.narration = checkNarration(record && this.viewFixtureReceipt(record, false), query.claims);
           break;
         }
-        case "history":
-          if (!draft) view.receipts = this.fixtureHistory(access, checkpoint_id, query.limit ?? contextLimits.recent)
-            .map((record) => this.viewFixtureReceipt(record, editor));
+        case "history": {
+          if (!draft) {
+            const limit = query.limit ?? contextLimits.recent;
+            const { records, scanLimited } = this.fixtureHistory(access, checkpoint_id, limit + 1);
+            view.receipts = records.slice(0, limit).map((record) => this.viewFixtureReceipt(record, editor));
+            if (context.retrieval && (scanLimited || records.length > limit)) context.retrieval.limited = true;
+          }
           break;
+        }
       }
       return ok(view);
     });
@@ -726,25 +733,25 @@ readonly fixtureProfile: FixtureProfile;
     const live = explicitEditor === undefined ? this.fixtureBase(record.receipt) : undefined;
     const mode = live && this.authority.context(record.receipt.owner_id, live.image.snapshot.head);
     const editor = explicitEditor ?? (mode?.ok === true && mode.value.mode === "EDITOR");
-    if (record.receipt.visibility === "owner" && !editor) {
-      return receiptView.parse({ ...base, native_output: [], event_ids: [], narration_facts: [], warnings: [], rule_ids: [], capability_ids: [] });
-    }
-    let facts = narration_facts;
     const transition = this.store.receiptTransition(requestKey(record.receipt), record);
     const validTransition = transition && validateImage(transition.image, this.executor).ok &&
       (!transition.previous || validateImage(transition.previous, this.executor).ok) ? transition : undefined;
-    const grounded = record.receipt.visibility === "player" && validTransition ? groundedReceipt(record, validTransition) : undefined;
+    const concealed = record.receipt.visibility === "owner" && !editor;
+    if (!validTransition || concealed) {
+      return receiptView.parse({ ...base, in_fiction_result: validTransition ? in_fiction_result : "unresolved",
+        native_output: [], event_ids: concealed ? [] : event_ids, narration_facts: [], warnings: [], rule_ids: [], capability_ids: [] });
+    }
+    let facts = narration_facts;
+    const grounded = record.receipt.visibility === "player" ? groundedReceipt(record, validTransition) : undefined;
     if (record.receipt.visibility === "player" && narration_facts.length > 0) {
-      if (!validTransition) {
-        facts = [];
-      } else if (validTransition.worldChanged) {
+      if (validTransition.worldChanged) {
         facts = grounded?.notes ?? [];
       } else {
         // Preserve legacy prose and its existing exclusion of structured world notes.
         facts = narration_facts.filter((note) => !note.trimStart().startsWith("{"));
       }
     }
-    const steps = editor && validTransition?.image.snapshot.world?.events
+    const steps = editor && validTransition.image.snapshot.world?.events
       .flatMap((event) => event.kind === "rule.effect" && event.revision === revision ? [event.step] : []);
     const rule_ids = editor ? record.rule_ids : record.rule_ids.map((id) => publicReference("rule", id));
     return receiptView.parse({ ...base, native_output, event_ids, narration_facts: facts, warnings,
@@ -752,7 +759,7 @@ readonly fixtureProfile: FixtureProfile;
       ...(grounded ? { grounded_claims: grounded.claims, why: { code: in_fiction_result === "success" ? "committed" : "attempt_failed",
         rule_ids: rule_ids.slice(0, 16), capability_ids: record.capability_ids.slice(0, 16),
         evidence_ids: [...new Set(grounded.claims.map(({ evidence_id }) => evidence_id))].slice(0, 16) } } : {}),
-      ...(record.bridge && validTransition ? { bridge: record.bridge } : {}),
+      ...(record.bridge ? { bridge: record.bridge } : {}),
       ...(steps && steps.length > 0 ? { behavior_steps: steps } : {}) });
   }
 

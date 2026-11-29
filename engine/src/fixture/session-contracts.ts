@@ -75,7 +75,7 @@ export const receiptView = z.strictObject({
   version, ...publicHead.pick({ session_id: true, branch_id: true, generation_id: true }).shape, request_id: requestId,
   status: z.literal("COMMITTED"), revision: z.int().nonnegative(), policy_revision: z.int().nonnegative(),
   native_output: z.array(z.string()), event_ids: z.array(z.string()), narration_facts: z.array(z.string()),
-  time_cost: z.int().nonnegative(), in_fiction_result: z.enum(["success", "failure"]), warnings: z.array(z.string()),
+  time_cost: z.int().nonnegative(), in_fiction_result: z.enum(["success", "failure", "unresolved"]), warnings: z.array(z.string()),
   rule_ids: z.array(z.string()), capability_ids: z.array(z.string()),
   grounded_claims: z.array(GroundedClaim).max(maxGroundedClaims).optional(), why: ReadExplanation.optional(),
   behavior_steps: z.array(RuleStep).max(32).optional(),

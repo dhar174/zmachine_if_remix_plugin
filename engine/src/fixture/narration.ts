@@ -44,6 +44,6 @@ export function checkNarration(receipt: Receipt | undefined, proposed: Request["
     fallback: { summary: "The committed evidence for that narration is unavailable.", native_output: [], claims: [] } };
   const keys = new Set(allowed.map(canonicalJson));
   const defects = proposed.flatMap((entry, index) => keys.has(canonicalJson(entry)) ? [] : [{ index, code: "UNSUPPORTED_CLAIM" as const }]);
-  return { status: defects.length ? "FALLBACK" : "GROUNDED", defects,
+  return { status: proposed.length === 0 || defects.length > 0 ? "FALLBACK" : "GROUNDED", defects,
     fallback: { summary: summary(receipt, allowed), native_output: receipt.native_output, claims: allowed } };
 }

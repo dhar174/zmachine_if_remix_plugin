@@ -63,7 +63,7 @@ export const inspectionQuery = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("history"), limit: z.int().min(1).max(contextLimits.recent).optional() }),
   z.strictObject({ kind: z.literal("receipt"), ...receiptKey }),
   z.strictObject({ kind: z.literal("narration"), ...receiptKey,
-    claims: z.array(z.strictObject({ evidence_id: id, claim: submittedClaim })).min(1).max(16) }),
+    claims: z.array(z.strictObject({ evidence_id: id.nullable(), claim: submittedClaim })).max(16) }),
 ]);
 
 export const FactSelection = z.discriminatedUnion("status", [

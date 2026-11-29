@@ -491,6 +491,19 @@ void test("#26 binds fixture reads to the head and flags unsupported narration",
     const checked = z.object({ narration: NarrationCheck }).parse(await fixture.call("inspect_session", { ...ref, query: correct }));
     assert.equal(checked.narration.status, "GROUNDED");
 
+    const unreferenced = z.object({ narration: NarrationCheck }).parse(await fixture.call("inspect_session", {
+      ...ref, expected_head: current.head, query: { ...query, claims: [{ ...query.claims[0], evidence_id: null }] },
+    })).narration;
+    assert.equal(unreferenced.status, "FALLBACK");
+    assert.deepEqual(unreferenced.defects, [{ index: 0, code: "UNSUPPORTED_CLAIM" }]);
+
+    const fallbackOnly = z.object({ narration: NarrationCheck }).parse(await fixture.call("inspect_session", {
+      ...ref, expected_head: current.head, query: { ...query, claims: [] },
+    })).narration;
+    assert.equal(fallbackOnly.status, "FALLBACK");
+    assert.deepEqual(fallbackOnly.defects, []);
+    assert.deepEqual(fallbackOnly.fallback, readback.narration.fallback);
+
     const claimedPriorAnswer = "The answer I remember is RAINGLASS-882.";
     const fromMemory = { ...query, claims: [{ evidence_id, claim: { kind: "knowledge", actor_id: "remix:player", text: claimedPriorAnswer } }] };
     const blocked = await fixture.call("inspect_session", { ...ref, query: fromMemory });
@@ -573,7 +586,7 @@ void test("#26 reads the seeded native projection without taking a turn", async 
     { code: "input_boundary", rule_ids: [], capability_ids: ["capability:z5-character"], evidence_ids: [] });
   assert.deepEqual(fixtureRows(database), before);
 
-  const { result } = await commitFixtureInput(fixture, current.head, "request:grounded-inventory", { kind: "line", text: "inventory" });
+  const { commit, result } = await commitFixtureInput(fixture, current.head, "request:grounded-inventory", { kind: "line", text: "inventory" });
   const committed = receipt.parse(result).receipt;
   assert.equal(committed.time_cost, 1);
   assert.equal(committed.native_output.join(""), "You're carrying nothing.\n[F06:turn=2]\n\n>");
@@ -595,11 +608,67 @@ void test("#26 reads the seeded native projection without taking a turn", async 
     assert.deepEqual(result.fallback.native_output.map((text) => Buffer.from(text)), committed.native_output.map((text) => Buffer.from(text)));
   }
 
+  await t.test("#93 rejects stored native outcomes or transcripts that contradict the producing checkpoints", async () => {
+    const checkpoint = publishedImage(database).checkpoint.checkpoint_id;
+    const db = new DatabaseSync(database);
+    try {
+      const stored = z.object({ receipt: z.string() }).parse(db.prepare("SELECT receipt FROM requests WHERE checkpoint=?").get(checkpoint)).receipt;
+      const update = db.prepare("UPDATE requests SET receipt=json_set(?, '$.receipt.in_fiction_result', ?, '$.receipt.native_output', json(?)) WHERE checkpoint=?");
+      const forgedText = "Forged transcript outside the native checkpoint.";
+      try {
+        for (const [outcome, output] of [
+          ["failure", [forgedText]],
+          ["failure", committed.native_output],
+          ["success", [forgedText]],
+          ["success", []],
+        ] as const) {
+          assert.equal(update.run(stored, outcome, JSON.stringify(output), checkpoint).changes, 1);
+          const beforeRead = fixtureRows(database);
+          const readback = await check([{ ...committed.grounded_claims?.[0], claim: { kind: "outcome", result: outcome } }]);
+          assert.equal(readback.status, "UNRESOLVED");
+          assert.deepEqual(readback.defects, []);
+          assert.deepEqual(readback.fallback.native_output, []);
+          assert.deepEqual(readback.fallback.claims, []);
+          assert.ok(!JSON.stringify(readback).includes(forgedText));
+          const inspected = inspection.parse(await inspect({ kind: "receipt", ...receiptId })).receipts[0];
+          const recent = inspection.parse(await inspect({ kind: "history" })).receipts.find(({ request_id }) => request_id === committed.request_id);
+          const replayed = receipt.parse(await fixture.call("commit_turn", commit)).receipt;
+          for (const view of [inspected, recent, replayed]) {
+            assert.ok(view);
+            assert.equal(view.in_fiction_result, "unresolved");
+            assert.deepEqual(view.native_output, []);
+            assert.equal(view.grounded_claims, undefined);
+          }
+          assert.deepEqual(fixtureRows(database), beforeRead);
+        }
+      } finally {
+        assert.equal(db.prepare("UPDATE requests SET receipt=? WHERE checkpoint=?").run(stored, checkpoint).changes, 1);
+      }
+    } finally { db.close(); }
+    assert.equal((await check(committed.grounded_claims)).status, "GROUNDED");
+  });
+
   const taken = await commitFixtureInput(fixture, after.head, "request:grounded-held", { kind: "line", text: "take native:object-30" });
   assert.equal(receipt.parse(taken.result).receipt.in_fiction_result, "success");
   const held = await fact("native:object-30", "inventory:held", context.parse(await fixture.call("get_turn_context", ref)).context.head);
   assert.equal(held.status, "PRESENT");
   assert.equal(held.fact.value, true);
+
+  const latestHead = async () => context.parse(await fixture.call("get_turn_context", ref)).context.head;
+  for (const [command, expectedOutcome, expectedTime] of [["take stone panel", "failure", 1], ["menu", "success", 0]] as const) {
+    const { result } = await commitFixtureInput(fixture, await latestHead(), "request:proof-" + expectedOutcome,
+      { kind: "line", text: command });
+    const actual = receipt.parse(result).receipt;
+    assert.equal(actual.in_fiction_result, expectedOutcome);
+    assert.equal(actual.time_cost, expectedTime);
+    assert.deepEqual(actual.grounded_claims?.map(({ claim }) => claim), [{ kind: "outcome", result: expectedOutcome }]);
+    const replay = z.object({ narration: NarrationCheck }).parse(await fixture.call("inspect_session", {
+      ...ref, expected_head: await latestHead(),
+      query: { kind: "narration", generation_id: actual.generation_id, request_id: actual.request_id, claims: actual.grounded_claims },
+    })).narration;
+    assert.equal(replay.status, "GROUNDED");
+    assert.deepEqual(replay.fallback.native_output, actual.native_output);
+  }
 });
 
 async function commitFixtureInput(fixture: Awaited<ReturnType<typeof harness>>, head: Context["head"], request_id: string,
@@ -1373,15 +1442,16 @@ void test("native restore rejects incompatible saved images at validation and in
           ...source.checkpoint.native_state, payload_sha256, payload_ref: "blob:" + payload_sha256,
         } } }));
       };
-      for (const [name, invalid] of [
-        ["opening mismatch", { ...original, opening: { ...original.opening, output: ["Different opening", original.opening.output[1] ?? ""] } }],
-        ["truncated Quetzal", checkpoint((image) => { image.payload.quetzalB64 = image.payload.quetzalB64.slice(0, 8); })],
-        ["unsupported timed continuation", checkpoint((image) => { image.payload.readData.time = 1; })],
-      ] satisfies [string, typeof original][]) {
+      const invalidHistory = "The saved checkpoint or its history is invalid or incompatible.";
+      for (const [name, invalid, message] of [
+        ["opening mismatch", { ...original, opening: { ...original.opening, output: ["Different opening", original.opening.output[1] ?? ""] } }, invalidHistory],
+        ["truncated Quetzal", checkpoint((image) => { image.payload.quetzalB64 = image.payload.quetzalB64.slice(0, 8); }), invalidHistory],
+        ["unsupported timed continuation", checkpoint((image) => { image.payload.readData.time = 1; }), "Invalid native fixture image."],
+      ] satisfies [string, typeof original, string][]) {
         overwriteNative(invalid);
         const rejected = z.object({ status: z.literal("VALIDATION_FAILED"), message: z.string() })
           .parse(await fixture.call("restore_session", args));
-        assert.equal(rejected.message, "Invalid native fixture image.", name);
+        assert.equal(rejected.message, message, name);
         assert.deepEqual(publishedImage(path), active);
       }
       const futureRevision = active.checkpoint.revision + 1;
@@ -2305,6 +2375,16 @@ for (const profile of ["fixture-line", "fixture-character", "heidi"] as const) {
       const alteredMac = Buffer.from(bytes.toString("utf8").replace(/"mac":"[0-9a-f]/u, (prefix) => prefix.endsWith("0") ? '"mac":"1' : '"mac":"0'));
       assert.notDeepEqual(alteredMac, bytes);
       assert.equal((await target.upload("/private-import", alteredMac, "owner", headers)).status, 404);
+      const key = Buffer.alloc(32, 42);
+      const history = decodePortable(bytes, owner, key);
+      assert.ok(history);
+      const nativeReceipt = history.at(-1)?.receipt?.receipt;
+      assert.ok(nativeReceipt?.native_output.length);
+      nativeReceipt.native_output = ["Changed transcript in a signed fixture package."];
+      nativeReceipt.in_fiction_result = "failure";
+      const changed = encodePortable(history, key);
+      assert.ok(changed);
+      assert.equal(decodePortable(changed, owner, key), undefined);
       assert.equal((await target.upload("/private-import", Buffer.alloc(0), "owner", {
         ...headers, connection: "close", expect: "100-continue", "content-length": String(16 * 1024 * 1024 + 1),
       })).status, 413);
