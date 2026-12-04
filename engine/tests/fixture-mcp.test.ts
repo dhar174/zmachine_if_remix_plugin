@@ -694,6 +694,26 @@ async function commitFixtureEdit(fixture: Awaited<ReturnType<typeof harness>>, h
   return commit;
 }
 
+void test("#27 demo trace preserves known references in prose and structured values", (t) => {
+  const directory = mkdtempSync(join(tmpdir(), "zirp-integrated-trace-"));
+  const path = join(directory, "trace.ndjson");
+  const trace = createDemoTrace(path, fileURLToPath(new URL("../../", import.meta.url)));
+  t.after(() => {
+    trace.close();
+    rmSync(directory, { recursive: true, force: true });
+  });
+  trace.write(trace.begin(), "inspect_session", 1, { text: "Inspect remix:vault.keeper." }, {
+    entity_id: "remix:vault.keeper", other_id: "remix:vault.keeper..", reference: "Here is remix:vault.keeper.. today.",
+  });
+  const captured = z.object({
+    arguments: z.object({ text: z.string() }),
+    result: z.object({ entity_id: z.string(), other_id: z.string(), reference: z.string() }),
+  }).parse(JSON.parse(readFileSync(path, "utf8")));
+  assert.equal(captured.arguments.text, "Inspect " + captured.result.entity_id + ".");
+  assert.equal(captured.result.reference, "Here is " + captured.result.other_id + " today.");
+  assert.notEqual(captured.result.entity_id, captured.result.other_id);
+});
+
 void test("#27 runs the private seeded Z5 Play, generation, Editor, revisit and recovery loop", async (t) => {
   const directory = mkdtempSync(join(tmpdir(), "zirp-integrated-demo-"));
   const image = () => publishedImage(join(directory, "fixture.sqlite"));

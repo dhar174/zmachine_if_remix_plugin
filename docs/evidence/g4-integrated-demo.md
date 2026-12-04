@@ -1,6 +1,6 @@
 # Issue #27 integrated demo evidence
 
-Issue #27 requires an actual ChatGPT playthrough and three independent live attempts. The Windows Chrome preflight stopped at an authentication update for the installed private fixture. **Live attempts started: 0. Complete live loops: 0.** The seeded engineering regression uses the actual VM and test-authenticated MCP and browser endpoints. It supplies deterministic and adapter evidence for the approved scenario.
+Issue #27 requires an actual ChatGPT playthrough and three independent live attempts. The first attempt reached the ChatGPT connector and stopped at an authentication error. **Live attempts started: 1 of 3. Complete live loops: 0.** The seeded engineering regression uses the actual VM and test-authenticated MCP and browser endpoints. It supplies deterministic and adapter evidence for the approved scenario.
 
 ## Tested configuration
 
@@ -9,6 +9,7 @@ Issue #27 requires an actual ChatGPT playthrough and three independent live atte
 | Approved base | `c8c6c799497952e67048707d3b656e654f6e37e4` |
 | Scripted trace revision | `bda27e02b279f3ed09a77c757f5d4bedd7dd56dd` |
 | Regression correction | `d12afda442e168af6cef80d3516c15fcfe5e0c85` preserves the earlier Editor-authored room's rule action advertisement. |
+| Live attempt engine | `25ca9534fa9d46bd94384530701021a153fd7c3e` |
 | Plugin package Git tree | `aee7adc443ddcb9b5602161d600d4e2b4687a23e` |
 | Seeded story SHA-256 | `96c80b804d4400ed1cf4f9e383727c4d7a0f2925e1eac4e6bbe15bd455190c2b` |
 | Runtime build | `d225d898a0c93b7efc020549d16bda391561632c3cc5b06dc62119d498863454` |
@@ -17,18 +18,27 @@ Issue #27 requires an actual ChatGPT playthrough and three independent live atte
 | Engine and packaged fixture contract | `1.0.0` |
 | Local toolchain | Node `24.13.0`, npm `11.12.1` |
 | Operator host | Windows build `10.0.26340`, Chrome `158.0.8127.108` |
-| Signed-in ChatGPT web installation | Existing **ZIRP Issue 19 Fixture**, displayed version `1.0.0`, OAuth, development |
-| Pinned demo package and write tools in ChatGPT | Unverified on the installed connection |
-| Displayed live model and effort | Unavailable. No live game chat opened. |
+| Signed-in ChatGPT web installation | Existing private **ZIRP Issue 19 Fixture** OAuth connection, development. The private release was updated from `1.0.0` to `1.0.1` with the four Issue #27 skills and their pinned reference. The App binding and audience were preserved. |
+| Pinned demo package and write tools in ChatGPT | All four skills displayed in Chrome. The settings refresh control returned to idle. An authenticated invocation and the refreshed write catalog remained unverified on the installed connection. |
+| Displayed live model and effort | **6.2 Sol · High** |
 
 ## Live host preflight and attempts
 
-On December 4, 2026, the signed-in Chrome plugin settings showed the previously used development installation. The connected primary account displayed **Authentication update required** and a **Reconnect** button. The preflight stopped at that screen. Authenticated catalog refresh, pinned skills, modern write actions, private upload, and independent browser approval through this installation remain unverified. The host supplied no tool events, service latency, tokens, live policy digest, or game output to assess. No live service, tunnel, upload, or disposable game was started for this preflight.
+On December 4, 2026, the first Chrome preflight showed **Authentication update required**. After the owner updated the connection, the banner cleared and **Refresh tools** became available. The operator started the pinned engine and the existing Secure MCP Tunnel. The fixture returned HTTP 200 for OAuth resource metadata and HTTP 401 for unauthenticated MCP and private upload. Tunnel diagnostics exited 0 and active polling was confirmed.
+
+The separate Auth0 browser session completed sign-in. The owner approved the upload of the pinned seeded Z5 and the upload page returned a fresh one-use launch handle. In a fresh main ChatGPT conversation the installed plugin showed version `1.0.1` and the four pinned skills. The first message mentioned the plugin and requested the original opening and initial directive controls. The ChatGPT tool activity reported **“Your ZIRP Issue 19 Fixture connection has expired.”** The assistant surfaced the reconnect prompt and accurately reported that the game had not opened and no directive was staged.
 
 | Observation | Model | Tool calls | Game stages | Result |
 | --- | --- | --- | --- | --- |
-| Chrome plugin settings preflight | Unavailable | 0 | None | Authentication update required |
-| Independent live attempts 1, 2 and 3 | Unavailable | None | None | Unstarted at the preflight gate |
+| Initial Chrome plugin settings preflight | Unavailable | 0 fixture calls | None | Authentication update required |
+| Attempt 1 | 6.2 Sol · High | Host displayed a fixture connection error. 0 fixture handler calls, 0 trace rows. | Owner authorized staged upload. ChatGPT launch and initial directive were blocked. | Stopped at the live authentication gate. Final response was observed within 43 seconds of submission. |
+| Attempts 2 and 3 | Pinned setting reserved | None | None | Unstarted after the authentication stop. |
+
+Token counts, exact host latency, and live policy digests were unavailable. The fixture's structured audit and trace contained zero calls. The disposable SQLite store held one staged upload and zero adventures, drafts, active heads, requests, or saves. Both launcher-owned listeners closed. The staged upload database, trial configuration, trace, and logs were removed. The encrypted Windows credential enrollment was retained for the owner.
+
+The Auth0 dashboard confirmed a 900-second maximum access-token lifetime for the private fixture API. The saved ChatGPT client setup lists the authorization-code grant and four fixture scopes. The token's actual expiry and any refresh behavior during the failed call remain unverified. [OpenAI OAuth refresh guidance](https://help.openai.com/en/articles/12584461-connecting-custom-mcp-servers-in-chatgpt)
+
+After attempt 1, the owner approved extending the fixture API's maximum access-token lifetime to 28,800 seconds. The Auth0 settings page retained the new value after reload. The separate implicit and hybrid flow lifetime stayed at 900 seconds. The new lifetime applies when Auth0 issues a new token. ChatGPT must reconnect before a subsequent live preflight can test it. [Auth0 grant-specific lifetimes](https://support.auth0.com/center/s/article/Set-different-access-token-expiration-depending-on-application-grant-type)
 
 This finding applies to the existing installation on the checked account. Workspace eligibility and configurable write tools are described by [OpenAI's connection requirements](https://help.openai.com/en/articles/12584461-connecting-custom-mcp-servers-in-chatgpt). The Issue #22 trial is historical evidence for the private route. Both live A41 spoiler trials retain their recorded #26 waiver. [Prior transfer trial](g3-private-transfers.md) · [A41 disposition](g4-grounded-context-and-narration.md#a41-acceptance-disposition)
 
@@ -70,4 +80,4 @@ The focused run passed in 21.1 seconds and captured 201 calls on the primary tes
 
 ## Review and disposition
 
-The live authentication gate prevents acceptance. The project requires an independent review of the exact revision and evidence. Codex has the [documented read-only admission limit](../agents/codex-agents.md). Antigravity CLI 1.5.19's agent list did not expose the acceptance reviewer and a direct role-admission check returned HTTP 429 for the individual quota. No substantive independent review ran. Issue #27 and the G4 tracker remain open. The [runbook](../contracts/issue-27-integrated-demo-runbook.md) records the approved prompts, browser approvals, evidence, and cleanup for resumption.
+The live authentication gate prevents acceptance. After the owner waived the Issue #27 tool-admission restriction, two independent reviewers examined supplied source excerpts. One found that trace capture could write into a sibling worktree. Commit `25ca953` checks all destination ancestors for Git checkout markers, and a focused regression exercises the rejection. The other identified a prose punctuation case for trace aliases. The follow-up indexes structured references before rendering prose and tests an identifier with both internal periods and trailing sentence punctuation. Both focused tests passed on the follow-up source, including an integrated run with 201 audited calls. An earlier concurrent run returned `ABORTED` at the native character-prompt restore. The isolated rerun restored the prompt, and the cause of that earlier abort remains unverified. The scope of the two reviews leaves complete independent acceptance review outstanding. Issue #27 and the G4 tracker remain open. The [runbook](../contracts/issue-27-integrated-demo-runbook.md) records the approved prompts, browser approvals, evidence, and cleanup for resumption.

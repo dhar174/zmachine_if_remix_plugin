@@ -3,6 +3,7 @@ import { basename, dirname, isAbsolute, join, relative, sep } from "node:path";
 import type { Json } from "../contracts.ts";
 
 const references = /\b(session|branch|generation|request|candidate|source|launch|upload|save|history|restore|checkpoint|receipt|capsule|world-event|native-event|event|message|remix|behavior|topic|rule):[\w.:-]+/gu;
+const wholeReference = new RegExp("^" + references.source + "$", "u");
 const urls = /\b(?:https?|file):\/\/[^\s<>"']+/giu;
 const tokens = /\b(?:Bearer\s+[^\s<>"']+|eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+|sk-[A-Za-z0-9_-]{12,})\b/giu;
 
@@ -29,7 +30,27 @@ export function createDemoTrace(path: string, checkout: string) {
   }
   function redactText(value: string): string {
     return value.replace(urls, (url) => alias(url, "url")).replace(tokens, "<credential>")
-      .replace(references, (id, category: string) => alias(id, category));
+      .replace(references, (id, category: string, _offset: number, context: string) => {
+        if (context !== id && !aliases.has(id)) {
+          const withoutPeriod = id.replace(/\.+$/u, "");
+          const known = aliases.get(withoutPeriod);
+          if (known) return known + id.slice(withoutPeriod.length);
+        }
+        return alias(id, category);
+      });
+  }
+  function indexReferences(value: Json): void {
+    if (typeof value === "string") {
+      const match = wholeReference.exec(value);
+      if (match?.[1] && match[0] === value) alias(value, match[1]);
+    } else if (Array.isArray(value)) {
+      value.forEach(indexReferences);
+    } else if (value !== null && typeof value === "object") {
+      for (const [key, field] of Object.entries(value)) {
+        indexReferences(key);
+        indexReferences(field);
+      }
+    }
   }
   function redact(value: Json): Json {
     if (typeof value === "string") return redactText(value);
@@ -42,6 +63,8 @@ export function createDemoTrace(path: string, checkout: string) {
   return {
     begin() { return ++sequence; },
     write(sequence: number, tool: string, durationMs: number, args: Json, result: Json) {
+      indexReferences(args);
+      indexReferences(result);
       writeFileSync(file, JSON.stringify({ sequence, tool, elapsed_ms: Math.round(durationMs),
         arguments: redact(args), result: redact(result) }) + "\n");
     },
