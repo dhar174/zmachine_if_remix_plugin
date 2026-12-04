@@ -4,7 +4,7 @@ import { spawn } from "node:child_process";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 import { once } from "node:events";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { request } from "node:http";
 import { createRequire } from "node:module";
 import type { IncomingMessage } from "node:http";
@@ -698,7 +698,13 @@ void test("#27 runs the private seeded Z5 Play, generation, Editor, revisit and 
   const directory = mkdtempSync(join(tmpdir(), "zirp-integrated-demo-"));
   const image = () => publishedImage(join(directory, "fixture.sqlite"));
   const tracePath = join(directory, "demo.ndjson");
-  const trace = createDemoTrace(tracePath, fileURLToPath(new URL("../../", import.meta.url)));
+  const checkout = fileURLToPath(new URL("../../", import.meta.url));
+  const otherWorktree = mkdtempSync(join(directory, "other-checkout-"));
+  writeFileSync(join(otherWorktree, ".git"), "gitdir: /example/worktrees/other\n");
+  const deniedTrace = join(otherWorktree, "demo.ndjson");
+  assert.throws(() => createDemoTrace(deniedTrace, checkout), /outside Git worktrees/u);
+  assert.equal(existsSync(deniedTrace), false);
+  const trace = createDemoTrace(tracePath, checkout);
   const fixture = await harness(directory, true, undefined, "native-z5", Date.now, true, false, trace);
   t.after(async () => {
     await fixture.close();

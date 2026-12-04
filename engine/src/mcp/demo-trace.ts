@@ -1,4 +1,4 @@
-import { closeSync, openSync, realpathSync, writeFileSync } from "node:fs";
+import { closeSync, existsSync, openSync, realpathSync, writeFileSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, relative, sep } from "node:path";
 import type { Json } from "../contracts.ts";
 
@@ -12,6 +12,10 @@ export function createDemoTrace(path: string, checkout: string) {
   const outside = relative(realpathSync(checkout), destination);
   if (!outside.startsWith(".." + sep) && !isAbsolute(outside)) {
     throw new Error("The demo trace must be stored outside the checkout.");
+  }
+  for (let parent = dirname(destination); ; parent = dirname(parent)) {
+    if (existsSync(join(parent, ".git"))) throw new Error("The demo trace must be stored outside Git worktrees.");
+    if (parent === dirname(parent)) break;
   }
   const file = openSync(destination, "wx", 0o600);
   let sequence = 0;
