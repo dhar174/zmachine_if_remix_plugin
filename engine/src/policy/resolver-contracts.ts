@@ -23,7 +23,8 @@ const operation = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("inventory.transfer"), item: entityId, from: entityId, to: entityId }),
   z.strictObject({ kind: z.literal("overlay.create"), entity: entityId, region: id,
     entity_kind: z.enum(["location", "character", "item", "rule"]), label: z.string().min(1).max(32000),
-    room: entityId.optional(), holder: entityId.optional(), container: z.boolean().optional() }),
+    room: entityId.optional(), holder: entityId.optional(), container: z.boolean().optional(),
+    description: z.string().min(1).max(2048).optional() }),
   z.strictObject({ kind: z.literal("overlay.connect"), connection: entityId, from: entityId, to: entityId }),
   z.strictObject({ kind: z.literal("speech.record"), text: z.string().min(1).max(2048) }),
   z.strictObject({ kind: z.literal("observation.record"), observer: entityId, subject: entityId, field }),
@@ -60,7 +61,7 @@ const native = z.strictObject({
   manifest: CapabilityManifest.extend({
     capabilities: z.array(CapabilityManifest.shape.capabilities.element.extend({
       operation: z.enum(["native.line", "native.character", "inspect.entity", "remix.assign",
-        "inventory.transfer", "overlay.connect", "dialogue.change", "bridge.author", "bridge.enter", "bridge.return"]),
+        "inventory.transfer", "overlay.connect", "dialogue.change", "bridge.author", "bridge.generate", "bridge.enter", "bridge.return"]),
     })).max(256),
   }), pending: PendingInput,
   bindings: z.array(capabilityBinding).max(256),

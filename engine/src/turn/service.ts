@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import { z } from "zod";
-import { capture, compilationRecord, compilerView, fixtureContext, launchRecord, preparedAction, publicHead,
+import { capture, compilationRecord, compilerView, fixtureContext, isEditorAction, launchRecord, preparedAction, publicHead,
   receiptView, requestAction, sessionRef, sourceRecord, subset, target } from "../fixture/session-contracts.ts";
 import { fixtureGuards, fixtureImage, fixtureNativeWrite, fixtureRoom, fixtureStory, rulesFixtureImage } from "../fixture/synthetic-world.ts";
 import type { FixtureProfile } from "../fixture/synthetic-world.ts";
@@ -8,9 +8,11 @@ import { activeRules, buildRetrieval, FixtureContextIndex, publicReference, rece
   visibleRules } from "../fixture/context.ts";
 import { checkNarration, groundedReceipt } from "../fixture/narration.ts";
 import { contextLimits } from "../fixture/read-contracts.ts";
+import { pedestalOperation, pedestalPolicy } from "../fixture/pedestal-actions.ts";
 import type { ContextMemory, FactSelection, inspectionQuery, NarrationCheck } from "../fixture/read-contracts.ts";
 import { OfferAccept } from "../world/rule-contracts.ts";
 import { offerEligible } from "../world/rule-state.ts";
+import { activeFact } from "../world/model.ts";
 import { heidiStory, isNativeStory, nativePayload, nativeStory, validateStoryBytes } from "../native/checkpoint.ts";
 import { createNativeFixtureExecutor, nativeContext, openNativeFixture } from "../native/executor.ts";
 import { coveredInput } from "../native/profiles.ts";
@@ -414,10 +416,10 @@ readonly fixtureProfile: FixtureProfile;
       pending_input: pending,
       operations: draft ? ["initial_directive"] : [
         ...(!inside ? ["play"] : []), "editor_assignment", "policy_amendment", "inspect",
-        ...(world ? bridge && world.version === "1.0.0" ? ["overlay.speech"] :
-          ["rule.install", "overlay.speech", "offer.accept"] : []),
-        ...(inside ? ["bridge.return"] : anchorReady && bridge ? ["bridge.enter"] :
-          anchorReady && !image.snapshot.world ? ["bridge.author"] : [])],
+        ...(world && (!bridge || inside) ? ["rule.install", "overlay.speech",
+          ...(world.version === "2.0.0" || !bridge ? ["offer.accept"] : [])] : []),
+        ...(inside ? ["bridge.return", "overlay.generate", "overlay.inventory"] : anchorReady && bridge ? ["bridge.enter"] :
+          anchorReady && !image.snapshot.world ? ["bridge.author", "bridge.generate"] : [])],
       ...(anchorReady ? { extension_anchor: pedestalAnchor } : {}),
       ...(bridge ? { bridge: publicBridge(bridge) } : {}),
       ...(world ? { overlay_entities: sources.entities.slice(0, 64).map(({ id, label, kind }) => ({ id, label, kind })) } : {}), ...behavior,
@@ -468,13 +470,18 @@ readonly fixtureProfile: FixtureProfile;
     const mode = this.authority.context(access.owner_id, record.head, record.request_id);
     if (!mode.ok) return mode;
     if (mode.value.mode !== "EDITOR") return failure("NEEDS_APPROVAL", "The recorded directive needs current Editor control.");
+    const bridge = image.checkpoint.bridge;
+    const guards = bridge?.owner === "remix" ? [
+      { ...fixtureGuards[0], protected_fields: [...fixtureGuards[0]!.protected_fields, "world:description", "world:private_note"] },
+      { id: "inventory.possession", enforcement: "structural", parameters: { item: "string", holder: "string" },
+        protected_fields: ["inventory:holder"] },
+    ] : fixtureGuards;
     const context = CompilationInput.parse({
       version: "1.0.0", head: record.head, policy_id: image.snapshot.policy.policy_id, story_sha256: image.checkpoint.story_sha256,
-      sources: [record.source], guards: fixtureGuards, active_rules: this.fixtureRules(image), history: image.snapshot.history,
+      sources: [record.source], guards, active_rules: this.fixtureRules(image), history: image.snapshot.history,
     });
     const fields = image.snapshot.entities.flatMap(({ id: entity_id, surfaces }) =>
       surfaces.filter(({ direct_assignment }) => direct_assignment).map(({ field }) => ({ entity_id, field })));
-    const bridge = image.checkpoint.bridge;
     if (bridge?.owner === "remix" && record.purpose === "assignment") {
       fields.push({ entity_id: bridge.room_id, field: "world:description" });
     }
@@ -492,13 +499,14 @@ readonly fixtureProfile: FixtureProfile;
       const compiler = compilerView.parse({ source_ref: ref, source_id: record.source.id, text: record.source.text,
         request_id: record.request_id, purpose: record.purpose, context_digest: canonicalDigest(context),
         active_rules: context.active_rules, guards: context.guards, fields,
+        ...(context.story_sha256 === nativeStory ? { pedestal_policy: pedestalPolicy } : {}),
       });
       return ok({ context: current.value.context, compiler });
     });
   }
 
   private fixtureEnvelope(access: Access, request: z.infer<typeof target>, action: z.infer<typeof requestAction>) {
-    const editor = action.kind === "directive" || action.kind === "bridge.author" || action.kind === "rule.install" && action.mode === "EDITOR";
+    const editor = isEditorAction(action);
     const input = action.kind === "play" ? action.input : action.kind === "offer.accept" || isBridgeAction(action) ? action : { kind: "line",
       text: action.kind === "directive" ? action.source_ref : action.kind === "overlay.speech" ? action.text :
         action.kind + ":" + canonicalDigest(action) };
@@ -513,7 +521,8 @@ readonly fixtureProfile: FixtureProfile;
     selection: SupportedSubsetSelection | null): Result<Preparation> {
     const { bundle, clauses } = compiled;
     const assignments = bundle.world_patch.map(({ entity_id, field, value }) => ({ kind: "remix.assign", entity_id, field, value }));
-    const currentBridge = this.fixtureBase(access)?.image.checkpoint.bridge;
+    const image = this.fixtureBase(access)?.image;
+    const currentBridge = image?.checkpoint.bridge;
     const activeDescription = purpose === "assignment" && currentBridge?.owner === "remix"
       ? currentBridge.room_id : undefined;
     if (assignments.some(({ value, entity_id, field }) => typeof value !== "string" ||
@@ -526,6 +535,15 @@ readonly fixtureProfile: FixtureProfile;
       return failure("NEEDS_CLARIFICATION", "Use a single fixture assignment, or record the policy amendment separately.");
     }
     const { generation_rules, invariants } = bundle.policy_amendment;
+    const world = image?.snapshot.world;
+    if (invariants.some((rule) => {
+      if (rule.guard.id !== "inventory.possession") return false;
+      const { item, holder } = rule.guard.parameters;
+      return !world || typeof item !== "string" || holder !== world.player ||
+        rule.scope.entity_ids.length !== 1 || rule.scope.entity_ids[0] !== item ||
+        !rule.scope.origins.includes("remix") || rule.scope.domains.length !== 1 || rule.scope.domains[0] !== "inventory" ||
+        activeFact(world, item, "inventory:holder")?.value !== holder;
+    })) return failure("POLICY_CONFLICT", "Possession protection requires an exact overlay item currently held by the player.");
     if (purpose === "amendment" && (!generation_rules.length && !invariants.length && !bundle.preferences.length || assignments.length > 0)) {
       return failure("NEEDS_CLARIFICATION", "Record an explicit policy amendment independently of a one-time assignment.");
     }
@@ -569,18 +587,23 @@ readonly fixtureProfile: FixtureProfile;
           mode: "PLAY", operations: [operation], declared_effects: declared.value, amendment: null });
       }
       if (action.kind !== "directive") {
+        if (prior?.receipt) return ok({ kind: "committed", record: prior.receipt });
         if (base.draft) return failure("NEEDS_APPROVAL", "Approve the initial directive before using overlay behavior.");
         if (!isBridgeAction(action) && !base.image.snapshot.world) {
           return failure("CAPABILITY_MISSING", "The session has no registered remix world.");
         }
-        const authoring = action.kind === "bridge.author" || action.kind === "rule.install" && action.mode === "EDITOR";
-        if (authoring && !browserAvailable && !prior?.receipt) {
+        const authoring = isEditorAction(action);
+        if (authoring && !browserAvailable) {
           return failure("NEEDS_APPROVAL", "Authenticated browser control is unavailable.");
         }
-        const operation = action.kind === "overlay.speech" ? { kind: "speech.record", text: action.text } :
-          action.kind === "rule.install" ? { kind: action.kind, rule: action.rule } : action;
+        if (canonicalDigest(base.image.snapshot.head) !== canonicalDigest(expected(envelope))) return stale();
+        const operation = action.kind === "overlay.generate" || action.kind === "overlay.inventory"
+          ? pedestalOperation(base.image, envelope.request_id, action)
+          : ok(action.kind === "overlay.speech" ? { kind: "speech.record", text: action.text } :
+            action.kind === "rule.install" ? { kind: action.kind, rule: action.rule } : action);
+        if (!operation.ok) return operation;
         return this.prepareTurn(access, envelope, { ...expected(envelope), version: "1.0.0", request_id: envelope.request_id,
-          mode: authoring ? "EDITOR" : "PLAY", operations: [operation], declared_effects: [], amendment: null });
+          mode: authoring ? "EDITOR" : "PLAY", operations: [operation.value], declared_effects: [], amendment: null });
       }
       const existing = compilationRecord.safeParse(this.store.fixtureRecord("compilation", action.source_ref));
       if (existing.success && (branchKey(existing.data.proposal.head) !== branchKey(access) ||

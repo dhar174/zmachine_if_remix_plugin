@@ -1,14 +1,17 @@
 import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 import { z } from "zod";
 import { createFixtureExecutor } from "../fixture/synthetic-world.ts";
 import { TurnService } from "../turn/service.ts";
 import { authConfig, createFixtureAuth } from "./auth.ts";
 import { fixtureServer } from "./server.ts";
 import { createNativeFixtureExecutor } from "../native/executor.ts";
+import { createDemoTrace } from "./demo-trace.ts";
 
 const configSchema = z.strictObject({
   listen_port: z.int().min(1).max(65535), database_file: z.string().min(1), auth: authConfig,
   audit_tool_status: z.boolean().optional(),
+  demo_trace_file: z.string().min(1).optional(),
   private_story_files: z.boolean().default(false),
   heidi_trial: z.boolean().default(false),
   transfer_key_env: z.string().regex(/^[A-Z][A-Z0-9_]*$/u).optional(),
@@ -30,6 +33,9 @@ if (!configPath || process.argv.length !== 3) {
     if (config.heidi_trial && !config.private_story_files) {
       throw new Error("The Heidi trial requires private story transfers.");
     }
+    if (config.demo_trace_file && (!config.private_story_files || config.heidi_trial)) {
+      throw new Error("Demo trace capture requires the seeded private fixture profile.");
+    }
     const key = config.transfer_key_env && process.env[config.transfer_key_env];
     if (config.private_story_files && (!key || !/^[0-9a-f]{64}$/u.test(key))) {
       throw new Error("Private transfers need a configured 32-byte hexadecimal key.");
@@ -43,11 +49,24 @@ if (!configPath || process.argv.length !== 3) {
       service.close();
       throw new Error("Fixture recovery cleanup failed.");
     }
-    const server = fixtureServer(service, config.auth.public_origin, auth, config.audit_tool_status ? {
-      audit: ({ tool, status }) => { process.stdout.write(JSON.stringify({ tool, status }) + "\n"); },
-    } : {});
+    let trace: ReturnType<typeof createDemoTrace> | undefined;
+    try {
+      if (config.demo_trace_file) {
+        trace = createDemoTrace(config.demo_trace_file, fileURLToPath(new URL("../../../", import.meta.url)));
+      }
+    } catch (error) {
+      service.close();
+      throw error;
+    }
+    const server = fixtureServer(service, config.auth.public_origin, auth, {
+      ...(trace ? { trace } : {}),
+      ...(config.audit_tool_status ? {
+        audit: ({ tool, status }) => { process.stdout.write(JSON.stringify({ tool, status }) + "\n"); },
+      } : {}),
+    });
     server.once("error", () => {
       service.close();
+      trace?.close();
       process.stderr.write("Fixture listener could not start. Check the configured loopback port.\n");
       process.exitCode = 1;
     });
@@ -55,7 +74,10 @@ if (!configPath || process.argv.length !== 3) {
     sweep?.unref();
     const stop = () => {
       clearInterval(sweep);
-      server.close(() => service.close());
+      server.close(() => {
+        service.close();
+        trace?.close();
+      });
     };
     process.once("SIGINT", stop);
     process.once("SIGTERM", stop);

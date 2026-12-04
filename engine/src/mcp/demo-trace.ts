@@ -1,0 +1,46 @@
+import { closeSync, openSync, realpathSync, writeFileSync } from "node:fs";
+import { basename, dirname, isAbsolute, join, relative, sep } from "node:path";
+import type { Json } from "../contracts.ts";
+
+const references = /\b(session|branch|generation|request|candidate|source|launch|upload|save|history|restore|checkpoint|receipt|capsule|world-event|native-event|event|message|remix|behavior|topic|rule):[\w.:-]+/gu;
+const urls = /\b(?:https?|file):\/\/[^\s<>"']+/giu;
+const tokens = /\b(?:Bearer\s+[^\s<>"']+|eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+|sk-[A-Za-z0-9_-]{12,})\b/giu;
+
+export function createDemoTrace(path: string, checkout: string) {
+  if (!isAbsolute(path)) throw new Error("The demo trace path must be absolute.");
+  const destination = join(realpathSync(dirname(path)), basename(path));
+  const outside = relative(realpathSync(checkout), destination);
+  if (!outside.startsWith(".." + sep) && !isAbsolute(outside)) {
+    throw new Error("The demo trace must be stored outside the checkout.");
+  }
+  const file = openSync(destination, "wx", 0o600);
+  let sequence = 0;
+  const aliases = new Map<string, string>();
+  function alias(value: string, category: string): string {
+    const existing = aliases.get(value);
+    if (existing) return existing;
+    const assigned = "<" + category + "-" + (aliases.size + 1) + ">";
+    aliases.set(value, assigned);
+    return assigned;
+  }
+  function redactText(value: string): string {
+    return value.replace(urls, (url) => alias(url, "url")).replace(tokens, "<credential>")
+      .replace(references, (id, category: string) => alias(id, category));
+  }
+  function redact(value: Json): Json {
+    if (typeof value === "string") return redactText(value);
+    if (Array.isArray(value)) return value.map(redact);
+    if (value !== null && typeof value === "object") {
+      return Object.fromEntries(Object.entries(value).map(([key, field]): [string, Json] => [redactText(key), redact(field)]));
+    }
+    return value;
+  }
+  return {
+    begin() { return ++sequence; },
+    write(sequence: number, tool: string, durationMs: number, args: Json, result: Json) {
+      writeFileSync(file, JSON.stringify({ sequence, tool, elapsed_ms: Math.round(durationMs),
+        arguments: redact(args), result: redact(result) }) + "\n");
+    },
+    close() { closeSync(file); },
+  };
+}
