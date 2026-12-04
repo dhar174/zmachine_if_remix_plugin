@@ -1,6 +1,6 @@
 # Issue #27 integrated demo evidence
 
-Issue #27 requires an actual ChatGPT playthrough and three independent live attempts. The first attempt reached the ChatGPT connector and stopped at an authentication error. **Live attempts started: 1 of 3. Complete live loops: 0.** The seeded engineering regression uses the actual VM and test-authenticated MCP and browser endpoints. It supplies deterministic and adapter evidence for the approved scenario.
+Issue #27 requires an actual ChatGPT playthrough and three independent live attempts on a pinned configuration. **Live attempts started across two stopped batches: 2. Complete live loops: 0.** The first attempt stopped at the ChatGPT connector. The second opened the seeded adventure and stopped at browser authentication during initial directive review. The seeded engineering regression uses the actual VM and test-authenticated MCP and browser endpoints. It supplies deterministic and adapter evidence for the approved scenario.
 
 ## Tested configuration
 
@@ -9,7 +9,7 @@ Issue #27 requires an actual ChatGPT playthrough and three independent live atte
 | Approved base | `c8c6c799497952e67048707d3b656e654f6e37e4` |
 | Scripted trace revision | `bda27e02b279f3ed09a77c757f5d4bedd7dd56dd` |
 | Regression correction | `d12afda442e168af6cef80d3516c15fcfe5e0c85` preserves the earlier Editor-authored room's rule action advertisement. |
-| Live attempt engine | `25ca9534fa9d46bd94384530701021a153fd7c3e` |
+| Live attempt engines | Attempt 1 used `25ca9534fa9d46bd94384530701021a153fd7c3e`. Attempt 2 used `1275913be4c910a1a9068f62752d1633e7eb05a6`. |
 | Plugin package Git tree | `aee7adc443ddcb9b5602161d600d4e2b4687a23e` |
 | Seeded story SHA-256 | `96c80b804d4400ed1cf4f9e383727c4d7a0f2925e1eac4e6bbe15bd455190c2b` |
 | Runtime build | `d225d898a0c93b7efc020549d16bda391561632c3cc5b06dc62119d498863454` |
@@ -19,7 +19,7 @@ Issue #27 requires an actual ChatGPT playthrough and three independent live atte
 | Local toolchain | Node `24.13.0`, npm `11.12.1` |
 | Operator host | Windows build `10.0.26340`, Chrome `158.0.8127.108` |
 | Signed-in ChatGPT web installation | Existing private **ZIRP Issue 19 Fixture** OAuth connection, development. The private release was updated from `1.0.0` to `1.0.1` with the four Issue #27 skills and their pinned reference. The App binding and audience were preserved. |
-| Pinned demo package and write tools in ChatGPT | All four skills displayed in Chrome. The settings refresh control returned to idle. An authenticated invocation and the refreshed write catalog remained unverified on the installed connection. |
+| Pinned demo package and write tools in ChatGPT | All four skills displayed in Chrome. The settings refresh control returned to idle. Attempt 2 reached the authenticated read and staging paths. Catalog enumeration and a committed game turn remain unverified in ChatGPT. |
 | Displayed live model and effort | **6.2 Sol · High** |
 
 ## Live host preflight and attempts
@@ -32,13 +32,25 @@ The separate Auth0 browser session completed sign-in. The owner approved the upl
 | --- | --- | --- | --- | --- |
 | Initial Chrome plugin settings preflight | Unavailable | 0 fixture calls | None | Authentication update required |
 | Attempt 1 | 6.2 Sol · High | Host displayed a fixture connection error. 0 fixture handler calls, 0 trace rows. | Owner authorized staged upload. ChatGPT launch and initial directive were blocked. | Stopped at the live authentication gate. Final response was observed within 43 seconds of submission. |
-| Attempts 2 and 3 | Pinned setting reserved | None | None | Unstarted after the authentication stop. |
+| Attempt 2, fresh batch | 6.2 Sol · High | 4 authenticated fixture calls. | Verified private upload digest, opening, draft, supported and unresolved clauses. | Browser returned `BROWSER_AUTH_REQUIRED` at subset preview. No candidate or active head. |
+| Remaining attempts | Pinned setting reserved | None | None | Unstarted after the authentication stops. |
 
 Token counts, exact host latency, and live policy digests were unavailable. The fixture's structured audit and trace contained zero calls. The disposable SQLite store held one staged upload and zero adventures, drafts, active heads, requests, or saves. Both launcher-owned listeners closed. The staged upload database, trial configuration, trace, and logs were removed. The encrypted Windows credential enrollment was retained for the owner.
 
 The Auth0 dashboard confirmed a 900-second maximum access-token lifetime for the private fixture API. The saved ChatGPT client setup lists the authorization-code grant and four fixture scopes. The token's actual expiry and any refresh behavior during the failed call remain unverified. [OpenAI OAuth refresh guidance](https://help.openai.com/en/articles/12584461-connecting-custom-mcp-servers-in-chatgpt)
 
-After attempt 1, the owner approved extending the fixture API's maximum access-token lifetime to 28,800 seconds. The Auth0 settings page retained the new value after reload. The separate implicit and hybrid flow lifetime stayed at 900 seconds. The new lifetime applies when Auth0 issues a new token. ChatGPT must reconnect before a subsequent live preflight can test it. [Auth0 grant-specific lifetimes](https://support.auth0.com/center/s/article/Set-different-access-token-expiration-depending-on-application-grant-type)
+After attempt 1, the owner approved extending the fixture API's maximum access-token lifetime to 28,800 seconds. The Auth0 settings page retained the new value after reload. The implicit and hybrid flow lifetime stayed at 900 seconds. ChatGPT reconnected and displayed **Primary is now connected**. [Auth0 grant-specific lifetimes](https://support.auth0.com/center/s/article/Set-different-access-token-expiration-depending-on-application-grant-type)
+
+For attempt 2 the owner completed the separate browser login and delegated upload of the pinned fixture. The service verified the imported story digest. The fresh conversation showed the original Probe Chamber opening and described the one-turn `SEED 42` setup. The model unnecessarily asked the owner to switch to Editor. The draft browser form can record the directive directly. The model displayed the staged review within 63 seconds of the source-reference prompt. It identified the three supported clauses and the unresolved request to replace the opening. Host token counts and exact latency were unavailable.
+
+| Seq. | Attempt 2 MCP tool | Result | Service ms |
+| ---: | --- | --- | ---: |
+| 1 | `open_story_session` | `CONTEXT` with the original opening | 839 |
+| 2 | `set_input_mode` | `NEEDS_BROWSER_CONTROL` | 9 |
+| 3 | `get_turn_context` | `CONTEXT` for the draft | 9 |
+| 4 | `prepare_turn` | `INACTIVE` directive with subset review | 15 |
+
+The owner's browser showed `BROWSER_AUTH_REQUIRED` on the subset POST. The service rejected that request before reading the form or issuing any candidate. The fixture database contained one draft and one private story, with zero active heads, requests, uploads, or saves. The live batch stopped, both launcher-owned listeners closed, and the disposable database, configuration, trace, and logs were removed. The captured attempt contained no active policy digest. At the tested revision, the fixture had a separate 900-second browser-session limit and a 900-second local age limit on bearer tokens. Both paths can now use an explicit longer limit for the seeded private loopback demo. Signed expiry and exact Editor approvals still apply. The longer local configuration requires a new live batch.
 
 This finding applies to the existing installation on the checked account. Workspace eligibility and configurable write tools are described by [OpenAI's connection requirements](https://help.openai.com/en/articles/12584461-connecting-custom-mcp-servers-in-chatgpt). The Issue #22 trial is historical evidence for the private route. Both live A41 spoiler trials retain their recorded #26 waiver. [Prior transfer trial](g3-private-transfers.md) · [A41 disposition](g4-grounded-context-and-narration.md#a41-acceptance-disposition)
 

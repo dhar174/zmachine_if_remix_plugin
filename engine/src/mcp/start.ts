@@ -36,6 +36,10 @@ if (!configPath || process.argv.length !== 3) {
     if (config.demo_trace_file && (!config.private_story_files || config.heidi_trial)) {
       throw new Error("Demo trace capture requires the seeded private fixture profile.");
     }
+    if (config.auth.private_demo_max_age_seconds !== undefined &&
+        (!config.private_story_files || config.heidi_trial || config.auth.public_origin !== "http://127.0.0.1:" + config.listen_port)) {
+      throw new Error("The private demo lifetime requires the seeded private fixture on its loopback origin.");
+    }
     const key = config.transfer_key_env && process.env[config.transfer_key_env];
     if (config.private_story_files && (!key || !/^[0-9a-f]{64}$/u.test(key))) {
       throw new Error("Private transfers need a configured 32-byte hexadecimal key.");
