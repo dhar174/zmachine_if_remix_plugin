@@ -416,8 +416,8 @@ readonly fixtureProfile: FixtureProfile;
       pending_input: pending,
       operations: draft ? ["initial_directive"] : [
         ...(!inside ? ["play"] : []), "editor_assignment", "policy_amendment", "inspect",
-        ...(world && (!bridge || inside) ? ["rule.install", "overlay.speech",
-          ...(world.version === "2.0.0" || !bridge ? ["offer.accept"] : [])] : []),
+        ...(world && (!bridge || inside) ? bridge && world.version === "1.0.0"
+          ? ["overlay.speech"] : ["rule.install", "overlay.speech", "offer.accept"] : []),
         ...(inside ? ["bridge.return", "overlay.generate", "overlay.inventory"] : anchorReady && bridge ? ["bridge.enter"] :
           anchorReady && !image.snapshot.world ? ["bridge.author", "bridge.generate"] : [])],
       ...(anchorReady ? { extension_anchor: pedestalAnchor } : {}),
