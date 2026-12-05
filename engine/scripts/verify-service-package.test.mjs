@@ -84,6 +84,31 @@ test("retained archives stay outside the checkout and never replace an existing 
   } finally { clean(root); }
 });
 
+test("selected npm CLI uses the checker Node and leaves no archive on failure", () => {
+  const root = fileURLToPath(new URL("../../", import.meta.url));
+  const script = fileURLToPath(new URL("./verify-service-package.mjs", import.meta.url));
+  const head = spawnSync("git", ["rev-parse", "HEAD"], { cwd: root, encoding: "utf8" });
+  assert.equal(head.status, 0, head.stderr);
+  const sandbox = realpathSync(mkdtempSync(join(tmpdir(), "zirp-32-package-cli-")));
+  assert.equal(dirname(sandbox), realpathSync(tmpdir()));
+  assert.ok(basename(sandbox).startsWith("zirp-32-package-cli-"));
+  const cli = join(sandbox, "npm-cli.cjs");
+  writeFileSync(cli, 'if (process.argv[2] === "--version") console.log("11.12.1"); else { console.error(process.execPath); process.exit(17); }');
+  try {
+    const child = spawnSync(process.execPath, [script, head.stdout.trim(), "--output", join(sandbox, "preview.tar")], {
+      cwd: root, encoding: "utf8", timeout: 30_000,
+      env: { ...process.env, ZIRP_PACKAGE_NPM_CLI: cli, TEMP: sandbox, TMP: sandbox, TMPDIR: sandbox } });
+    assert.ifError(child.error);
+    assert.equal(child.status, 1, child.stdout + child.stderr);
+    assert.ok(child.stderr.includes(process.execPath));
+    assert.deepEqual(readdirSync(sandbox), ["npm-cli.cjs"]);
+  } finally {
+    unlinkSync(cli);
+    rmdirSync(sandbox);
+  }
+  assert.equal(existsSync(sandbox), false);
+});
+
 test("a failed offline install removes the disposable package stage", () => {
   const root = fileURLToPath(new URL("../../", import.meta.url));
   const script = fileURLToPath(new URL("./verify-service-package.mjs", import.meta.url));

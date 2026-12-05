@@ -2,9 +2,9 @@ import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { chmodSync, closeSync, copyFileSync, existsSync, fsyncSync, fstatSync, lstatSync, mkdirSync, mkdtempSync,
-  openSync, readFileSync, readdirSync, realpathSync, rmSync, unlinkSync, utimesSync, writeFileSync } from "node:fs";
+  openSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, unlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { basename, delimiter, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { runCompiledRestore } from "./compiled-restore-rehearsal.mjs";
 import { inventoryRuntimeNotices } from "./inventory-runtime-notices.mjs";
@@ -148,6 +148,16 @@ function sourceFiles(revision, paths) {
 }
 
 function npmCommand(args, cwd, env, foreground = true) {
+  if (env.ZIRP_PACKAGE_NPM_CLI) {
+    const cli = realpathSync(env.ZIRP_PACKAGE_NPM_CLI);
+    if (!statSync(cli).isFile()) throw new Error("The selected npm CLI is not a file.");
+    const childEnv = { ...env };
+    const pathName = Object.keys(childEnv).find((name) => name.toLowerCase() === "path");
+    const originalPath = pathName ? childEnv[pathName] : "";
+    for (const name of Object.keys(childEnv)) if (name.toLowerCase() === "path") delete childEnv[name];
+    childEnv.PATH = dirname(process.execPath) + delimiter + originalPath;
+    return command(process.execPath, [cli, ...args], { cwd, env: childEnv, foreground });
+  }
   const npm = process.platform === "win32" ? "cmd.exe" : "npm";
   const options = process.platform === "win32" ? ["/d", "/c", "npm.cmd", ...args] : args;
   return command(npm, options, { cwd, env, foreground });
@@ -278,7 +288,8 @@ async function main() {
     const compiledRestore = await runCompiledRestore(installed, scratch, undefined, { nativeRelocation: true });
     verifiedArchive = first;
     summary = { source_revision: revision, format: manifest.format, profile: manifest.profile,
-      node: process.version, npm: npmVersion, platform: process.platform, arch: process.arch, git: gitVersion, tar: tarVersion,
+      node: process.version, npm: npmVersion, npm_runner: env.ZIRP_PACKAGE_NPM_CLI ? "selected-node-cli" : "system-command",
+      platform: process.platform, arch: process.arch, git: gitVersion, tar: tarVersion,
       archive_sha256: sha256(first), archive_bytes: first.length, files: files.files.length + 1,
       manifest_sha256: sha256(manifestBytes), lockfile_sha256: buildInventory.lockfile_sha256,
       production_packages: buildInventory.installed_package_count, independent_archives_identical: true,
