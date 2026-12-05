@@ -2311,8 +2311,8 @@
           "skill_release": null,
           "artifact_revision": null,
           "artifact": "docs/evidence/acceptance-report.md#separated-worker-release-gaps",
-          "source_artifact": "https://github.com/dhar174/zmachine_if_remix_plugin/blob/c89256e0b294582bcbe3cdc55a9299fc66183d82/docs/evidence/issue-101-worker-termination-rehearsal.md#concurrent-recovery-across-two-sessions",
-          "source_artifact_revision": "c89256e0b294582bcbe3cdc55a9299fc66183d82",
+          "source_artifact": "https://github.com/dhar174/zmachine_if_remix_plugin/blob/d0631c59270d11029be30c0b4f69c81c2d01a5e4/docs/evidence/issue-101-worker-termination-rehearsal.md#concurrent-recovery-across-two-sessions",
+          "source_artifact_revision": "d0631c59270d11029be30c0b4f69c81c2d01a5e4",
           "procedure": "Run the pinned two-owner fault rehearsal with the integrated service archive and test broker. Verify the healthy commit, the failed session's state, and both exact receipts after SQLite reopen.",
           "execution_ids": [
             "issue101-integrated-concurrent-worker-recovery"
@@ -2581,8 +2581,8 @@
           "skill_release": null,
           "artifact_revision": null,
           "artifact": "docs/evidence/acceptance-report.md#separated-worker-release-gaps",
-          "source_artifact": "https://github.com/dhar174/zmachine_if_remix_plugin/blob/c89256e0b294582bcbe3cdc55a9299fc66183d82/docs/evidence/issue-101-worker-termination-rehearsal.md#concurrent-recovery-across-two-sessions",
-          "source_artifact_revision": "c89256e0b294582bcbe3cdc55a9299fc66183d82",
+          "source_artifact": "https://github.com/dhar174/zmachine_if_remix_plugin/blob/d0631c59270d11029be30c0b4f69c81c2d01a5e4/docs/evidence/issue-101-worker-termination-rehearsal.md#concurrent-recovery-across-two-sessions",
+          "source_artifact_revision": "d0631c59270d11029be30c0b4f69c81c2d01a5e4",
           "procedure": "Run the pinned two-owner fault rehearsal with the integrated service archive and test broker. Verify the healthy commit, the failed session's state, and both exact receipts after SQLite reopen.",
           "execution_ids": [
             "issue101-integrated-concurrent-worker-recovery"
@@ -5739,10 +5739,10 @@
       "adapter_revision": "dcd0848a105798679f43c542a8402ea4df28cd1b7ced4aea843f2251430b4e49",
       "model": null,
       "skill_release": null,
-      "artifact_revision": "c89256e0b294582bcbe3cdc55a9299fc66183d82",
+      "artifact_revision": "d0631c59270d11029be30c0b4f69c81c2d01a5e4",
       "observed_on": "2026-12-05",
       "service_archive_sha256": "876bcc47b1fb1aa5d41c9afd2bd160cacefd7cd0f7f8743ea4b7a6eb96f77381",
-      "local_driver_sha256": "51272a6f768b7078a8776ab585adbe96e46edfba3ca6ec2dc571df96ea6c8978",
+      "local_driver_sha256": "51272a6f768b7078a8776ab585adbe96e46edfba3ca6ec2dc571df96ef6c8978",
       "environment": {
         "platform": "linux",
         "node": "24.23.0",
@@ -5780,7 +5780,7 @@
       "worker_launches_each": 9,
       "max_active_workers": 2,
       "cleanup_verified": true,
-      "source_report": "https://github.com/dhar174/zmachine_if_remix_plugin/blob/c89256e0b294582bcbe3cdc55a9299fc66183d82/docs/evidence/issue-101-worker-termination-rehearsal.md#concurrent-recovery-across-two-sessions"
+      "source_report": "https://github.com/dhar174/zmachine_if_remix_plugin/blob/d0631c59270d11029be30c0b4f69c81c2d01a5e4/docs/evidence/issue-101-worker-termination-rehearsal.md#concurrent-recovery-across-two-sessions"
     },
     {
       "id": "issue101-separated-worker-explicit-cancellation",
