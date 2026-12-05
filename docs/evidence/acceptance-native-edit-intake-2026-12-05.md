@@ -6,7 +6,7 @@ The initial issue #29 candidate at `9d192f13fd2928e37a9b925e9c87be37bea15d8e` co
 
 The authenticated MCP test records exact owner approval, unchanged clocks, a single durable receipt after concurrent retries, and the original parser's inventory and subsequent take behavior. It checks protected and unsupported destinations, story identity, staged and publication interruptions, an earlier combined restore, stale-candidate denial, signed portable import, and a contradictory signed transition rejected at decoding. The source report limits those observations to the fixture and test routes. [Draft PR #100](https://github.com/dhar174/zmachine_if_remix_plugin/pull/100)
 
-The scenario uses a native line prompt and a specific key and destination. It does not establish general native relocation, personality takeover, a conflicting native NPC routine, or physical-host behavior. All 15 hosted checks succeeded at the draft head. Independent review and final composed-candidate checks remain pending. [Draft PR #100](https://github.com/dhar174/zmachine_if_remix_plugin/pull/100)
+The scenario uses a native line prompt and a specific key and destination. It does not establish general native relocation, personality takeover, a conflicting native NPC routine, or physical-host behavior. All 15 hosted checks succeeded at that initial draft head. Independent review and final composed-candidate checks were pending at that stage. The later accepted head and review are recorded separately; final composition is still open. [PR #100](https://github.com/dhar174/zmachine_if_remix_plugin/pull/100) · [Accepted native intake](acceptance-merged-native-2026-12-05.md)
 
 ## Native cancellation follow-up
 

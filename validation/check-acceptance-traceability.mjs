@@ -82,6 +82,25 @@ if (manifest.issue30?.provisional_composition) {
     composition.source_revisions.every((revision) => /^[0-9a-f]{40}$/.test(revision)),
   "The provisional hardening composition must retain its tree and source revisions");
 }
+if (manifest.issue29?.accepted) {
+  const accepted = manifest.issue29.accepted;
+  const regression = manifest.issue29.regression;
+  const revision = (value) => typeof value === "string" && /^[0-9a-f]{40}$/.test(value);
+  check(manifest.issue29.disposition === "merged" && revision(accepted.tested_revision) &&
+    revision(accepted.merge_revision) && revision(accepted.matching_tree_sha1) &&
+    accepted.merge_revision !== accepted.tested_revision &&
+    accepted.hosted_checks?.revision === accepted.tested_revision &&
+    accepted.hosted_checks?.passed === 15 && accepted.hosted_checks?.total === 15,
+  "The accepted native component must retain distinct tested and merge revisions with its hosted result");
+  check(regression && revision(regression.tested_revision) && regression.failed_hosted_jobs === 4 &&
+    regression.fix_revision === accepted.tested_revision &&
+    executions.get("issue29-timed-continuation-regression")?.disposition === "failed" &&
+    executions.get("issue29-timed-continuation-regression")?.tested_revision === regression.tested_revision &&
+    manifest.cases?.find((item) => item.id === "A34")?.evidence?.some((entry) =>
+      entry.evidence_id === "A34-issue29-timed-continuation-regression" &&
+      entry.disposition === "failed" && entry.tested_revision === regression.tested_revision),
+  "The native timed-continuation regression and its distinct fix must remain recorded");
+}
 const ids = new Set();
 const evidenceIds = new Set();
 for (const [index, item] of (manifest.cases ?? []).entries()) {

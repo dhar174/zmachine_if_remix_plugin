@@ -21,8 +21,15 @@ check(qualification.version === "1.0.0", "Unsupported qualification version");
 check(qualification.candidate && typeof qualification.candidate === "object", "Candidate metadata is missing");
 const candidate = qualification.candidate ?? {};
 check(candidate.source_revision === null || exactRevision(candidate.source_revision), "Candidate source revision must be an exact commit");
+for (const field of ["hardening_revision", "packaging_checker_revision", "package_report_revision"]) {
+  check(candidate[field] == null || exactRevision(candidate[field]), "Invalid candidate " + field);
+}
+for (const field of ["node_version", "npm_version"]) {
+  check(candidate[field] == null || (typeof candidate[field] === "string" && candidate[field].trim().length > 0), "Invalid candidate " + field);
+}
+check(candidate.fixture_sha256 == null || (typeof candidate.fixture_sha256 === "string" && /^[0-9a-f]{64}$/.test(candidate.fixture_sha256)), "Invalid candidate fixture_sha256");
 for (const field of ["plugin_sha256", "service_sha256", "runtime_build", "adapter_build"]) {
-  check(candidate[field] === null || /^[0-9a-f]{64}$/.test(candidate[field]), `Invalid candidate ${field}`);
+  check(candidate[field] === null || (typeof candidate[field] === "string" && /^[0-9a-f]{64}$/.test(candidate[field])), `Invalid candidate ${field}`);
 }
 check(Array.isArray(qualification.targets) && qualification.targets.length > 0, "Qualification targets are missing");
 const ids = new Set();

@@ -6,7 +6,7 @@ Review of the initial #29 candidate `9d192f13fd2928e37a9b925e9c87be37bea15d8e` i
 
 The follow-up candidate `f3e91bd5b4a420d0c5b3c50ed4eaafdd9deaac2a` adds checks for the affected holder and container scopes under both ID forms, the corresponding native drop and implicit-take paths, the prior adapter label, and historical policy on signed import. The source report records four selected focused tests, build, typecheck, lint and a compiled-adapter smoke passing on Windows with Node 24.13.0. The tested source adapter build was `1858ed36995b03f68425dfb4433163b7085349c7db30d1d5a98fdbc80583ea6c` and the compiled adapter build was `75d2baa691cd6c50c706bb5ff3453f3216838926b0513a8b4a06f6da17f329bf`. All 15 hosted checks succeeded at that exact revision. [Follow-up capability evidence](https://github.com/dhar174/zmachine_if_remix_plugin/blob/f3e91bd5b4a420d0c5b3c50ed4eaafdd9deaac2a/docs/capabilities/seeded-brass-key-relocation.md)
 
-The draft PR subsequently advanced to `d00acce48c97cdecb6a31b00d9a0c1659d0dfb42`. Its results and independent re-review are outside this intake. [Draft PR #100](https://github.com/dhar174/zmachine_if_remix_plugin/pull/100)
+The draft PR subsequently advanced to `d00acce48c97cdecb6a31b00d9a0c1659d0dfb42`. The later regression, accepted head, and coordinator-recorded independent review are in the [accepted native intake](acceptance-merged-native-2026-12-05.md). [PR #100](https://github.com/dhar174/zmachine_if_remix_plugin/pull/100)
 
 The earlier initial-candidate result and its 15 hosted checks remain attached to `9d192f13`. The follow-up uses the same seeded fixture and narrow native line-prompt relocation. No final composed-candidate, physical-host, or broader native-edit claim is made by these checks.
 

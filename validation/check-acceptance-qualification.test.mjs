@@ -40,8 +40,57 @@ test("qualification reporting keeps candidate, host and waiver evidence distinct
     assert.deepEqual(waiver.unresolved_inputs, []);
   });
 
+  await t.test("accepts exact optional candidate input identities", () => {
+    const copy = structuredClone(plan);
+    copy.candidate.hardening_revision = "a".repeat(40);
+    copy.candidate.packaging_checker_revision = "b".repeat(40);
+    copy.candidate.package_report_revision = "c".repeat(40);
+    copy.candidate.fixture_sha256 = "d".repeat(64);
+    copy.candidate.node_version = "24.13.0";
+    copy.candidate.npm_version = "11.12.1";
+    const result = run(copy);
+    assert.equal(result.status, 0, result.stderr);
+    const summary = JSON.parse(run(copy, "--json").stdout);
+    assert.equal(summary.candidate_revision, null);
+    assert.equal(summary.targets.find((entry) => entry.id === "native-relocation").status, "blocked");
+  });
+
+  await t.test("accepts an older plan without optional candidate intake fields", () => {
+    const copy = structuredClone(plan);
+    for (const field of ["hardening_revision", "packaging_checker_revision", "package_report_revision", "fixture_sha256", "node_version", "npm_version"]) delete copy.candidate[field];
+    const result = run(copy);
+    assert.equal(result.status, 0, result.stderr);
+  });
+
+  const runInventory = (copy) => {
+    const inventoryPath = join(directory, "inventory.json");
+    writeFileSync(inventoryPath, JSON.stringify(copy));
+    return spawnSync(process.execPath, [resolve(root, "validation/check-acceptance-traceability.mjs"), inventoryPath], { encoding: "utf8" });
+  };
+  await t.test("rejects removal of the earlier native regression", () => {
+    const copy = structuredClone(inventory);
+    copy.issue29.regression.failed_hosted_jobs = 0;
+    const result = runInventory(copy);
+    assert.equal(result.status, 1, result.stderr);
+    assert.match(result.stderr, /timed-continuation regression/);
+  });
+  await t.test("rejects assigning PR-head checks to the merge revision", () => {
+    const copy = structuredClone(inventory);
+    copy.issue29.accepted.hosted_checks.revision = copy.issue29.accepted.merge_revision;
+    const result = runInventory(copy);
+    assert.equal(result.status, 1, result.stderr);
+    assert.match(result.stderr, /distinct tested and merge revisions/);
+  });
+
   const invalid = [
     ["an unknown case", (copy) => { target(copy, "native-relocation").cases.push("A99"); }, /unknown acceptance cases/],
+    ["an unpinned hardening revision", (copy) => { copy.candidate.hardening_revision = "main"; }, /Invalid candidate hardening_revision/],
+    ["an unpinned packaging checker", (copy) => { copy.candidate.packaging_checker_revision = "draft"; }, /Invalid candidate packaging_checker_revision/],
+    ["a malformed fixture digest", (copy) => { copy.candidate.fixture_sha256 = "abc"; }, /Invalid candidate fixture_sha256/],
+    ["a fixture digest with the wrong type", (copy) => { copy.candidate.fixture_sha256 = ["a".repeat(64)]; }, /Invalid candidate fixture_sha256/],
+    ["a package digest with the wrong type", (copy) => { copy.candidate.plugin_sha256 = ["a".repeat(64)]; }, /Invalid candidate plugin_sha256/],
+    ["an unpinned package report", (copy) => { copy.candidate.package_report_revision = "latest"; }, /Invalid candidate package_report_revision/],
+    ["an empty runtime version", (copy) => { copy.candidate.node_version = " "; }, /Invalid candidate node_version/],
     ["an unpinned external procedure", (copy) => { target(copy, "package-and-install").references[0].revision = "main"; }, /external procedure is not pinned/],
     ["a blocked target without a missing input", (copy) => { target(copy, "candidate-engine-suite").inputs.forEach((input) => { input.state = "needed"; }); }, /specific missing input/],
     ["a waiver without recorded waiver evidence", (copy) => { target(copy, "spoiler-trials-issue26").waiver_evidence_ids = ["A41-issue26-deterministic"]; }, /recorded waiver evidence/],

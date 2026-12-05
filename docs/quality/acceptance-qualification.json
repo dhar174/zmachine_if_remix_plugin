@@ -2,6 +2,12 @@
   "version": "1.0.0",
   "candidate": {
     "source_revision": null,
+    "hardening_revision": null,
+    "packaging_checker_revision": null,
+    "package_report_revision": null,
+    "fixture_sha256": null,
+    "node_version": null,
+    "npm_version": null,
     "plugin_sha256": null,
     "service_sha256": null,
     "runtime_build": null,
@@ -34,21 +40,24 @@
         { "kind": "issue", "number": 29 },
         { "kind": "external_commit", "revision": "9d192f13fd2928e37a9b925e9c87be37bea15d8e", "path": "docs/capabilities/seeded-brass-key-relocation.md" },
         { "kind": "external_commit", "revision": "f3e91bd5b4a420d0c5b3c50ed4eaafdd9deaac2a", "path": "docs/capabilities/seeded-brass-key-relocation.md" },
-        { "kind": "external_commit", "revision": "d00acce48c97cdecb6a31b00d9a0c1659d0dfb42", "path": "docs/capabilities/seeded-brass-key-relocation.md" }
+        { "kind": "external_commit", "revision": "d00acce48c97cdecb6a31b00d9a0c1659d0dfb42", "path": "docs/capabilities/seeded-brass-key-relocation.md" },
+        { "kind": "external_commit", "revision": "155f765120d3ec894181ef4b341fc7af50c1f5dc", "path": "docs/capabilities/seeded-brass-key-relocation.md" },
+        { "kind": "local", "path": "docs/evidence/acceptance-merged-native-2026-12-05.md" }
       ],
       "commands": [
-        "node --disable-warning=ExperimentalWarning --test --test-name-pattern '^#29|^authenticated native object inspection' tests/fixture-mcp.test.ts tests/native-relocation.test.ts",
+        "node --disable-warning=ExperimentalWarning --test --test-name-pattern '^#29|^authenticated native object inspection|^native restore rejects incompatible saved images' tests/fixture-mcp.test.ts tests/native-relocation.test.ts",
         "npm run build", "npm run typecheck", "npm run lint", "npm run test:schema"
       ],
       "working_directory": "engine",
       "inputs": [
         { "name": "Initial #29 focused candidate 9d192f13fd2928e37a9b925e9c87be37bea15d8e and its commands", "state": "available" },
         { "name": "Revised #29 candidate f3e91bd5b4a420d0c5b3c50ed4eaafdd9deaac2a and focused checks", "state": "available" },
-        { "name": "Final integrated #29/#30 candidate and exact independent review", "state": "missing" },
+        { "name": "Accepted #29 head b5d399fee4160a38f8d7c1c9b4dcee917924933c, merged as 155f765120d3ec894181ef4b341fc7af50c1f5dc, with coordinator-recorded independent review", "state": "available" },
+        { "name": "Final integrated #29/#30 candidate and its exact independent review", "state": "missing" },
         { "name": "Pinned fixture, runtime, adapter, approved source and destination IDs", "state": "needed" },
         { "name": "Native before/after, parser, rollback, restore and fault receipts for the final candidate", "state": "needed" }
       ],
-      "gap": "The #29 follow-up at f3e91bd records four focused passes, a compiled smoke, and 15 hosted checks. The newer d00acce draft head, independent re-review, and final composed candidate remain to be assessed."
+      "gap": "The accepted #29 head b5d399f passed seven selected tests and 15 hosted checks, and received coordinator-recorded author-separated review. The final #29/#30 composition and wider case scope remain to be assessed."
     },
     {
       "id": "hardening-and-resource-controls",
