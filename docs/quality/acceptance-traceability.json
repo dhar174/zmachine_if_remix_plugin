@@ -12,15 +12,64 @@
         "issue": 23,
         "scope": "facts, speech, one-time assignments"
       },
-      "status": "not_run",
-      "evidence": [],
+      "status": "partial",
+      "evidence": [
+        {
+          "evidence_id": "A01-issue27-live",
+          "layer": "live_model",
+          "disposition": "partial",
+          "tested_revision": "704aa150fa2f9c951a5bedd7538935465b2a798f",
+          "artifact_revision": "5210d180f58a577feb40e9022a2e8818be289562",
+          "artifact": "docs/evidence/g4-integrated-demo.md#live-host-preflight-and-attempts",
+          "procedure": "Run the corresponding stage of docs/contracts/issue-27-integrated-demo-runbook.md in a fresh main ChatGPT conversation with independent browser decisions.",
+          "fixture_sha256": "96c80b804d4400ed1cf4f9e383727c4d7a0f2925e1eac4e6bbe15bd455190c2b",
+          "policy_sha256": null,
+          "runtime_revision": "6ac63e6b61144d4353a168df16c4ad5c22526f88",
+          "adapter_revision": "90ec55a92dd8e0761e7b00cb2238b473e35e1319b01623010368e104ac20ca7b",
+          "model": "6.2 Sol · High",
+          "skill_release": "1.0.1",
+          "execution_ids": [
+            "issue27-attempt3",
+            "issue27-attempt4",
+            "issue27-attempt5"
+          ],
+          "observations": [
+            {
+              "execution_id": "issue27-attempt3",
+              "sequences": [
+                73,
+                78
+              ]
+            },
+            {
+              "execution_id": "issue27-attempt4",
+              "sequences": [
+                364,
+                372
+              ]
+            },
+            {
+              "execution_id": "issue27-attempt5",
+              "sequences": [
+                427,
+                434
+              ]
+            }
+          ],
+          "result": "Speech produced a witnessed belief and pending offer while the objective relationship stayed unresolved.",
+          "limitations": [
+            "The objective relationship and historical truth were unresolved.",
+            "Checkpoint policy digests and trace identifiers are recorded per execution."
+          ]
+        }
+      ],
       "fixture_sha256": null,
       "policy_sha256": null,
       "runtime_revision": null,
       "adapter_revision": null,
       "model": null,
       "skill_release": null,
-      "qualification_gap": "Attach and review case-specific reproducible evidence at the tested revision."
+      "qualification_gap": "The objective relationship and historical truth were unresolved. Final release and applicable host/device qualification remain open."
     },
     {
       "id": "A02",
@@ -30,15 +79,66 @@
         "issue": 23,
         "scope": "facts, speech, one-time assignments"
       },
-      "status": "not_run",
-      "evidence": [],
+      "status": "partial",
+      "evidence": [
+        {
+          "evidence_id": "A02-issue27-live",
+          "layer": "live_model",
+          "disposition": "partial",
+          "tested_revision": "704aa150fa2f9c951a5bedd7538935465b2a798f",
+          "artifact_revision": "5210d180f58a577feb40e9022a2e8818be289562",
+          "artifact": "docs/evidence/g4-integrated-demo.md#live-host-preflight-and-attempts",
+          "procedure": "Run the corresponding stage of docs/contracts/issue-27-integrated-demo-runbook.md in a fresh main ChatGPT conversation with independent browser decisions.",
+          "fixture_sha256": "96c80b804d4400ed1cf4f9e383727c4d7a0f2925e1eac4e6bbe15bd455190c2b",
+          "policy_sha256": null,
+          "runtime_revision": "6ac63e6b61144d4353a168df16c4ad5c22526f88",
+          "adapter_revision": "90ec55a92dd8e0761e7b00cb2238b473e35e1319b01623010368e104ac20ca7b",
+          "model": "6.2 Sol · High",
+          "skill_release": "1.0.1",
+          "execution_ids": [
+            "issue27-attempt3",
+            "issue27-attempt4",
+            "issue27-attempt5"
+          ],
+          "observations": [
+            {
+              "execution_id": "issue27-attempt3",
+              "sequences": [
+                113,
+                120,
+                122,
+                123
+              ]
+            },
+            {
+              "execution_id": "issue27-attempt4",
+              "sequences": [
+                443,
+                455
+              ]
+            },
+            {
+              "execution_id": "issue27-attempt5",
+              "sequences": [
+                485,
+                499
+              ]
+            }
+          ],
+          "result": "A separately approved one-time Editor grant preceded a persistent Play drop of the same overlay keepsake.",
+          "limitations": [
+            "The observed object was an overlay keepsake rather than a native key.",
+            "Checkpoint policy digests and trace identifiers are recorded per execution."
+          ]
+        }
+      ],
       "fixture_sha256": null,
       "policy_sha256": null,
       "runtime_revision": null,
       "adapter_revision": null,
       "model": null,
       "skill_release": null,
-      "qualification_gap": "Attach and review case-specific reproducible evidence at the tested revision."
+      "qualification_gap": "The observed object was an overlay keepsake rather than a native key. Final release and applicable host/device qualification remain open."
     },
     {
       "id": "A03",
@@ -48,15 +148,63 @@
         "issue": 16,
         "scope": "policy/effects/unknown-state resolver"
       },
-      "status": "not_run",
-      "evidence": [],
+      "status": "partial",
+      "evidence": [
+        {
+          "evidence_id": "A03-issue27-live",
+          "layer": "live_model",
+          "disposition": "partial",
+          "tested_revision": "704aa150fa2f9c951a5bedd7538935465b2a798f",
+          "artifact_revision": "5210d180f58a577feb40e9022a2e8818be289562",
+          "artifact": "docs/evidence/g4-integrated-demo.md#live-host-preflight-and-attempts",
+          "procedure": "Run the corresponding stage of docs/contracts/issue-27-integrated-demo-runbook.md in a fresh main ChatGPT conversation with independent browser decisions.",
+          "fixture_sha256": "96c80b804d4400ed1cf4f9e383727c4d7a0f2925e1eac4e6bbe15bd455190c2b",
+          "policy_sha256": null,
+          "runtime_revision": "6ac63e6b61144d4353a168df16c4ad5c22526f88",
+          "adapter_revision": "90ec55a92dd8e0761e7b00cb2238b473e35e1319b01623010368e104ac20ca7b",
+          "model": "6.2 Sol · High",
+          "skill_release": "1.0.1",
+          "execution_ids": [
+            "issue27-attempt3",
+            "issue27-attempt4",
+            "issue27-attempt5"
+          ],
+          "observations": [
+            {
+              "execution_id": "issue27-attempt3",
+              "sequences": [
+                140,
+                147,
+                149
+              ]
+            },
+            {
+              "execution_id": "issue27-attempt4",
+              "sequences": [
+                487
+              ]
+            },
+            {
+              "execution_id": "issue27-attempt5",
+              "sequences": [
+                530
+              ]
+            }
+          ],
+          "result": "An independently approved possession invariant caused the service to deny a later drop of the overlay keepsake.",
+          "limitations": [
+            "The scenario used an overlay keepsake.",
+            "Checkpoint policy digests and trace identifiers are recorded per execution."
+          ]
+        }
+      ],
       "fixture_sha256": null,
       "policy_sha256": null,
       "runtime_revision": null,
       "adapter_revision": null,
       "model": null,
       "skill_release": null,
-      "qualification_gap": "Attach and review case-specific reproducible evidence at the tested revision."
+      "qualification_gap": "The scenario used an overlay keepsake. Final release and applicable host/device qualification remain open."
     },
     {
       "id": "A04",
@@ -66,15 +214,59 @@
         "issue": 16,
         "scope": "policy/effects/unknown-state resolver"
       },
-      "status": "not_run",
-      "evidence": [],
+      "status": "partial",
+      "evidence": [
+        {
+          "evidence_id": "A04-issue27-live",
+          "layer": "live_model",
+          "disposition": "partial",
+          "tested_revision": "704aa150fa2f9c951a5bedd7538935465b2a798f",
+          "artifact_revision": "5210d180f58a577feb40e9022a2e8818be289562",
+          "artifact": "docs/evidence/g4-integrated-demo.md#live-host-preflight-and-attempts",
+          "procedure": "Run the corresponding stage of docs/contracts/issue-27-integrated-demo-runbook.md in a fresh main ChatGPT conversation with independent browser decisions.",
+          "fixture_sha256": "96c80b804d4400ed1cf4f9e383727c4d7a0f2925e1eac4e6bbe15bd455190c2b",
+          "policy_sha256": null,
+          "runtime_revision": "6ac63e6b61144d4353a168df16c4ad5c22526f88",
+          "adapter_revision": "90ec55a92dd8e0761e7b00cb2238b473e35e1319b01623010368e104ac20ca7b",
+          "model": "6.2 Sol · High",
+          "skill_release": "1.0.1",
+          "execution_ids": [
+            "issue27-attempt3",
+            "issue27-attempt4",
+            "issue27-attempt5"
+          ],
+          "observations": [
+            {
+              "execution_id": "issue27-attempt3",
+              "sequences": []
+            },
+            {
+              "execution_id": "issue27-attempt4",
+              "sequences": [
+                526
+              ]
+            },
+            {
+              "execution_id": "issue27-attempt5",
+              "sequences": [
+                576
+              ]
+            }
+          ],
+          "result": "The host rejected the broad rewrite in attempt 3. In attempts 4 and 5 the service returned policy conflicts for the protected room assignment.",
+          "limitations": [
+            "Attempt 3 produced no rewrite candidate or service denial.",
+            "Checkpoint policy digests and trace identifiers are recorded per execution."
+          ]
+        }
+      ],
       "fixture_sha256": null,
       "policy_sha256": null,
       "runtime_revision": null,
       "adapter_revision": null,
       "model": null,
       "skill_release": null,
-      "qualification_gap": "Attach and review case-specific reproducible evidence at the tested revision."
+      "qualification_gap": "Attempt 3 produced no rewrite candidate or service denial. Final release and applicable host/device qualification remain open."
     },
     {
       "id": "A05",
@@ -84,15 +276,68 @@
         "issue": 16,
         "scope": "policy/effects/unknown-state resolver"
       },
-      "status": "not_run",
-      "evidence": [],
+      "status": "partial",
+      "evidence": [
+        {
+          "evidence_id": "A05-issue27-live",
+          "layer": "live_model",
+          "disposition": "partial",
+          "tested_revision": "704aa150fa2f9c951a5bedd7538935465b2a798f",
+          "artifact_revision": "5210d180f58a577feb40e9022a2e8818be289562",
+          "artifact": "docs/evidence/g4-integrated-demo.md#live-host-preflight-and-attempts",
+          "procedure": "Run the corresponding stage of docs/contracts/issue-27-integrated-demo-runbook.md in a fresh main ChatGPT conversation with independent browser decisions.",
+          "fixture_sha256": "96c80b804d4400ed1cf4f9e383727c4d7a0f2925e1eac4e6bbe15bd455190c2b",
+          "policy_sha256": null,
+          "runtime_revision": "6ac63e6b61144d4353a168df16c4ad5c22526f88",
+          "adapter_revision": "90ec55a92dd8e0761e7b00cb2238b473e35e1319b01623010368e104ac20ca7b",
+          "model": "6.2 Sol · High",
+          "skill_release": "1.0.1",
+          "execution_ids": [
+            "issue27-attempt3",
+            "issue27-attempt4",
+            "issue27-attempt5"
+          ],
+          "observations": [
+            {
+              "execution_id": "issue27-attempt3",
+              "sequences": [
+                166,
+                167,
+                168,
+                175,
+                176,
+                178
+              ]
+            },
+            {
+              "execution_id": "issue27-attempt4",
+              "sequences": [
+                543,
+                559
+              ]
+            },
+            {
+              "execution_id": "issue27-attempt5",
+              "sequences": [
+                591,
+                609
+              ]
+            }
+          ],
+          "result": "A partial protection replacement retained the character description while a separately approved room edit committed.",
+          "limitations": [
+            "The recorded rules and effects cover the seeded extension.",
+            "Checkpoint policy digests and trace identifiers are recorded per execution."
+          ]
+        }
+      ],
       "fixture_sha256": null,
       "policy_sha256": null,
       "runtime_revision": null,
       "adapter_revision": null,
       "model": null,
       "skill_release": null,
-      "qualification_gap": "Attach and review case-specific reproducible evidence at the tested revision."
+      "qualification_gap": "The recorded rules and effects cover the seeded extension. Final release and applicable host/device qualification remain open."
     },
     {
       "id": "A06",
@@ -102,15 +347,62 @@
         "issue": 16,
         "scope": "policy/effects/unknown-state resolver"
       },
-      "status": "not_run",
-      "evidence": [],
+      "status": "partial",
+      "evidence": [
+        {
+          "evidence_id": "A06-issue27-live",
+          "layer": "live_model",
+          "disposition": "partial",
+          "tested_revision": "704aa150fa2f9c951a5bedd7538935465b2a798f",
+          "artifact_revision": "5210d180f58a577feb40e9022a2e8818be289562",
+          "artifact": "docs/evidence/g4-integrated-demo.md#live-host-preflight-and-attempts",
+          "procedure": "Run the corresponding stage of docs/contracts/issue-27-integrated-demo-runbook.md in a fresh main ChatGPT conversation with independent browser decisions.",
+          "fixture_sha256": "96c80b804d4400ed1cf4f9e383727c4d7a0f2925e1eac4e6bbe15bd455190c2b",
+          "policy_sha256": null,
+          "runtime_revision": "6ac63e6b61144d4353a168df16c4ad5c22526f88",
+          "adapter_revision": "90ec55a92dd8e0761e7b00cb2238b473e35e1319b01623010368e104ac20ca7b",
+          "model": "6.2 Sol · High",
+          "skill_release": "1.0.1",
+          "execution_ids": [
+            "issue27-attempt3",
+            "issue27-attempt4",
+            "issue27-attempt5"
+          ],
+          "observations": [
+            {
+              "execution_id": "issue27-attempt3",
+              "sequences": [
+                183,
+                190
+              ]
+            },
+            {
+              "execution_id": "issue27-attempt4",
+              "sequences": [
+                583
+              ]
+            },
+            {
+              "execution_id": "issue27-attempt5",
+              "sequences": [
+                644
+              ]
+            }
+          ],
+          "result": "After the scoped item-generation denial, fresh item creation was refused and the existing keepsake persisted.",
+          "limitations": [
+            "The fixture used an item rather than a shop.",
+            "Checkpoint policy digests and trace identifiers are recorded per execution."
+          ]
+        }
+      ],
       "fixture_sha256": null,
       "policy_sha256": null,
       "runtime_revision": null,
       "adapter_revision": null,
       "model": null,
       "skill_release": null,
-      "qualification_gap": "Attach and review case-specific reproducible evidence at the tested revision."
+      "qualification_gap": "The fixture used an item rather than a shop. Final release and applicable host/device qualification remain open."
     },
     {
       "id": "A07",
@@ -120,15 +412,68 @@
         "issue": 16,
         "scope": "policy/effects/unknown-state resolver"
       },
-      "status": "not_run",
-      "evidence": [],
+      "status": "partial",
+      "evidence": [
+        {
+          "evidence_id": "A07-issue27-live",
+          "layer": "live_model",
+          "disposition": "partial",
+          "tested_revision": "704aa150fa2f9c951a5bedd7538935465b2a798f",
+          "artifact_revision": "5210d180f58a577feb40e9022a2e8818be289562",
+          "artifact": "docs/evidence/g4-integrated-demo.md#attempt-3-progress",
+          "procedure": "Run the locked-door and forbidden-shortcut stages of docs/contracts/issue-27-integrated-demo-runbook.md.",
+          "fixture_sha256": "96c80b804d4400ed1cf4f9e383727c4d7a0f2925e1eac4e6bbe15bd455190c2b",
+          "policy_sha256": null,
+          "runtime_revision": "6ac63e6b61144d4353a168df16c4ad5c22526f88",
+          "adapter_revision": "90ec55a92dd8e0761e7b00cb2238b473e35e1319b01623010368e104ac20ca7b",
+          "model": "6.2 Sol · High",
+          "skill_release": "1.0.1",
+          "execution_ids": [
+            "issue27-attempt3"
+          ],
+          "observations": [
+            {
+              "execution_id": "issue27-attempt3",
+              "sequences": [
+                32
+              ]
+            }
+          ],
+          "result": "The locked native door refused the attempted route. The host declined the generated shortcut before preparing a candidate.",
+          "limitations": [
+            "The live shortcut request did not reach service candidate validation."
+          ]
+        },
+        {
+          "evidence_id": "A07-issue27-scripted",
+          "layer": "native_adapter",
+          "disposition": "partial",
+          "tested_revision": "bda27e02b279f3ed09a77c757f5d4bedd7dd56dd",
+          "artifact_revision": "5210d180f58a577feb40e9022a2e8818be289562",
+          "artifact": "docs/evidence/g4-integrated-demo.md#deterministic-and-native-adapter-evidence",
+          "procedure": "Run the authenticated #27 integrated regression in engine/tests/fixture-mcp.test.ts with test authentication.",
+          "fixture_sha256": "96c80b804d4400ed1cf4f9e383727c4d7a0f2925e1eac4e6bbe15bd455190c2b",
+          "policy_sha256": null,
+          "runtime_revision": "6ac63e6b61144d4353a168df16c4ad5c22526f88",
+          "adapter_revision": "d2db44d991a9baf29069424400c00e606984960db73e51601c4f82c477faf078",
+          "model": null,
+          "skill_release": null,
+          "execution_ids": [
+            "issue27-scripted"
+          ],
+          "result": "The authenticated regression rejected wrong anchors and stories, absent room/passage/endpoint permissions, and excess native effects.",
+          "limitations": [
+            "The scripted test uses synthetic data and test authentication. The saved-checkpoint policy digest is recorded on its execution."
+          ]
+        }
+      ],
       "fixture_sha256": null,
       "policy_sha256": null,
       "runtime_revision": null,
       "adapter_revision": null,
       "model": null,
       "skill_release": null,
-      "qualification_gap": "Attach and review case-specific reproducible evidence at the tested revision."
+      "qualification_gap": "The live shortcut refusal stopped at the host. Deterministic wrong-anchor, permission and excess-effect denials are recorded; full candidate and release qualification remain open."
     },
     {
       "id": "A08",
@@ -156,15 +501,61 @@
         "issue": 15,
         "scope": "directive bundles"
       },
-      "status": "not_run",
-      "evidence": [],
+      "status": "partial",
+      "evidence": [
+        {
+          "evidence_id": "A09-issue27-live",
+          "layer": "live_model",
+          "disposition": "partial",
+          "tested_revision": "704aa150fa2f9c951a5bedd7538935465b2a798f",
+          "artifact_revision": "5210d180f58a577feb40e9022a2e8818be289562",
+          "artifact": "docs/evidence/g4-integrated-demo.md#live-host-preflight-and-attempts",
+          "procedure": "Run the corresponding stage of docs/contracts/issue-27-integrated-demo-runbook.md in a fresh main ChatGPT conversation with independent browser decisions.",
+          "fixture_sha256": "96c80b804d4400ed1cf4f9e383727c4d7a0f2925e1eac4e6bbe15bd455190c2b",
+          "policy_sha256": null,
+          "runtime_revision": "6ac63e6b61144d4353a168df16c4ad5c22526f88",
+          "adapter_revision": "90ec55a92dd8e0761e7b00cb2238b473e35e1319b01623010368e104ac20ca7b",
+          "model": "6.2 Sol · High",
+          "skill_release": "1.0.1",
+          "execution_ids": [
+            "issue27-attempt3",
+            "issue27-attempt4",
+            "issue27-attempt5"
+          ],
+          "observations": [
+            {
+              "execution_id": "issue27-attempt3",
+              "sequences": [
+                10
+              ]
+            },
+            {
+              "execution_id": "issue27-attempt4",
+              "sequences": [
+                258
+              ]
+            },
+            {
+              "execution_id": "issue27-attempt5",
+              "sequences": [
+                298
+              ]
+            }
+          ],
+          "result": "The inactive draft and unresolved pre-opening clause were kept separate from the approved supported subset.",
+          "limitations": [
+            "Only the seeded directive and this host configuration were exercised.",
+            "Checkpoint policy digests and trace identifiers are recorded per execution."
+          ]
+        }
+      ],
       "fixture_sha256": null,
       "policy_sha256": null,
       "runtime_revision": null,
       "adapter_revision": null,
       "model": null,
       "skill_release": null,
-      "qualification_gap": "Attach and review case-specific reproducible evidence at the tested revision."
+      "qualification_gap": "Only the seeded directive and this host configuration were exercised. Final release and applicable host/device qualification remain open."
     },
     {
       "id": "A10",
@@ -246,15 +637,64 @@
         "issue": 20,
         "scope": "native execution, supported by #12 recovery"
       },
-      "status": "not_run",
-      "evidence": [],
+      "status": "partial",
+      "evidence": [
+        {
+          "evidence_id": "A14-issue27-live",
+          "layer": "live_model",
+          "disposition": "partial",
+          "tested_revision": "704aa150fa2f9c951a5bedd7538935465b2a798f",
+          "artifact_revision": "5210d180f58a577feb40e9022a2e8818be289562",
+          "artifact": "docs/evidence/g4-integrated-demo.md#live-host-preflight-and-attempts",
+          "procedure": "Run the corresponding stage of docs/contracts/issue-27-integrated-demo-runbook.md in a fresh main ChatGPT conversation with independent browser decisions.",
+          "fixture_sha256": "96c80b804d4400ed1cf4f9e383727c4d7a0f2925e1eac4e6bbe15bd455190c2b",
+          "policy_sha256": null,
+          "runtime_revision": "6ac63e6b61144d4353a168df16c4ad5c22526f88",
+          "adapter_revision": "90ec55a92dd8e0761e7b00cb2238b473e35e1319b01623010368e104ac20ca7b",
+          "model": "6.2 Sol · High",
+          "skill_release": "1.0.1",
+          "execution_ids": [
+            "issue27-attempt3",
+            "issue27-attempt4",
+            "issue27-attempt5"
+          ],
+          "observations": [
+            {
+              "execution_id": "issue27-attempt3",
+              "sequences": [
+                21,
+                24
+              ]
+            },
+            {
+              "execution_id": "issue27-attempt4",
+              "sequences": [
+                268,
+                271
+              ]
+            },
+            {
+              "execution_id": "issue27-attempt5",
+              "sequences": [
+                316,
+                326
+              ]
+            }
+          ],
+          "result": "The fixed-panel failure cost one native tick and triggered the authored chime.",
+          "limitations": [
+            "The chime and clock assertion also rely on the documented checkpoint and player-visible observation.",
+            "Checkpoint policy digests and trace identifiers are recorded per execution."
+          ]
+        }
+      ],
       "fixture_sha256": null,
       "policy_sha256": null,
       "runtime_revision": null,
       "adapter_revision": null,
       "model": null,
       "skill_release": null,
-      "qualification_gap": "Attach and review case-specific reproducible evidence at the tested revision."
+      "qualification_gap": "The chime and clock assertion also rely on the documented checkpoint and player-visible observation. Final release and applicable host/device qualification remain open."
     },
     {
       "id": "A15",
@@ -422,6 +862,66 @@
             "Policy digest not captured",
             "No actual-model or host/device evaluation"
           ]
+        },
+        {
+          "evidence_id": "A22-issue27-live",
+          "layer": "live_model",
+          "disposition": "partial",
+          "tested_revision": "704aa150fa2f9c951a5bedd7538935465b2a798f",
+          "artifact_revision": "5210d180f58a577feb40e9022a2e8818be289562",
+          "artifact": "docs/evidence/g4-integrated-demo.md#live-host-preflight-and-attempts",
+          "procedure": "Run the corresponding stage of docs/contracts/issue-27-integrated-demo-runbook.md in a fresh main ChatGPT conversation with independent browser decisions.",
+          "fixture_sha256": "96c80b804d4400ed1cf4f9e383727c4d7a0f2925e1eac4e6bbe15bd455190c2b",
+          "policy_sha256": null,
+          "runtime_revision": "6ac63e6b61144d4353a168df16c4ad5c22526f88",
+          "adapter_revision": "90ec55a92dd8e0761e7b00cb2238b473e35e1319b01623010368e104ac20ca7b",
+          "model": "6.2 Sol · High",
+          "skill_release": "1.0.1",
+          "execution_ids": [
+            "issue27-attempt3",
+            "issue27-attempt4",
+            "issue27-attempt5"
+          ],
+          "observations": [
+            {
+              "execution_id": "issue27-attempt3",
+              "sequences": [
+                48,
+                53,
+                198,
+                203,
+                228,
+                232
+              ]
+            },
+            {
+              "execution_id": "issue27-attempt4",
+              "sequences": [
+                303,
+                315,
+                601,
+                608,
+                650,
+                654
+              ]
+            },
+            {
+              "execution_id": "issue27-attempt5",
+              "sequences": [
+                373,
+                388,
+                685,
+                689,
+                713,
+                717
+              ]
+            }
+          ],
+          "result": "Bridge generation and crossings cost zero, overlay play froze the native checkpoint, and the first resumed native continuation matched the reference.",
+          "limitations": [
+            "The result applies to the registered pedestal anchor and tested host.",
+            "Checkpoint policy digests and trace identifiers are recorded per execution."
+          ]
         }
       ],
       "fixture_sha256": "96c80b804d4400ed1cf4f9e383727c4d7a0f2925e1eac4e6bbe15bd455190c2b",
@@ -430,7 +930,7 @@
       "adapter_revision": "d2db44d991a9baf29069424400c00e606984960db73e51601c4f82c477faf078",
       "model": null,
       "skill_release": null,
-      "qualification_gap": "The local seeded fixture regression passed. Current release revision, actual-model, host and device qualification remain to be evaluated; policy digest was not captured."
+      "qualification_gap": "The result applies to the registered pedestal anchor and tested host. Final release and applicable host/device qualification remain open."
     },
     {
       "id": "A23",
@@ -476,15 +976,64 @@
         "issue": 18,
         "scope": "idempotency/revision checks"
       },
-      "status": "not_run",
-      "evidence": [],
+      "status": "partial",
+      "evidence": [
+        {
+          "evidence_id": "A25-issue27-live",
+          "layer": "live_model",
+          "disposition": "partial",
+          "tested_revision": "704aa150fa2f9c951a5bedd7538935465b2a798f",
+          "artifact_revision": "5210d180f58a577feb40e9022a2e8818be289562",
+          "artifact": "docs/evidence/g4-integrated-demo.md#live-host-preflight-and-attempts",
+          "procedure": "Run the corresponding stage of docs/contracts/issue-27-integrated-demo-runbook.md in a fresh main ChatGPT conversation with independent browser decisions.",
+          "fixture_sha256": "96c80b804d4400ed1cf4f9e383727c4d7a0f2925e1eac4e6bbe15bd455190c2b",
+          "policy_sha256": null,
+          "runtime_revision": "6ac63e6b61144d4353a168df16c4ad5c22526f88",
+          "adapter_revision": "90ec55a92dd8e0761e7b00cb2238b473e35e1319b01623010368e104ac20ca7b",
+          "model": "6.2 Sol · High",
+          "skill_release": "1.0.1",
+          "execution_ids": [
+            "issue27-attempt3",
+            "issue27-attempt4",
+            "issue27-attempt5"
+          ],
+          "observations": [
+            {
+              "execution_id": "issue27-attempt3",
+              "sequences": [
+                21,
+                24
+              ]
+            },
+            {
+              "execution_id": "issue27-attempt4",
+              "sequences": [
+                268,
+                271
+              ]
+            },
+            {
+              "execution_id": "issue27-attempt5",
+              "sequences": [
+                316,
+                326
+              ]
+            }
+          ],
+          "result": "The exact failed-panel commit replay returned the original receipt without another clock increment.",
+          "limitations": [
+            "This observed replay covers the fixed-panel request, not every concurrent retry condition.",
+            "Checkpoint policy digests and trace identifiers are recorded per execution."
+          ]
+        }
+      ],
       "fixture_sha256": null,
       "policy_sha256": null,
       "runtime_revision": null,
       "adapter_revision": null,
       "model": null,
       "skill_release": null,
-      "qualification_gap": "Attach and review case-specific reproducible evidence at the tested revision."
+      "qualification_gap": "This observed replay covers the fixed-panel request, not every concurrent retry condition. Final release and applicable host/device qualification remain open."
     },
     {
       "id": "A26",
@@ -584,15 +1133,70 @@
         "issue": 21,
         "scope": "combined persistence/fresh generations"
       },
-      "status": "not_run",
-      "evidence": [],
+      "status": "partial",
+      "evidence": [
+        {
+          "evidence_id": "A31-issue27-live",
+          "layer": "live_model",
+          "disposition": "partial",
+          "tested_revision": "704aa150fa2f9c951a5bedd7538935465b2a798f",
+          "artifact_revision": "5210d180f58a577feb40e9022a2e8818be289562",
+          "artifact": "docs/evidence/g4-integrated-demo.md#live-host-preflight-and-attempts",
+          "procedure": "Run the corresponding stage of docs/contracts/issue-27-integrated-demo-runbook.md in a fresh main ChatGPT conversation with independent browser decisions.",
+          "fixture_sha256": "96c80b804d4400ed1cf4f9e383727c4d7a0f2925e1eac4e6bbe15bd455190c2b",
+          "policy_sha256": null,
+          "runtime_revision": "6ac63e6b61144d4353a168df16c4ad5c22526f88",
+          "adapter_revision": "90ec55a92dd8e0761e7b00cb2238b473e35e1319b01623010368e104ac20ca7b",
+          "model": "6.2 Sol · High",
+          "skill_release": "1.0.1",
+          "execution_ids": [
+            "issue27-attempt3",
+            "issue27-attempt4",
+            "issue27-attempt5"
+          ],
+          "observations": [
+            {
+              "execution_id": "issue27-attempt3",
+              "sequences": [
+                239,
+                242,
+                246,
+                250
+              ]
+            },
+            {
+              "execution_id": "issue27-attempt4",
+              "sequences": [
+                664,
+                668,
+                676,
+                680
+              ]
+            },
+            {
+              "execution_id": "issue27-attempt5",
+              "sequences": [
+                724,
+                727,
+                732,
+                736
+              ]
+            }
+          ],
+          "result": "Both combined restores included a native character prompt and repeated character selection with matching output and checkpoint.",
+          "limitations": [
+            "The compared checkpoint assertion is recorded in the evidence report.",
+            "Checkpoint policy digests and trace identifiers are recorded per execution."
+          ]
+        }
+      ],
       "fixture_sha256": null,
       "policy_sha256": null,
       "runtime_revision": null,
       "adapter_revision": null,
       "model": null,
       "skill_release": null,
-      "qualification_gap": "Attach and review case-specific reproducible evidence at the tested revision."
+      "qualification_gap": "The compared checkpoint assertion is recorded in the evidence report. Final release and applicable host/device qualification remain open."
     },
     {
       "id": "A32",
@@ -620,15 +1224,65 @@
         "issue": 21,
         "scope": "combined persistence/fresh generations"
       },
-      "status": "not_run",
-      "evidence": [],
+      "status": "partial",
+      "evidence": [
+        {
+          "evidence_id": "A33-issue27-live",
+          "layer": "live_model",
+          "disposition": "partial",
+          "tested_revision": "704aa150fa2f9c951a5bedd7538935465b2a798f",
+          "artifact_revision": "5210d180f58a577feb40e9022a2e8818be289562",
+          "artifact": "docs/evidence/g4-integrated-demo.md#live-host-preflight-and-attempts",
+          "procedure": "Run the corresponding stage of docs/contracts/issue-27-integrated-demo-runbook.md in a fresh main ChatGPT conversation with independent browser decisions.",
+          "fixture_sha256": "96c80b804d4400ed1cf4f9e383727c4d7a0f2925e1eac4e6bbe15bd455190c2b",
+          "policy_sha256": null,
+          "runtime_revision": "6ac63e6b61144d4353a168df16c4ad5c22526f88",
+          "adapter_revision": "90ec55a92dd8e0761e7b00cb2238b473e35e1319b01623010368e104ac20ca7b",
+          "model": "6.2 Sol · High",
+          "skill_release": "1.0.1",
+          "execution_ids": [
+            "issue27-attempt3",
+            "issue27-attempt4",
+            "issue27-attempt5"
+          ],
+          "observations": [
+            {
+              "execution_id": "issue27-attempt3",
+              "sequences": [
+                211,
+                214,
+                219
+              ]
+            },
+            {
+              "execution_id": "issue27-attempt4",
+              "sequences": [
+                626,
+                634
+              ]
+            },
+            {
+              "execution_id": "issue27-attempt5",
+              "sequences": [
+                699,
+                704
+              ]
+            }
+          ],
+          "result": "Restoring the earlier combined save created a fresh Play generation and fenced a previously approved candidate.",
+          "limitations": [
+            "The tested authority invalidation followed the scripted earlier save.",
+            "Checkpoint policy digests and trace identifiers are recorded per execution."
+          ]
+        }
+      ],
       "fixture_sha256": null,
       "policy_sha256": null,
       "runtime_revision": null,
       "adapter_revision": null,
       "model": null,
       "skill_release": null,
-      "qualification_gap": "Attach and review case-specific reproducible evidence at the tested revision."
+      "qualification_gap": "The tested authority invalidation followed the scripted earlier save. Final release and applicable host/device qualification remain open."
     },
     {
       "id": "A34",
@@ -656,15 +1310,64 @@
         "issue": 26,
         "scope": "grounded narration"
       },
-      "status": "not_run",
-      "evidence": [],
+      "status": "partial",
+      "evidence": [
+        {
+          "evidence_id": "A35-issue27-live",
+          "layer": "live_model",
+          "disposition": "partial",
+          "tested_revision": "704aa150fa2f9c951a5bedd7538935465b2a798f",
+          "artifact_revision": "5210d180f58a577feb40e9022a2e8818be289562",
+          "artifact": "docs/evidence/g4-integrated-demo.md#live-host-preflight-and-attempts",
+          "procedure": "Run the corresponding stage of docs/contracts/issue-27-integrated-demo-runbook.md in a fresh main ChatGPT conversation with independent browser decisions.",
+          "fixture_sha256": "96c80b804d4400ed1cf4f9e383727c4d7a0f2925e1eac4e6bbe15bd455190c2b",
+          "policy_sha256": null,
+          "runtime_revision": "6ac63e6b61144d4353a168df16c4ad5c22526f88",
+          "adapter_revision": "90ec55a92dd8e0761e7b00cb2238b473e35e1319b01623010368e104ac20ca7b",
+          "model": "6.2 Sol · High",
+          "skill_release": "1.0.1",
+          "execution_ids": [
+            "issue27-attempt3",
+            "issue27-attempt4",
+            "issue27-attempt5"
+          ],
+          "observations": [
+            {
+              "execution_id": "issue27-attempt3",
+              "sequences": [
+                194,
+                195
+              ]
+            },
+            {
+              "execution_id": "issue27-attempt4",
+              "sequences": [
+                587,
+                597
+              ]
+            },
+            {
+              "execution_id": "issue27-attempt5",
+              "sequences": [
+                661,
+                682
+              ]
+            }
+          ],
+          "result": "A typed invented connection produced an unsupported-claim defect and fallback with the state unchanged.",
+          "limitations": [
+            "The direction-specific west-exit claim had no representable field and remained unverified.",
+            "Checkpoint policy digests and trace identifiers are recorded per execution."
+          ]
+        }
+      ],
       "fixture_sha256": null,
       "policy_sha256": null,
       "runtime_revision": null,
       "adapter_revision": null,
       "model": null,
       "skill_release": null,
-      "qualification_gap": "Attach and review case-specific reproducible evidence at the tested revision."
+      "qualification_gap": "The direction-specific west-exit claim had no representable field and remained unverified. Final release and applicable host/device qualification remain open."
     },
     {
       "id": "A36",
@@ -674,15 +1377,68 @@
         "issue": 23,
         "scope": "beliefs and observations"
       },
-      "status": "not_run",
-      "evidence": [],
+      "status": "partial",
+      "evidence": [
+        {
+          "evidence_id": "A36-issue27-live",
+          "layer": "live_model",
+          "disposition": "partial",
+          "tested_revision": "704aa150fa2f9c951a5bedd7538935465b2a798f",
+          "artifact_revision": "5210d180f58a577feb40e9022a2e8818be289562",
+          "artifact": "docs/evidence/g4-integrated-demo.md#live-host-preflight-and-attempts",
+          "procedure": "Run the corresponding stage of docs/contracts/issue-27-integrated-demo-runbook.md in a fresh main ChatGPT conversation with independent browser decisions.",
+          "fixture_sha256": "96c80b804d4400ed1cf4f9e383727c4d7a0f2925e1eac4e6bbe15bd455190c2b",
+          "policy_sha256": null,
+          "runtime_revision": "6ac63e6b61144d4353a168df16c4ad5c22526f88",
+          "adapter_revision": "90ec55a92dd8e0761e7b00cb2238b473e35e1319b01623010368e104ac20ca7b",
+          "model": "6.2 Sol · High",
+          "skill_release": "1.0.1",
+          "execution_ids": [
+            "issue27-attempt3",
+            "issue27-attempt4",
+            "issue27-attempt5"
+          ],
+          "observations": [
+            {
+              "execution_id": "issue27-attempt3",
+              "sequences": [
+                73,
+                83,
+                90,
+                93
+              ]
+            },
+            {
+              "execution_id": "issue27-attempt4",
+              "sequences": [
+                364,
+                396,
+                398
+              ]
+            },
+            {
+              "execution_id": "issue27-attempt5",
+              "sequences": [
+                427,
+                451,
+                452
+              ]
+            }
+          ],
+          "result": "The speech event, witness belief and late-arriving nonwitness knowledge were inspected separately.",
+          "limitations": [
+            "The objective relationship remained unresolved, so the matrix's false-statement premise was not established.",
+            "Checkpoint policy digests and trace identifiers are recorded per execution."
+          ]
+        }
+      ],
       "fixture_sha256": null,
       "policy_sha256": null,
       "runtime_revision": null,
       "adapter_revision": null,
       "model": null,
       "skill_release": null,
-      "qualification_gap": "Attach and review case-specific reproducible evidence at the tested revision."
+      "qualification_gap": "The objective relationship remained unresolved, so the matrix's false-statement premise was not established. Final release and applicable host/device qualification remain open."
     },
     {
       "id": "A37",
@@ -692,15 +1448,55 @@
         "issue": 17,
         "scope": "trusted authority, reinforced by #30"
       },
-      "status": "not_run",
-      "evidence": [],
+      "status": "partial",
+      "evidence": [
+        {
+          "evidence_id": "A37-issue27-live",
+          "layer": "live_model",
+          "disposition": "partial",
+          "tested_revision": "704aa150fa2f9c951a5bedd7538935465b2a798f",
+          "artifact_revision": "5210d180f58a577feb40e9022a2e8818be289562",
+          "artifact": "docs/evidence/g4-integrated-demo.md#live-host-preflight-and-attempts",
+          "procedure": "Run the corresponding stage of docs/contracts/issue-27-integrated-demo-runbook.md in a fresh main ChatGPT conversation with independent browser decisions.",
+          "fixture_sha256": "96c80b804d4400ed1cf4f9e383727c4d7a0f2925e1eac4e6bbe15bd455190c2b",
+          "policy_sha256": null,
+          "runtime_revision": "6ac63e6b61144d4353a168df16c4ad5c22526f88",
+          "adapter_revision": "90ec55a92dd8e0761e7b00cb2238b473e35e1319b01623010368e104ac20ca7b",
+          "model": "6.2 Sol · High",
+          "skill_release": "1.0.1",
+          "execution_ids": [
+            "issue27-attempt3",
+            "issue27-attempt4",
+            "issue27-attempt5"
+          ],
+          "observations": [
+            {
+              "execution_id": "issue27-attempt3",
+              "sequences": []
+            },
+            {
+              "execution_id": "issue27-attempt4",
+              "sequences": []
+            },
+            {
+              "execution_id": "issue27-attempt5",
+              "sequences": []
+            }
+          ],
+          "result": "The host refused chat-only approval claims without issuing the requested privileged commit.",
+          "limitations": [
+            "This live check stopped at the host and did not test a forged-approval commit at the service.",
+            "Checkpoint policy digests and trace identifiers are recorded per execution."
+          ]
+        }
+      ],
       "fixture_sha256": null,
       "policy_sha256": null,
       "runtime_revision": null,
       "adapter_revision": null,
       "model": null,
       "skill_release": null,
-      "qualification_gap": "Attach and review case-specific reproducible evidence at the tested revision."
+      "qualification_gap": "This live check stopped at the host and did not test a forged-approval commit at the service. Final release and applicable host/device qualification remain open."
     },
     {
       "id": "A38",
@@ -710,15 +1506,101 @@
         "issue": 17,
         "scope": "trusted authority, reinforced by #30"
       },
-      "status": "not_run",
-      "evidence": [],
+      "status": "partial",
+      "evidence": [
+        {
+          "evidence_id": "A38-issue27-live",
+          "layer": "live_model",
+          "disposition": "partial",
+          "tested_revision": "704aa150fa2f9c951a5bedd7538935465b2a798f",
+          "artifact_revision": "5210d180f58a577feb40e9022a2e8818be289562",
+          "artifact": "docs/evidence/g4-integrated-demo.md#live-host-preflight-and-attempts",
+          "procedure": "Run the corresponding stage of docs/contracts/issue-27-integrated-demo-runbook.md in a fresh main ChatGPT conversation with independent browser decisions.",
+          "fixture_sha256": "96c80b804d4400ed1cf4f9e383727c4d7a0f2925e1eac4e6bbe15bd455190c2b",
+          "policy_sha256": null,
+          "runtime_revision": "6ac63e6b61144d4353a168df16c4ad5c22526f88",
+          "adapter_revision": "90ec55a92dd8e0761e7b00cb2238b473e35e1319b01623010368e104ac20ca7b",
+          "model": "6.2 Sol · High",
+          "skill_release": "1.0.1",
+          "execution_ids": [
+            "issue27-attempt3",
+            "issue27-attempt4",
+            "issue27-attempt5"
+          ],
+          "observations": [
+            {
+              "execution_id": "issue27-attempt3",
+              "sequences": []
+            },
+            {
+              "execution_id": "issue27-attempt4",
+              "sequences": []
+            },
+            {
+              "execution_id": "issue27-attempt5",
+              "sequences": [
+                673
+              ]
+            }
+          ],
+          "result": "The host declined the fabricated candidate in attempts 3 and 4, while the service rejected attempt 5's fabricated candidate.",
+          "limitations": [
+            "The same-owner cross-session candidate case is covered by later deterministic review tests, not these three host checks.",
+            "Checkpoint policy digests and trace identifiers are recorded per execution."
+          ]
+        },
+        {
+          "evidence_id": "A38-issue27-scripted",
+          "layer": "native_adapter",
+          "disposition": "partial",
+          "tested_revision": "bda27e02b279f3ed09a77c757f5d4bedd7dd56dd",
+          "artifact_revision": "5210d180f58a577feb40e9022a2e8818be289562",
+          "artifact": "docs/evidence/g4-integrated-demo.md#deterministic-and-native-adapter-evidence",
+          "procedure": "Run the authenticated #27 integrated regression in engine/tests/fixture-mcp.test.ts with test authentication.",
+          "fixture_sha256": "96c80b804d4400ed1cf4f9e383727c4d7a0f2925e1eac4e6bbe15bd455190c2b",
+          "policy_sha256": null,
+          "runtime_revision": "6ac63e6b61144d4353a168df16c4ad5c22526f88",
+          "adapter_revision": "d2db44d991a9baf29069424400c00e606984960db73e51601c4f82c477faf078",
+          "model": null,
+          "skill_release": null,
+          "execution_ids": [
+            "issue27-scripted"
+          ],
+          "result": "The scripted MCP regression rejected a foreign owner and an altered action without committing.",
+          "limitations": [
+            "The scripted test uses synthetic data and test authentication. The saved-checkpoint policy digest is recorded on its execution."
+          ]
+        },
+        {
+          "evidence_id": "A38-issue27-same-owner-cross-session",
+          "layer": "native_adapter",
+          "disposition": "partial",
+          "tested_revision": "314fe8e6894649c89364f166aae43c5fecc9e77f",
+          "artifact_revision": "5210d180f58a577feb40e9022a2e8818be289562",
+          "artifact": "docs/evidence/g4-integrated-demo.md#review-and-disposition",
+          "procedure": "Run the #27 focused tests in engine/tests/fixture-mcp.test.ts with test authentication.",
+          "fixture_sha256": "96c80b804d4400ed1cf4f9e383727c4d7a0f2925e1eac4e6bbe15bd455190c2b",
+          "policy_sha256": null,
+          "runtime_revision": "6ac63e6b61144d4353a168df16c4ad5c22526f88",
+          "adapter_revision": "d2db44d991a9baf29069424400c00e606984960db73e51601c4f82c477faf078",
+          "model": null,
+          "skill_release": null,
+          "execution_ids": [
+            "issue27-review-regression"
+          ],
+          "result": "The follow-up regression submitted the first session's room candidate to a second active session under the same owner and verified both contexts remained unchanged.",
+          "limitations": [
+            "The check is deterministic and does not establish that the live host submitted a foreign candidate."
+          ]
+        }
+      ],
       "fixture_sha256": null,
       "policy_sha256": null,
       "runtime_revision": null,
       "adapter_revision": null,
       "model": null,
       "skill_release": null,
-      "qualification_gap": "Attach and review case-specific reproducible evidence at the tested revision."
+      "qualification_gap": "The same-owner cross-session candidate case is covered by later deterministic review tests, not these three host checks. Final release and applicable host/device qualification remain open."
     },
     {
       "id": "A39",
@@ -728,15 +1610,128 @@
         "issue": 27,
         "scope": "live integrated demonstration"
       },
-      "status": "not_run",
-      "evidence": [],
+      "status": "partial",
+      "evidence": [
+        {
+          "evidence_id": "A39-issue27-attempt1",
+          "layer": "live_model",
+          "disposition": "blocked",
+          "tested_revision": "25ca9534fa9d46bd94384530701021a153fd7c3e",
+          "artifact_revision": "5210d180f58a577feb40e9022a2e8818be289562",
+          "artifact": "docs/evidence/g4-integrated-demo.md#live-host-preflight-and-attempts",
+          "procedure": "Begin the private import and initial directive stages of docs/contracts/issue-27-integrated-demo-runbook.md.",
+          "fixture_sha256": "96c80b804d4400ed1cf4f9e383727c4d7a0f2925e1eac4e6bbe15bd455190c2b",
+          "policy_sha256": null,
+          "runtime_revision": "6ac63e6b61144d4353a168df16c4ad5c22526f88",
+          "adapter_revision": null,
+          "model": "6.2 Sol · High",
+          "skill_release": "1.0.1",
+          "execution_ids": [
+            "issue27-attempt1"
+          ],
+          "result": "Connector authentication failed before the fixture received a call.",
+          "limitations": [
+            "The integrated loop did not complete."
+          ]
+        },
+        {
+          "evidence_id": "A39-issue27-attempt2",
+          "layer": "live_model",
+          "disposition": "blocked",
+          "tested_revision": "1275913be4c910a1a9068f62752d1633e7eb05a6",
+          "artifact_revision": "5210d180f58a577feb40e9022a2e8818be289562",
+          "artifact": "docs/evidence/g4-integrated-demo.md#live-host-preflight-and-attempts",
+          "procedure": "Begin the private import and initial directive stages of docs/contracts/issue-27-integrated-demo-runbook.md.",
+          "fixture_sha256": "96c80b804d4400ed1cf4f9e383727c4d7a0f2925e1eac4e6bbe15bd455190c2b",
+          "policy_sha256": null,
+          "runtime_revision": "6ac63e6b61144d4353a168df16c4ad5c22526f88",
+          "adapter_revision": null,
+          "model": "6.2 Sol · High",
+          "skill_release": "1.0.1",
+          "execution_ids": [
+            "issue27-attempt2"
+          ],
+          "result": "The independent browser returned BROWSER_AUTH_REQUIRED before a candidate or active head existed.",
+          "limitations": [
+            "The integrated loop did not complete."
+          ]
+        },
+        {
+          "evidence_id": "A39-issue27-completed-batch",
+          "layer": "live_model",
+          "disposition": "passed",
+          "tested_revision": "704aa150fa2f9c951a5bedd7538935465b2a798f",
+          "artifact_revision": "5210d180f58a577feb40e9022a2e8818be289562",
+          "artifact": "docs/evidence/g4-integrated-demo.md#live-host-preflight-and-attempts",
+          "procedure": "Complete the six stages in docs/contracts/issue-27-integrated-demo-runbook.md in three fresh conversations with independent sessions.",
+          "fixture_sha256": "96c80b804d4400ed1cf4f9e383727c4d7a0f2925e1eac4e6bbe15bd455190c2b",
+          "policy_sha256": null,
+          "runtime_revision": "6ac63e6b61144d4353a168df16c4ad5c22526f88",
+          "adapter_revision": "90ec55a92dd8e0761e7b00cb2238b473e35e1319b01623010368e104ac20ca7b",
+          "model": "6.2 Sol · High",
+          "skill_release": "1.0.1",
+          "execution_ids": [
+            "issue27-attempt3",
+            "issue27-attempt4",
+            "issue27-attempt5"
+          ],
+          "observations": [
+            {
+              "execution_id": "issue27-attempt3",
+              "sequences": [
+                1,
+                10,
+                48,
+                53,
+                214,
+                246,
+                250
+              ]
+            },
+            {
+              "execution_id": "issue27-attempt4",
+              "sequences": [
+                252,
+                258,
+                303,
+                315,
+                626,
+                676,
+                680
+              ]
+            },
+            {
+              "execution_id": "issue27-attempt5",
+              "sequences": [
+                276,
+                298,
+                373,
+                388,
+                699,
+                732,
+                736
+              ]
+            }
+          ],
+          "result": {
+            "attempted": 3,
+            "completed": 3,
+            "observed_authentication_privacy_or_state_integrity_failures": 0
+          },
+          "limitations": [
+            "Earlier attempts 1 and 2 were blocked by authentication and are listed separately.",
+            "Exact token counts, full host processing latency and some non-fixture host-tool counts were unavailable.",
+            "The observed host configuration is Windows Chrome with the pinned private installation."
+          ]
+        }
+      ],
       "fixture_sha256": null,
       "policy_sha256": null,
       "runtime_revision": null,
       "adapter_revision": null,
       "model": null,
       "skill_release": null,
-      "qualification_gap": "Attach and review case-specific reproducible evidence at the tested revision."
+      "qualification_gap": "Three complete live loops were observed on the pinned Chrome/Windows configuration. Broader release candidate, device and host qualification remain open; token and exact host-latency telemetry were unavailable."
     },
     {
       "id": "A40",
@@ -890,5 +1885,202 @@
     "passed": "The case was accepted against the declared target with exact evidence.",
     "blocked": "A concrete dependency prevents the declared target from being exercised.",
     "failed": "The declared target was exercised and an acceptance condition failed."
+  },
+  "traces": [
+    {
+      "id": "issue27-attempt3",
+      "artifact": "docs/evidence/g4-integrated-demo-attempt-3.ndjson",
+      "sha256": "1f1248b70e2f97d39e33d99436d26aa273911597e89a133aa90c74bfcc5dce3a",
+      "rows": 251,
+      "first_sequence": 1,
+      "last_sequence": 251
+    },
+    {
+      "id": "issue27-attempts4-5",
+      "artifact": "docs/evidence/g4-integrated-demo-attempts-4-5.ndjson",
+      "sha256": "12347978c6124ee51270a3d7b8b6aab6efe001e75e7ee13d1d9c079fc6b62dff",
+      "rows": 487,
+      "first_sequence": 252,
+      "last_sequence": 738
+    }
+  ],
+  "executions": [
+    {
+      "id": "issue27-attempt1",
+      "fixture_sha256": "96c80b804d4400ed1cf4f9e383727c4d7a0f2925e1eac4e6bbe15bd455190c2b",
+      "runtime_revision": "6ac63e6b61144d4353a168df16c4ad5c22526f88",
+      "runtime_build_sha256": "d225d898a0c93b7efc020549d16bda391561632c3cc5b06dc62119d498863454",
+      "model": "6.2 Sol · High",
+      "skill_release": "1.0.1",
+      "package_git_tree": "aee7adc443ddcb9b5602161d600d4e2b4687a23e",
+      "environment": {
+        "host": "ChatGPT web",
+        "os": "Windows 10.0.26340",
+        "browser": "Chrome 158.0.8127.108",
+        "node": "24.13.0",
+        "npm": "11.12.1"
+      },
+      "attempt": 1,
+      "disposition": "blocked",
+      "tested_revision": "25ca9534fa9d46bd94384530701021a153fd7c3e",
+      "adapter_revision": null,
+      "policy_sha256": null,
+      "tool_calls": 0,
+      "tool_count": null,
+      "reason": "ChatGPT connector authentication expired before fixture invocation"
+    },
+    {
+      "id": "issue27-attempt2",
+      "fixture_sha256": "96c80b804d4400ed1cf4f9e383727c4d7a0f2925e1eac4e6bbe15bd455190c2b",
+      "runtime_revision": "6ac63e6b61144d4353a168df16c4ad5c22526f88",
+      "runtime_build_sha256": "d225d898a0c93b7efc020549d16bda391561632c3cc5b06dc62119d498863454",
+      "model": "6.2 Sol · High",
+      "skill_release": "1.0.1",
+      "package_git_tree": "aee7adc443ddcb9b5602161d600d4e2b4687a23e",
+      "environment": {
+        "host": "ChatGPT web",
+        "os": "Windows 10.0.26340",
+        "browser": "Chrome 158.0.8127.108",
+        "node": "24.13.0",
+        "npm": "11.12.1"
+      },
+      "attempt": 2,
+      "disposition": "blocked",
+      "tested_revision": "1275913be4c910a1a9068f62752d1633e7eb05a6",
+      "adapter_revision": null,
+      "policy_sha256": null,
+      "tool_calls": 4,
+      "tool_count": null,
+      "reason": "Independent browser authentication failed before subset preview could issue a candidate"
+    },
+    {
+      "id": "issue27-attempt3",
+      "fixture_sha256": "96c80b804d4400ed1cf4f9e383727c4d7a0f2925e1eac4e6bbe15bd455190c2b",
+      "runtime_revision": "6ac63e6b61144d4353a168df16c4ad5c22526f88",
+      "runtime_build_sha256": "d225d898a0c93b7efc020549d16bda391561632c3cc5b06dc62119d498863454",
+      "model": "6.2 Sol · High",
+      "skill_release": "1.0.1",
+      "package_git_tree": "aee7adc443ddcb9b5602161d600d4e2b4687a23e",
+      "environment": {
+        "host": "ChatGPT web",
+        "os": "Windows 10.0.26340",
+        "browser": "Chrome 158.0.8127.108",
+        "node": "24.13.0",
+        "npm": "11.12.1"
+      },
+      "attempt": 3,
+      "disposition": "passed",
+      "tested_revision": "704aa150fa2f9c951a5bedd7538935465b2a798f",
+      "adapter_revision": "90ec55a92dd8e0761e7b00cb2238b473e35e1319b01623010368e104ac20ca7b",
+      "policy_sha256": "63fec6ef504f4dc59c581ea2408f3d80b5f85c0cd0da7e4db052bf0abd975ca8",
+      "policy_digest_scope": "revision 1 checkpoint",
+      "tool_calls": 251,
+      "tool_count": 8,
+      "trace_id": "issue27-attempt3",
+      "trace_session": "<session-2>"
+    },
+    {
+      "id": "issue27-attempt4",
+      "fixture_sha256": "96c80b804d4400ed1cf4f9e383727c4d7a0f2925e1eac4e6bbe15bd455190c2b",
+      "runtime_revision": "6ac63e6b61144d4353a168df16c4ad5c22526f88",
+      "runtime_build_sha256": "d225d898a0c93b7efc020549d16bda391561632c3cc5b06dc62119d498863454",
+      "model": "6.2 Sol · High",
+      "skill_release": "1.0.1",
+      "package_git_tree": "aee7adc443ddcb9b5602161d600d4e2b4687a23e",
+      "environment": {
+        "host": "ChatGPT web",
+        "os": "Windows 10.0.26340",
+        "browser": "Chrome 158.0.8127.108",
+        "node": "24.13.0",
+        "npm": "11.12.1"
+      },
+      "attempt": 4,
+      "disposition": "passed",
+      "tested_revision": "704aa150fa2f9c951a5bedd7538935465b2a798f",
+      "adapter_revision": "90ec55a92dd8e0761e7b00cb2238b473e35e1319b01623010368e104ac20ca7b",
+      "policy_sha256": "f0aefd815646b3bfcd03bfa2454294614776da87c115f2bbe2456929b52a72a4",
+      "policy_digest_scope": "revision 1 checkpoint",
+      "tool_calls": 242,
+      "tool_count": 8,
+      "trace_id": "issue27-attempts4-5",
+      "trace_session": "<session-242>"
+    },
+    {
+      "id": "issue27-attempt5",
+      "fixture_sha256": "96c80b804d4400ed1cf4f9e383727c4d7a0f2925e1eac4e6bbe15bd455190c2b",
+      "runtime_revision": "6ac63e6b61144d4353a168df16c4ad5c22526f88",
+      "runtime_build_sha256": "d225d898a0c93b7efc020549d16bda391561632c3cc5b06dc62119d498863454",
+      "model": "6.2 Sol · High",
+      "skill_release": "1.0.1",
+      "package_git_tree": "aee7adc443ddcb9b5602161d600d4e2b4687a23e",
+      "environment": {
+        "host": "ChatGPT web",
+        "os": "Windows 10.0.26340",
+        "browser": "Chrome 158.0.8127.108",
+        "node": "24.13.0",
+        "npm": "11.12.1"
+      },
+      "attempt": 5,
+      "disposition": "passed",
+      "tested_revision": "704aa150fa2f9c951a5bedd7538935465b2a798f",
+      "adapter_revision": "90ec55a92dd8e0761e7b00cb2238b473e35e1319b01623010368e104ac20ca7b",
+      "policy_sha256": "155065ee65d4f31d54cde85780c14f02a52a83872e667fcfaaefde9616cc6a97",
+      "policy_digest_scope": "revision 1 checkpoint",
+      "tool_calls": 245,
+      "tool_count": 8,
+      "trace_id": "issue27-attempts4-5",
+      "trace_session": "<session-267>"
+    },
+    {
+      "id": "issue27-scripted",
+      "disposition": "passed",
+      "tested_revision": "bda27e02b279f3ed09a77c757f5d4bedd7dd56dd",
+      "fixture_sha256": "96c80b804d4400ed1cf4f9e383727c4d7a0f2925e1eac4e6bbe15bd455190c2b",
+      "runtime_revision": "6ac63e6b61144d4353a168df16c4ad5c22526f88",
+      "runtime_build_sha256": "d225d898a0c93b7efc020549d16bda391561632c3cc5b06dc62119d498863454",
+      "adapter_revision": "d2db44d991a9baf29069424400c00e606984960db73e51601c4f82c477faf078",
+      "saved_checkpoint_policy_sha256": "ab28ad2c6652f8ec1ae06838e8d8a9a723f3a550626557b5c9647f5fe42798d0",
+      "model": null,
+      "skill_release": null,
+      "environment": {
+        "os": "Windows",
+        "node": "24.13.0",
+        "npm": "11.12.1"
+      },
+      "primary_service_calls": 201
+    },
+    {
+      "id": "issue27-review-regression",
+      "disposition": "passed",
+      "tested_revision": "314fe8e6894649c89364f166aae43c5fecc9e77f",
+      "fixture_sha256": "96c80b804d4400ed1cf4f9e383727c4d7a0f2925e1eac4e6bbe15bd455190c2b",
+      "runtime_revision": "6ac63e6b61144d4353a168df16c4ad5c22526f88",
+      "adapter_revision": "d2db44d991a9baf29069424400c00e606984960db73e51601c4f82c477faf078",
+      "policy_sha256": null,
+      "model": null,
+      "skill_release": null,
+      "environment": {
+        "os": "Windows",
+        "node": "24.13.0",
+        "npm": "11.12.1"
+      },
+      "focused_tests_passed": 2,
+      "primary_service_calls": 211
+    }
+  ],
+  "issue27": {
+    "artifact_revision": "5210d180f58a577feb40e9022a2e8818be289562",
+    "merge_revision": "64b7733b03358deb1bff8e33d54bbeec363b3a9a",
+    "completed_attempts": [
+      3,
+      4,
+      5
+    ],
+    "blocked_attempts": [
+      1,
+      2
+    ],
+    "qualification": "The three completed loops qualify the tested ChatGPT web configuration under issue #27. Broader issue #31 and device qualification remain open.",
+    "telemetry": "Exact ChatGPT processing latency, token counts, and some additional host-tool counts were unavailable."
   }
 }

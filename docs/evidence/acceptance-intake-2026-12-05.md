@@ -24,4 +24,4 @@ The owner waived the two live spoiler trials for issue #26 under the recorded re
 
 ## Remaining intake
 
-The other 40 rows have no evidence attached in this first intake. Final traceability requires the component evidence and the separate deterministic, native adapter, fault/concurrency, actual-model and host/device results specified in issue #31. Acceptance for an individual case remains a separate decision from the results recorded here.
+At the first intake, the other 40 rows had no evidence attached. The later [acceptance report](acceptance-report.md) records the issue #27 intake and remaining gaps. Final traceability requires the component evidence and the separate deterministic, native adapter, fault/concurrency, actual-model and host/device results specified in issue #31. Acceptance for an individual case remains a separate decision from the results recorded here.

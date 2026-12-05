@@ -1,4 +1,5 @@
 import { existsSync, readFileSync } from "node:fs";
+import { createHash } from "node:crypto";
 import { dirname, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -12,11 +13,52 @@ const owners = [23, 23, 16, 16, 16, 16, 16, 16, 15, 20, 17, 17, 20, 20,
   20, 20, 28, 28, 28, 28, 24, 25, 20, 20, 18, 18, 18, 21, 21, 18, 21, 21,
   21, 21, 26, 23, 17, 17, 27, 22, 26, 22];
 const caseStatuses = new Set(["not_run", "partial", "passed", "blocked", "failed"]);
-const evidenceStatuses = new Set(["not_run", "passed", "blocked", "failed", "waived"]);
+const evidenceStatuses = new Set(["not_run", "partial", "passed", "blocked", "failed", "waived"]);
 const layers = new Set(["deterministic_engine", "native_adapter", "live_model", "host_device", "static", "fault_concurrency"]);
 const versionFields = ["fixture_sha256", "policy_sha256", "runtime_revision", "adapter_revision", "model", "skill_release"];
 const errors = [];
 const check = (condition, message) => { if (!condition) errors.push(message); };
+
+const traces = new Map();
+for (const trace of manifest.traces ?? []) {
+  check(typeof trace.id === "string" && !traces.has(trace.id), "Trace IDs must be unique strings");
+  const path = resolve(root, trace.artifact);
+  if (!path.startsWith(root + sep) || !existsSync(path)) {
+    check(false, `Trace ${trace.id} is unavailable`);
+    continue;
+  }
+  const bytes = readFileSync(path);
+  check(createHash("sha256").update(bytes).digest("hex") === trace.sha256, `Trace ${trace.id} digest differs`);
+  const rows = bytes.toString("utf8").trim().split(/\r?\n/).map((line) => JSON.parse(line));
+  check(rows.length === trace.rows && rows[0]?.sequence === trace.first_sequence &&
+    rows.at(-1)?.sequence === trace.last_sequence &&
+    rows.every((row, index) => row.sequence === trace.first_sequence + index),
+  `Trace ${trace.id} has missing or unordered rows`);
+  traces.set(trace.id, rows);
+}
+
+const sessionFor = (row) => row.arguments?.session_id ?? row.arguments?.target?.session_id ??
+  row.result?.context?.head?.session_id ?? row.result?.receipt?.session_id ?? row.result?.head?.session_id;
+const executions = new Map();
+for (const execution of manifest.executions ?? []) {
+  check(typeof execution.id === "string" && !executions.has(execution.id), "Execution IDs must be unique strings");
+  check(/^[0-9a-f]{40}$/.test(execution.tested_revision), `Execution ${execution.id} requires an exact tested commit`);
+  check(evidenceStatuses.has(execution.disposition), `Execution ${execution.id} has an invalid disposition`);
+  if (execution.policy_sha256 != null) {
+    check(/^[0-9a-f]{64}$/.test(execution.policy_sha256), `Execution ${execution.id} has an invalid policy digest`);
+  }
+  if (execution.trace_id) {
+    const rows = traces.get(execution.trace_id);
+    check(Boolean(rows), `Execution ${execution.id} refers to an unavailable trace`);
+    if (rows) {
+      const ownRows = rows.filter((row) => sessionFor(row) === execution.trace_session);
+      check(ownRows.length === execution.tool_calls, `Execution ${execution.id} tool count differs`);
+      check(new Set(ownRows.map((row) => row.tool)).size === execution.tool_count,
+        `Execution ${execution.id} tool inventory differs`);
+    }
+  }
+  executions.set(execution.id, execution);
+}
 
 check(rows.length === 42, `Matrix has ${rows.length} rows instead of 42`);
 check(Array.isArray(manifest.cases) && manifest.cases.length === 42, "Manifest must have exactly 42 cases");
@@ -49,15 +91,42 @@ for (const [index, item] of (manifest.cases ?? []).entries()) {
     check(evidenceStatuses.has(evidence.disposition), `${item.id} has an invalid evidence disposition`);
     check(versionFields.every((field) => Object.hasOwn(evidence, field) &&
       (evidence[field] === null || typeof evidence[field] === "string")), `${item.id} has missing or invalid version fields`);
+    check(evidence.artifact_revision === null || /^[0-9a-f]{40}$/.test(evidence.artifact_revision),
+      `${item.id} has an invalid artifact revision`);
     check(typeof evidence.artifact === "string", `${item.id} is missing its evidence artifact`);
     if (typeof evidence.artifact === "string") {
       const artifact = resolve(root, evidence.artifact.split("#")[0]);
       check(artifact.startsWith(root + sep) && existsSync(artifact), `${item.id} artifact is unavailable`);
     }
-    if (evidence.disposition === "passed" || evidence.disposition === "failed") {
+    if (["partial", "passed", "failed", "blocked"].includes(evidence.disposition)) {
       check(/^[0-9a-f]{40}$/.test(evidence.tested_revision), `${item.id} requires the exact tested commit`);
       check(typeof evidence.procedure === "string" && evidence.procedure.length > 0,
         `${item.id} requires a reproducible procedure`);
+    }
+    for (const id of evidence.execution_ids ?? []) {
+      const execution = executions.get(id);
+      check(Boolean(execution), `${item.id} refers to an unknown execution`);
+      if (execution) {
+        check(execution.tested_revision === evidence.tested_revision, `${item.id} revision differs from ${id}`);
+        for (const field of versionFields) {
+          if (evidence[field] !== null && execution[field] !== undefined) {
+            check(evidence[field] === execution[field], `${item.id} ${field} differs from ${id}`);
+          }
+        }
+        if (evidence.disposition === "passed") {
+          check(execution.disposition === "passed", `${item.id} passing evidence includes a non-passing execution`);
+        }
+      }
+    }
+    for (const observation of evidence.observations ?? []) {
+      const execution = executions.get(observation.execution_id);
+      const rows = execution && traces.get(execution.trace_id);
+      check(Boolean(execution && rows), `${item.id} observation has no trace`);
+      check(evidence.execution_ids?.includes(observation.execution_id), `${item.id} observation references an unlisted execution`);
+      for (const sequence of observation.sequences ?? []) {
+        check(Boolean(rows?.some((row) => row.sequence === sequence && sessionFor(row) === execution.trace_session)),
+          `${item.id} references a missing or foreign-session trace sequence`);
+      }
     }
   }
 }
