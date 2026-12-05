@@ -19,3 +19,5 @@ node --test --test-concurrency=1 tests/security-native-recovery.test.ts tests/na
 ```
 
 The exact local report can be read with `git show d93761b71cf0a94fd2c30e5f290b5ab8431397b5:docs/security/threat-model.md` while that object is available. It was not yet the published PR #96 head when this intake was prepared. The result is bounded to the fixture, platform, Node version, and observed process handles. It does not establish complete memory, filesystem, or network isolation. The separate earlier broad-run failure remains recorded in the [hardening intake](acceptance-draft-branches-2026-12-05.md#trust-boundary-controls).
+
+The cancellation report was subsequently published as part of the #30 evidence at `f0150be5ed72dddd18a6350ac7119dafbd3a0348`. The test revision remains `c2ea10c82299a3c7dd0f1fbe52edbbc6e95d5539`. [Published hardening evidence](https://github.com/dhar174/zmachine_if_remix_plugin/blob/f0150be5ed72dddd18a6350ac7119dafbd3a0348/docs/security/threat-model.md)

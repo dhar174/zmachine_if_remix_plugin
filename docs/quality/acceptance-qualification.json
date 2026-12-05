@@ -32,7 +32,9 @@
       "procedure_state": "partial",
       "references": [
         { "kind": "issue", "number": 29 },
-        { "kind": "external_commit", "revision": "9d192f13fd2928e37a9b925e9c87be37bea15d8e", "path": "docs/capabilities/seeded-brass-key-relocation.md" }
+        { "kind": "external_commit", "revision": "9d192f13fd2928e37a9b925e9c87be37bea15d8e", "path": "docs/capabilities/seeded-brass-key-relocation.md" },
+        { "kind": "external_commit", "revision": "f3e91bd5b4a420d0c5b3c50ed4eaafdd9deaac2a", "path": "docs/capabilities/seeded-brass-key-relocation.md" },
+        { "kind": "external_commit", "revision": "d00acce48c97cdecb6a31b00d9a0c1659d0dfb42", "path": "docs/capabilities/seeded-brass-key-relocation.md" }
       ],
       "commands": [
         "node --disable-warning=ExperimentalWarning --test --test-name-pattern '^#29|^authenticated native object inspection' tests/fixture-mcp.test.ts tests/native-relocation.test.ts",
@@ -41,11 +43,12 @@
       "working_directory": "engine",
       "inputs": [
         { "name": "Initial #29 focused candidate 9d192f13fd2928e37a9b925e9c87be37bea15d8e and its commands", "state": "available" },
+        { "name": "Revised #29 candidate f3e91bd5b4a420d0c5b3c50ed4eaafdd9deaac2a and focused checks", "state": "available" },
         { "name": "Final integrated #29/#30 candidate and exact independent review", "state": "missing" },
         { "name": "Pinned fixture, runtime, adapter, approved source and destination IDs", "state": "needed" },
         { "name": "Native before/after, parser, rollback, restore and fault receipts for the final candidate", "state": "needed" }
       ],
-      "gap": "The draft #29 candidate records four focused passes, a compiled smoke, and 15 hosted checks. Independent review and the final composed candidate remain pending."
+      "gap": "The #29 follow-up at f3e91bd records four focused passes, a compiled smoke, and 15 hosted checks. The newer d00acce draft head, independent re-review, and final composed candidate remain to be assessed."
     },
     {
       "id": "hardening-and-resource-controls",
@@ -55,6 +58,7 @@
       "procedure_state": "partial",
       "references": [
         { "kind": "external_commit", "revision": "2800d726144a57945f3f078b13730181431ccb8e", "path": "docs/security/threat-model.md" },
+        { "kind": "external_commit", "revision": "f0150be5ed72dddd18a6350ac7119dafbd3a0348", "path": "docs/security/threat-model.md" },
         { "kind": "local", "path": "docs/evidence/acceptance-native-edit-intake-2026-12-05.md" }
       ],
       "commands": [
@@ -78,34 +82,37 @@
       "status": "blocked",
       "procedure_state": "partial",
       "references": [
-        { "kind": "external_commit", "revision": "d059667518a9c770324b8a4f9c449dabab2c70bc", "path": "docs/evidence/release-readiness.md" },
-        { "kind": "external_commit", "revision": "d059667518a9c770324b8a4f9c449dabab2c70bc", "path": "engine/scripts/verify-plugin-archive.mjs" },
-        { "kind": "external_commit", "revision": "d059667518a9c770324b8a4f9c449dabab2c70bc", "path": "engine/scripts/verify-service-stage.mjs" }
+        { "kind": "external_commit", "revision": "8916d41d980306abbfe00db1e4e01a178c22a1a7", "path": "docs/evidence/release-readiness.md" },
+        { "kind": "external_commit", "revision": "8916d41d980306abbfe00db1e4e01a178c22a1a7", "path": "engine/scripts/verify-plugin-archive.mjs" },
+        { "kind": "external_commit", "revision": "a366ff2e37d632fb7abc46533049c6936ad9b5e2", "path": "engine/scripts/verify-service-stage.mjs" }
       ],
       "commands": ["node engine/scripts/verify-plugin-archive.mjs <full-candidate-commit>", "node engine/scripts/verify-service-stage.mjs <full-candidate-commit>", "node --test engine/scripts/verify-service-stage.test.mjs"],
       "working_directory": ".",
       "inputs": [
         { "name": "Full hardened candidate commit and exact checker revision", "state": "missing" },
-        { "name": "Git, Node, npm, tar and package-registry access", "state": "needed" },
+        { "name": "Git, Node, npm, tar, OpenSSL and package-registry access", "state": "needed" },
         { "name": "Final package hashes, rights, dependency and private-content review", "state": "needed" }
       ],
-      "gap": "The draft scripts have been rehearsed on earlier revisions. The placeholders require a selected candidate, and compiled-service combined restore remains a separate gap."
+      "gap": "The draft scripts and compiled restore have been rehearsed on an earlier staged source. The placeholders require a selected hardened candidate."
     },
     {
       "id": "compiled-service-restore",
       "cases": ["A31", "A33", "A39"],
       "layer": "native_adapter",
       "status": "blocked",
-      "procedure_state": "partial",
-      "references": [{ "kind": "external_commit", "revision": "d059667518a9c770324b8a4f9c449dabab2c70bc", "path": "docs/contracts/issue-32-operator-runbook.md" }],
-      "commands": [],
-      "working_directory": null,
+      "procedure_state": "available",
+      "references": [
+        { "kind": "external_commit", "revision": "8916d41d980306abbfe00db1e4e01a178c22a1a7", "path": "docs/contracts/issue-32-operator-runbook.md" },
+        { "kind": "external_commit", "revision": "a366ff2e37d632fb7abc46533049c6936ad9b5e2", "path": "engine/scripts/verify-service-stage.mjs" }
+      ],
+      "commands": ["node engine/scripts/verify-service-stage.mjs <full-candidate-commit>", "node --test engine/scripts/compiled-restore-rehearsal.test.mjs engine/scripts/verify-service-stage.test.mjs engine/scripts/plugin-privacy-scan.test.mjs"],
+      "working_directory": ".",
       "inputs": [
         { "name": "Packaged candidate with compatible fixture, runtime and adapter", "state": "missing" },
-        { "name": "Executable isolated browser-auth and identity-provider test harness", "state": "missing" },
+        { "name": "Executable isolated browser-auth and identity-provider test harness at checker revision a366ff2e37d632fb7abc46533049c6936ad9b5e2", "state": "available" },
         { "name": "Combined save, restore, stale-authority and continuation comparisons", "state": "needed" }
       ],
-      "gap": "The #32 runbook describes a test-only identity provider and compiled restore scenario. It does not yet provide a complete executable harness."
+      "gap": "The #32 checker exercised a compiled restore with test identities at an earlier staged source revision. Repeat it against the final hardened candidate."
     },
     {
       "id": "live-model-candidate",
@@ -133,7 +140,7 @@
       "procedure_state": "partial",
       "references": [
         { "kind": "local", "path": "docs/contracts/issue-27-integrated-demo-runbook.md" },
-        { "kind": "external_commit", "revision": "d059667518a9c770324b8a4f9c449dabab2c70bc", "path": "docs/evidence/release-readiness.md" }
+        { "kind": "external_commit", "revision": "8916d41d980306abbfe00db1e4e01a178c22a1a7", "path": "docs/evidence/release-readiness.md" }
       ],
       "commands": [],
       "working_directory": null,
@@ -150,7 +157,7 @@
       "layer": "host_device",
       "status": "not_run",
       "procedure_state": "partial",
-      "references": [{ "kind": "external_commit", "revision": "d059667518a9c770324b8a4f9c449dabab2c70bc", "path": "docs/evidence/release-readiness.md" }],
+      "references": [{ "kind": "external_commit", "revision": "8916d41d980306abbfe00db1e4e01a178c22a1a7", "path": "docs/evidence/release-readiness.md" }],
       "commands": [],
       "working_directory": null,
       "inputs": [
@@ -166,7 +173,7 @@
       "layer": "host_device",
       "status": "not_run",
       "procedure_state": "partial",
-      "references": [{ "kind": "external_commit", "revision": "d059667518a9c770324b8a4f9c449dabab2c70bc", "path": "docs/evidence/release-readiness.md" }],
+      "references": [{ "kind": "external_commit", "revision": "8916d41d980306abbfe00db1e4e01a178c22a1a7", "path": "docs/evidence/release-readiness.md" }],
       "commands": [],
       "working_directory": null,
       "inputs": [

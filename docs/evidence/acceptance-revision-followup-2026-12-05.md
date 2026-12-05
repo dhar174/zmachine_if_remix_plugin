@@ -1,0 +1,23 @@
+# Candidate revision follow-up
+
+## Native relocation review follow-up
+
+Review of the initial #29 candidate `9d192f13fd2928e37a9b925e9c87be37bea15d8e` identified incomplete protection of native container membership, including the relationship between legacy and story-qualified IDs. It also identified related gaps in native drop and gallery implicit-take policy checks, prior-adapter labeling, and signed-history policy revalidation. The hardening branch's provisional composition with the initial candidate recorded the ID-mapping concern separately. [Initial composed check](https://github.com/dhar174/zmachine_if_remix_plugin/blob/f0150be5ed72dddd18a6350ac7119dafbd3a0348/docs/security/threat-model.md#provisional-native-relocation-candidate-check)
+
+The follow-up candidate `f3e91bd5b4a420d0c5b3c50ed4eaafdd9deaac2a` adds checks for the affected holder and container scopes under both ID forms, the corresponding native drop and implicit-take paths, the prior adapter label, and historical policy on signed import. The source report records four selected focused tests, build, typecheck, lint and a compiled-adapter smoke passing on Windows with Node 24.13.0. The tested source adapter build was `1858ed36995b03f68425dfb4433163b7085349c7db30d1d5a98fdbc80583ea6c` and the compiled adapter build was `75d2baa691cd6c50c706bb5ff3453f3216838926b0513a8b4a06f6da17f329bf`. All 15 hosted checks succeeded at that exact revision. [Follow-up capability evidence](https://github.com/dhar174/zmachine_if_remix_plugin/blob/f3e91bd5b4a420d0c5b3c50ed4eaafdd9deaac2a/docs/capabilities/seeded-brass-key-relocation.md)
+
+The draft PR subsequently advanced to `d00acce48c97cdecb6a31b00d9a0c1659d0dfb42`. Its results and independent re-review are outside this intake. [Draft PR #100](https://github.com/dhar174/zmachine_if_remix_plugin/pull/100)
+
+The earlier initial-candidate result and its 15 hosted checks remain attached to `9d192f13`. The follow-up uses the same seeded fixture and narrow native line-prompt relocation. No final composed-candidate, physical-host, or broader native-edit claim is made by these checks.
+
+## Published hardening follow-up
+
+The #30 report at `f0150be5ed72dddd18a6350ac7119dafbd3a0348` now publishes the previously local cancellation evidence. The seven selected tests ran at source revision `c2ea10c82299a3c7dd0f1fbe52edbbc6e95d5539`. The report also records five tests on provisional Git tree `313f1b1b0b16bfaee464c8baa1e2d8de134f7ea7`, composed from the initial #29 candidate and #30 source `d93761b71cf0a94fd2c30e5f290b5ab8431397b5`. That tree precedes the #29 review follow-up. It is identified as a tree, and no composed commit or final integrated result is asserted. [Published hardening report](https://github.com/dhar174/zmachine_if_remix_plugin/blob/f0150be5ed72dddd18a6350ac7119dafbd3a0348/docs/security/threat-model.md)
+
+The previous broad local run's one failure on a changing worktree remains recorded with an unverified cause. The local isolated pass and later provisional checks do not identify that cause. All 15 hosted checks succeeded at the published #30 follow-up head. Final hardening and #29 integration remain open. [Draft PR #96](https://github.com/dhar174/zmachine_if_remix_plugin/pull/96)
+
+## Compiled-service restore rehearsal
+
+The #32 report at `8916d41d980306abbfe00db1e4e01a178c22a1a7` records a Windows rehearsal using checker revision `a366ff2e37d632fb7abc46533049c6936ad9b5e2` and staged source revision `03a1e21ab8e5cddcfd96fd818110e60ee78a9b22`. Two 76-file source archives matched at SHA-256 `a8b501f01feeadb55d80ea7a3bc5eb788ccce87d7fbd4f7f3c617071d473d945`. The compiled service used a disposable test identity provider and browser session, saved at a real native character prompt, restored into a fresh generation, and reproduced the character output and native image. The compiled restore and cleanup tests passed three of three. [Compiled-service rehearsal](https://github.com/dhar174/zmachine_if_remix_plugin/blob/8916d41d980306abbfe00db1e4e01a178c22a1a7/docs/evidence/release-readiness.md#compiled-service-restore-rehearsal)
+
+The report also records the first certificate setup failure, a corrected scanner self-check, and an indicator-limited scan of the six plugin files. The matching plugin archive SHA-256 was `ec8d553d944791935f925ccf21f33e7e02e4282474222b7a519df1275b95ee`. All 15 hosted checks succeeded at the published #32 report head. These are local test-identity observations on the earlier staged source. The final hardened package, rights review, and actual host and device trials remain open. [Draft PR #98](https://github.com/dhar174/zmachine_if_remix_plugin/pull/98)

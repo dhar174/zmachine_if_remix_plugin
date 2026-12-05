@@ -43,6 +43,11 @@ const executions = new Map();
 for (const execution of manifest.executions ?? []) {
   check(typeof execution.id === "string" && !executions.has(execution.id), "Execution IDs must be unique strings");
   check(/^[0-9a-f]{40}$/.test(execution.tested_revision), `Execution ${execution.id} requires an exact tested commit`);
+  for (const field of ["checker_revision", "scanner_revision", "artifact_revision", "source_report_revision"]) {
+    if (execution[field] !== undefined && execution[field] !== null) {
+      check(/^[0-9a-f]{40}$/.test(execution[field]), `Execution ${execution.id} has an invalid ${field}`);
+    }
+  }
   check(evidenceStatuses.has(execution.disposition), `Execution ${execution.id} has an invalid disposition`);
   if (execution.policy_sha256 != null) {
     check(/^[0-9a-f]{64}$/.test(execution.policy_sha256), `Execution ${execution.id} has an invalid policy digest`);
@@ -69,6 +74,13 @@ if (manifest.issue30?.prior_unstable_run) {
     /^[0-9a-f]{40}$/.test(prior.base_revision) && prior.source_state === "modified during execution" &&
     prior.passed === 155 && prior.failed === 1 && typeof prior.failure === "string" && prior.failure.length > 0,
   "The unstable hardening run must retain its failure and uncommitted-source provenance");
+}
+if (manifest.issue30?.provisional_composition) {
+  const composition = manifest.issue30.provisional_composition;
+  check(/^[0-9a-f]{40}$/.test(composition.tree_sha1) && composition.commit_revision === null &&
+    Array.isArray(composition.source_revisions) && composition.source_revisions.length === 2 &&
+    composition.source_revisions.every((revision) => /^[0-9a-f]{40}$/.test(revision)),
+  "The provisional hardening composition must retain its tree and source revisions");
 }
 const ids = new Set();
 const evidenceIds = new Set();

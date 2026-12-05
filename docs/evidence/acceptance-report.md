@@ -56,6 +56,8 @@ The inspector and hardening supplement records exact-story read-only checks and 
 
 The initial #29 candidate at `9d192f13fd2928e37a9b925e9c87be37bea15d8e` records four focused tests and a compiled-adapter smoke for the approved seeded brass-key relocation. A separate local #30 cancellation follow-up ran at `c2ea10c82299a3c7dd0f1fbe52edbbc6e95d5539`; its report is at local commit `d93761b71cf0a94fd2c30e5f290b5ab8431397b5`. Independent review and the combined #29/#30 candidate remain pending. [Native edit intake](acceptance-native-edit-intake-2026-12-05.md)
 
+The #29 follow-up `f3e91bd5b4a420d0c5b3c50ed4eaafdd9deaac2a` adds the focused protection and history checks identified during review and passed its 15 hosted checks. The draft PR has since advanced to `d00acce48c97cdecb6a31b00d9a0c1659d0dfb42`. The #30 report is published at `f0150be5ed72dddd18a6350ac7119dafbd3a0348`, and #32 records a compiled-service restore rehearsal on earlier staged source `03a1e21ab8e5cddcfd96fd818110e60ee78a9b22`. Those results remain separate from a final composed candidate and actual-host qualification. [Candidate revision follow-up](acceptance-revision-followup-2026-12-05.md)
+
 All 42 cases now have partial evidence. Their remaining case-specific gaps stay open in the inventory, including A20's native NPC dialogue conflict.
 
 ## Qualification procedure audit
@@ -65,8 +67,8 @@ The [qualification inventory](../quality/acceptance-qualification.json) lists th
 | Target | Procedure available now | Current disposition |
 | --- | --- | --- |
 | Candidate engine and hardening | The engine suite and selected hardening commands exist. Coverage must be reconciled with the integrated #29 and #30 code. | Blocked on the final candidate, remaining resource and isolation checks, and disposition of the earlier unstable native setup failure. |
-| Native relocation | The initial #29 candidate provides exact focused commands and bounded fixture evidence, with all hosted checks passing at its draft head. | Independent review and the final composed candidate remain pending. |
-| Package and compiled restore | The #32 draft provides archive and service-stage commands and describes a compiled-entry restore scenario. | Candidate artifacts and an executable browser-auth restore harness are pending. |
+| Native relocation | The initial and `f3e91bd` #29 candidates provide exact focused commands and bounded fixture evidence. Both passed their hosted checks. | The newer draft head, independent re-review, and final composed candidate remain to be assessed. |
+| Package and compiled restore | The #32 draft provides archive and service-stage commands and a tested compiled-entry restore harness. | Candidate artifacts and a repeat against the hardened candidate are pending. |
 | Live model and web host | The #27 runbook supplies the natural-language sequence and browser review checkpoints. The #32 host checklist covers additional host behavior. | Candidate-specific trials are pending. The A36 false-statement setup and directional narration claim remain unresolved. |
 | Desktop and physical Android | The #32 checklist describes the observations to collect. | Client-specific procedures and actual-device results are not yet recorded. |
 | A41 spoiler trials | The issue #26 evidence contains an optional trial protocol. | Both disclosure trials remain waived under #26 and unverified. |
