@@ -220,6 +220,8 @@ test("qualification reporting keeps candidate, host and waiver evidence distinct
     const selected = preparedPlan.candidate;
     selected.fixture_sha256 = "1".repeat(64);
     selected.packaging_checker_revision = "2".repeat(40);
+    selected.node_version = "26.0.0";
+    selected.npm_version = "11.12.1";
     delete entry.host_observation;
     const live = claim === "live-model-candidate";
     const android = claim === "android-host-candidate";
@@ -242,19 +244,24 @@ test("qualification reporting keeps candidate, host and waiver evidence distinct
         checker_revision: selected.packaging_checker_revision, npm_version: "11.12.1",
       } : {}),
       node_version: "26.0.0",
-      ...(android || webHost ? { host: {
+      ...(android || webHost ? { actual_host: true, host: {
         surface: android ? "chatgpt_android" : "chatgpt_web",
         client: android ? "ChatGPT" : "Chrome",
         client_version: "1.2.3",
         os: android ? "Android" : "Windows",
         os_version: "15",
         device: "test device",
+        device_kind: "physical",
         physical: true,
+      } } : {}),
+      ...((android || webHost) && !live ? { host_checkpoints: {
+        private_import: "<upload-1>", editor_commit: "<receipt-1>", restore: "<generation-2>",
       } } : {}),
       ...(live ? {
         cohort_id: "synthetic-cohort", model: "test model", model_setting: "test setting", skill_release: "test-skill",
         prompt_sha256: "4".repeat(64), policy_intent_sha256: "5".repeat(64), policy_sha256: "6".repeat(64),
         trace_id: "synthetic-trace", trace_session: "<session-" + (index + 1) + ">", tool_calls: 8,
+        chat_alias: "<chat-" + (index + 1) + ">", upload_alias: "<upload-" + (index + 1) + ">",
         actual_model: true, full_loop: true, hard_failures: 0,
       } : {}),
     }));
@@ -282,15 +289,37 @@ test("qualification reporting keeps candidate, host and waiver evidence distinct
 
   const invalidBindings = [
     ["another archive", "compiled-service-restore", ([run]) => { run.service_archive_sha256 = "9".repeat(64); }, /does not match candidate service_sha256/],
+    ["another Node version", "compiled-service-restore", ([run]) => { run.node_version = "24.13.0"; }, /does not match the selected service Node version/],
+    ["another npm version", "package-and-install", ([run]) => { run.npm_version = "10.9.2"; }, /does not match the selected package checker revision and npm version/],
     ["unbound execution", "package-and-install", ([run]) => { run.qualification_target = "web-host-candidate"; }, /assigned to a different qualification target/],
     ["partial discovery", "web-host-candidate", ([run]) => { run.disposition = "partial"; }, /execution without the claimed outcome/],
     ["unrecorded client", "web-host-candidate", ([run]) => { delete run.host.client_version; }, /requires an exact chatgpt_web client observation/],
+    ["mocked host client", "web-host-candidate", ([run]) => { run.actual_host = false; }, /client observation from the actual host/],
+    ["absent host restore evidence", "web-host-candidate", ([run]) => { delete run.host_checkpoints.restore; }, /requires redacted private import, Editor commit and restore observations/],
     ["emulated Android", "android-host-candidate", ([run]) => { run.host.physical = false; }, /requires a physical Android observation/],
+    ["contradictory Android label", "android-host-candidate", ([run]) => { run.host.device = "Android SDK built for x86"; }, /requires a physical Android observation/],
+    ["unattested Android device kind", "android-host-candidate", ([run]) => { delete run.host.device_kind; }, /requires a physical Android observation/],
     ["unversioned report", "android-host-candidate", ([run]) => { run.source_report = run.source_report.replace(run.artifact_revision, "main"); }, /revision-pinned public evidence report/],
     ["invalid observation date", "web-host-candidate", ([run]) => { run.observed_on = "2026-02-30"; }, /requires a dated observation/],
-    ["same live session", "live-model-candidate", ([first, second]) => { second.trace_session = first.trace_session; }, /three independent completed loops/],
+    ["same live session in separate traces", "live-model-candidate", ([first, second], entry, manifest) => {
+      second.trace_id = "second-trace";
+      second.trace_session = first.trace_session;
+      manifest.traces.push({ id: second.trace_id, sha256: "8".repeat(64) });
+    }, /three independent completed loops/],
+    ["relabeled historical trace", "live-model-candidate", ([run], entry, manifest) => {
+      const original = manifest.executions.find(({ id }) => id === "issue27-attempt4");
+      const trace = manifest.traces.find(({ id }) => id === original.trace_id);
+      run.trace_id = "renamed-historical-trace";
+      run.trace_session = original.trace_session;
+      manifest.traces.push({ ...trace, id: run.trace_id });
+    }, /redacted trace session may belong to only one execution/],
+    ["reused private upload", "live-model-candidate", ([first, second]) => { second.upload_alias = first.upload_alias; }, /three independent completed loops/],
+    ["reused conversation", "live-model-candidate", ([first, second]) => { second.chat_alias = first.chat_alias; }, /three independent completed loops/],
+    ["non-string upload alias", "live-model-candidate", ([run]) => { run.upload_alias = [run.upload_alias]; }, /completed actual-model loop/],
+    ["noncanonical session alias", "live-model-candidate", ([run]) => { run.trace_session = "<session-01>"; }, /completed actual-model loop/],
     ["mocked model", "live-model-candidate", ([run]) => { run.actual_model = false; }, /completed actual-model loop/],
     ["changed model setting", "live-model-candidate", ([run]) => { run.model_setting = "another setting"; }, /cohort must pin the same model_setting/],
+    ["mixed live Node versions", "live-model-candidate", ([run]) => { run.node_version = "24.13.0"; }, /does not match the selected service Node version/],
     ["changed cohort browser version", "live-model-candidate", ([run]) => { run.host.client_version = "2.3.4"; }, /cohort must pin the same client and device configuration/],
     ["omitted failed trial", "live-model-candidate", ([run], entry, manifest) => {
       manifest.executions.push({ ...run, id: "synthetic-omitted", disposition: "failed", hard_failures: 1 });

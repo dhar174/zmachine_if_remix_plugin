@@ -41,6 +41,7 @@ const exactRevision = (value) => typeof value === "string" && /^[0-9a-f]{40}$/.t
 const exactDigest = (value) => typeof value === "string" && /^[0-9a-f]{64}$/.test(value);
 const nonempty = (value) => typeof value === "string" && value.trim().length > 0;
 const exactToolVersion = (value) => typeof value === "string" && /^\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?$/.test(value);
+const matchesAlias = (value, pattern) => typeof value === "string" && pattern.test(value);
 function exactDate(value) {
   if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
   const date = new Date(value + "T00:00:00Z");
@@ -65,13 +66,21 @@ for (const field of ["plugin_sha256", "service_sha256", "runtime_build", "adapte
   check(candidate[field] === null || (typeof candidate[field] === "string" && /^[0-9a-f]{64}$/.test(candidate[field])), `Invalid candidate ${field}`);
 }
 const executions = new Map();
+const traces = new Map((inventory.traces ?? []).map((trace) => [trace.id, trace]));
 if (bindsExecutions) {
+  const traceSessions = new Set();
   for (const execution of inventory.executions ?? []) {
     check(nonempty(execution.id) && !executions.has(execution.id), "Execution IDs must be unique nonempty strings");
     executions.set(execution.id, execution);
+    if (execution.trace_id) {
+      const traceDigest = traces.get(execution.trace_id)?.sha256;
+      const sessionKey = JSON.stringify([traceDigest, execution.trace_session]);
+      check(exactDigest(traceDigest) && nonempty(execution.trace_session), "Execution " + execution.id + " lacks a trace session");
+      check(!traceSessions.has(sessionKey), "A redacted trace session may belong to only one execution");
+      traceSessions.add(sessionKey);
+    }
   }
 }
-const traces = new Map((inventory.traces ?? []).map((trace) => [trace.id, trace]));
 
 function hasPinnedReport(execution) {
   if (!exactRevision(execution.artifact_revision) || !nonempty(execution.source_report)) return false;
@@ -85,10 +94,21 @@ function checkHost(execution, expectedSurface, label) {
   const host = execution.host;
   const observedClient = host && host.surface === expectedSurface &&
     hostFields.every((field) => nonempty(host[field]));
-  check(observedClient, label + " requires an exact " + expectedSurface + " client observation");
+  check(execution.actual_host === true && observedClient,
+    label + " requires an exact " + expectedSurface + " client observation from the actual host");
   if (expectedSurface === "chatgpt_android") {
-    check(host?.physical === true && /^android(?:\s|$)/i.test(host.os), label + " requires a physical Android observation");
+    const emulated = /\b(?:emulat\w*|simulat\w*|virtual device|android sdk built for)\b/i.test(host?.device);
+    check(host?.physical === true && host.device_kind === "physical" && /^android(?:\s|$)/i.test(host.os) && !emulated,
+      label + " requires a physical Android observation without an emulator identity");
   }
+}
+
+function checkHostCommitEvidence(execution, label) {
+  const checkpoints = execution.host_checkpoints;
+  check(matchesAlias(checkpoints?.private_import, /^<upload-[1-9]\d*>$/) &&
+    matchesAlias(checkpoints?.editor_commit, /^<receipt-[1-9]\d*>$/) &&
+    matchesAlias(checkpoints?.restore, /^<generation-[1-9]\d*>$/),
+  label + " requires redacted private import, Editor commit and restore observations");
 }
 
 function checkPackagedExecution(target, execution, attemptIds) {
@@ -108,14 +128,19 @@ function checkPackagedExecution(target, execution, attemptIds) {
     check(exactDigest(candidate[selected]) && execution[observed] === candidate[selected],
       label + " does not match candidate " + selected);
   }
-  check(exactToolVersion(execution.node_version), label + " requires the service Node version");
+  check(exactToolVersion(candidate.node_version) && execution.node_version === candidate.node_version,
+    label + " does not match the selected service Node version");
   if (target.id === "package-and-install") {
-    check(exactToolVersion(execution.npm_version) && exactRevision(candidate.packaging_checker_revision) &&
+    check(exactToolVersion(candidate.npm_version) && execution.npm_version === candidate.npm_version &&
+      exactRevision(candidate.packaging_checker_revision) &&
       execution.checker_revision === candidate.packaging_checker_revision,
-    label + " requires the package checker revision and observed npm version");
+    label + " does not match the selected package checker revision and npm version");
   }
   const surface = hostSurfaces.get(target.id);
-  if (surface) checkHost(execution, surface, label);
+  if (surface) {
+    checkHost(execution, surface, label);
+    if (execution.disposition === "passed") checkHostCommitEvidence(execution, label);
+  }
 
   if (target.id === "live-model-candidate") {
     check(execution.cohort_id === target.cohort_id && attemptIds.includes(execution.id),
@@ -129,7 +154,8 @@ function checkPackagedExecution(target, execution, attemptIds) {
       const trace = traces.get(execution.trace_id);
       check(execution.actual_model === true && execution.full_loop === true && exactDigest(execution.policy_sha256) &&
         Number.isInteger(execution.tool_calls) && execution.tool_calls > 0 &&
-        exactDigest(trace?.sha256) && nonempty(execution.trace_session),
+        exactDigest(trace?.sha256) && matchesAlias(execution.trace_session, /^<session-[1-9]\d*>$/) &&
+        matchesAlias(execution.chat_alias, /^<chat-[1-9]\d*>$/) && matchesAlias(execution.upload_alias, /^<upload-[1-9]\d*>$/),
       label + " requires a completed actual-model loop and tool and policy evidence in a redacted trace");
     }
   }
@@ -161,9 +187,11 @@ function checkPackagedEvidence(target) {
     target.id + " cohort must pin the same client and device configuration");
     if (target.status === "passed") {
       const completed = cohort.filter((entry) => entry.disposition === "passed");
+      // Batch redaction must use the same aliases across all trace files and reports in the cohort.
+      const independent = ["chat_alias", "upload_alias", "trace_session"]
+        .every((field) => new Set(completed.map((entry) => entry[field])).size === completed.length);
       check(completed.length >= 3 &&
-        new Set(completed.map((entry) => JSON.stringify([entry.trace_id, entry.trace_session]))).size === completed.length &&
-        cohort.every((entry) => entry.hard_failures === 0),
+        independent && cohort.every((entry) => entry.hard_failures === 0),
       target.id + " requires three independent completed loops and zero recorded hard failures");
     }
   }
