@@ -49,4 +49,18 @@ node --test --test-concurrency=1 tests/security-native-recovery.test.ts tests/na
 
 The new recovery case calls the actual native executor with a seeded fixture image. A signal aborted before recreation returned `ABORTED` with the image unchanged and no increase in Node's active `ProcessWrap` count. Starting another recreation produced one additional active process handle. Aborting that request returned `ABORTED`, preserved the image, and returned the active count to at most its prior value on the next event-loop turn. A fresh recreation then succeeded with the same image. The existing adapter and inspector cases checked native checkpoint recreation and the supported read-only projection. These observations concern the tested process handles and fixture paths. They do not establish filesystem or network isolation, a total-process memory bound, or behavior on other Node versions or platforms.
 
+## Provisional native relocation candidate check
+
+The #29 candidate `9d192f13fd2928e37a9b925e9c87be37bea15d8e` was composed with #30 source `d93761b71cf0a94fd2c30e5f290b5ab8431397b5` in a detached disposable checkout. The resulting tree was `313f1b1b0b16bfaee464c8baa1e2d8de134f7ea7`, also produced by `git merge-tree --write-tree` on those two revisions. This is a provisional cross-check of the candidate and does not add it to the #30 branch.
+
+On Windows with Node 24.13.0, a clean `npm ci` completed with zero audit findings. The following command passed five selected cases.
+
+```powershell
+node --disable-warning=ExperimentalWarning --test --test-concurrency=1 --test-name-pattern '#29|aborted native recreation|in-flight token exchanges' tests/fixture-mcp.test.ts tests/native-relocation.test.ts tests/security-native-recovery.test.ts tests/security-auth.test.ts
+```
+
+The authenticated relocation case exercised Editor approval, owner and payload checks, an existing scoped native-holder protection, interrupted publication, exact retry, and combined restore. The two relocation adapter cases exercised the seeded state and supported story, build, and input boundaries. The #30 cases checked token-exchange capacity and native recreation cancellation. These are local deterministic tests against the composed source and do not establish a live host or release result.
+
+Static review identified an unresolved identity-mapping question for protected scopes. Native inspection and the relocation request expose story-qualified object IDs, while the policy effect uses the corresponding legacy object ID and scope matching compares entity IDs literally. The exercised native-holder protection uses the legacy ID. Equivalence for an approved protection scoped to the story-qualified ID has not been established and is being reviewed under #29. See `engine/src/native/inspector.ts`, `engine/src/native/relocation.ts`, and `engine/src/policy/policy-resolver.ts`.
+
 Release qualification still needs evidence for resource isolation, CPU and memory containment, request-rate controls, malicious story and model content, the full transfer and recovery threat cases, and the complete supported release configuration. Review the native mutation boundary against the version delivered by issue #29. [Issue #29](https://github.com/dhar174/zmachine_if_remix_plugin/issues/29)
