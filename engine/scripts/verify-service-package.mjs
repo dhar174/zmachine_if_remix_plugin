@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync,
-  realpathSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { chmodSync, closeSync, copyFileSync, existsSync, fsyncSync, fstatSync, lstatSync, mkdirSync, mkdtempSync,
+  openSync, readFileSync, readdirSync, realpathSync, rmSync, unlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { basename, dirname, join, resolve } from "node:path";
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { runCompiledRestore } from "./compiled-restore-rehearsal.mjs";
 import { inventoryRuntimeNotices } from "./inventory-runtime-notices.mjs";
@@ -63,6 +63,58 @@ export function verifyRuntimeTrees(files, trees) {
   }
 }
 
+export function resolveOutputPath(input, forbiddenRoots) {
+  if (typeof input !== "string" || !input.trim()) throw new Error("Provide an output file path.");
+  const requested = resolve(input);
+  const parent = realpathSync(dirname(requested));
+  for (const rootPath of forbiddenRoots) {
+    const pathFromRoot = relative(realpathSync(rootPath), parent);
+    if (!pathFromRoot || (pathFromRoot !== ".." && !pathFromRoot.startsWith(".." + sep) && !isAbsolute(pathFromRoot))) {
+      throw new Error("Archive output must be outside all repository worktrees.");
+    }
+  }
+  const target = join(parent, basename(requested));
+  try {
+    lstatSync(target);
+    throw new Error("Archive output already exists.");
+  } catch (error) {
+    if (error.code !== "ENOENT") throw error;
+  }
+  return target;
+}
+
+export function writeArchiveExclusive(target, bytes) {
+  const descriptor = openSync(target, "wx", 0o600);
+  let identity;
+  let closed = false;
+  try {
+    identity = fstatSync(descriptor);
+    writeFileSync(descriptor, bytes);
+    fsyncSync(descriptor);
+    closeSync(descriptor);
+    closed = true;
+    const onDisk = lstatSync(target);
+    assert.ok(onDisk.isFile() && onDisk.dev === identity.dev && onDisk.ino === identity.ino, "Output file was replaced.");
+    const saved = readFileSync(target);
+    assert.ok(saved.equals(bytes), "Retained archive differs from the verified bytes.");
+    return sha256(saved);
+  } catch (error) {
+    const failures = [error];
+    if (!closed) {
+      try { closeSync(descriptor); } catch (closeError) { failures.push(closeError); }
+    }
+    try {
+      const current = lstatSync(target);
+      if (current.isFile() && (!identity || (current.dev === identity.dev && current.ino === identity.ino))) unlinkSync(target);
+      else failures.push(new Error("Output changed during cleanup; it was left in place."));
+    } catch (cleanupError) {
+      if (cleanupError.code !== "ENOENT") failures.push(cleanupError);
+    }
+    if (failures.length > 1) throw new AggregateError(failures, "Archive retention failed.");
+    throw error;
+  }
+}
+
 function command(program, args, options = {}) {
   const result = spawnSync(program, args, { cwd: options.cwd ?? root, env: options.env ?? process.env,
     encoding: "utf8", maxBuffer: 16 * 1024 * 1024, windowsHide: true });
@@ -111,10 +163,15 @@ function verifyNoticeBaseline(actual, baseline) {
 
 async function main() {
   const revision = process.argv[2];
-  if (process.argv.length !== 3 || !/^[a-f0-9]{40}$/u.test(revision ?? "")) {
-    throw new Error("Provide one full lowercase source commit.");
+  const hasOutput = process.argv.length === 5 && process.argv[3] === "--output";
+  if ((process.argv.length !== 3 && !hasOutput) || !/^[a-f0-9]{40}$/u.test(revision ?? "")) {
+    throw new Error("Provide one full lowercase source commit and optional --output <new-path>.");
   }
   assert.equal(command("git", ["rev-parse", "--verify", `${revision}^{commit}`]).trim(), revision);
+  const worktrees = command("git", ["worktree", "list", "--porcelain"]).split(/\r?\n/u)
+    .filter((line) => line.startsWith("worktree ")).map((line) => line.slice("worktree ".length));
+  if (!worktrees.length) throw new Error("Repository worktrees could not be resolved.");
+  const outputPath = hasOutput ? resolveOutputPath(process.argv[4], worktrees) : undefined;
   const manifestBytes = readFileSync(manifestPath);
   const manifest = JSON.parse(manifestBytes.toString("utf8"));
   assert.equal(manifest.format, "zirp-service-package-v1");
@@ -134,6 +191,7 @@ async function main() {
     throw new Error("Unexpected disposable package path.");
   }
   let summary;
+  let verifiedArchive;
   try {
     const userConfig = join(scratch, "empty-user.npmrc");
     const globalConfig = join(scratch, "empty-global.npmrc");
@@ -218,6 +276,7 @@ async function main() {
     assert.deepEqual({ source_revision: revision, ...inventoryRuntimeNotices(installedEngine) }, buildInventory);
     assert.deepEqual(verifyPackageFiles(installed, { allowInstalledDependencies: true }), files);
     const compiledRestore = await runCompiledRestore(installed, scratch, undefined, { nativeRelocation: true });
+    verifiedArchive = first;
     summary = { source_revision: revision, format: manifest.format, profile: manifest.profile,
       node: process.version, npm: npmVersion, platform: process.platform, arch: process.arch, git: gitVersion, tar: tarVersion,
       archive_sha256: sha256(first), archive_bytes: first.length, files: files.files.length + 1,
@@ -229,6 +288,11 @@ async function main() {
   }
   if (existsSync(scratch)) throw new Error("Disposable service package stage remains.");
   summary.temporary_stage_removed = true;
+  summary.archive_retained = Boolean(outputPath);
+  if (outputPath) {
+    assert.equal(writeArchiveExclusive(outputPath, verifiedArchive), summary.archive_sha256);
+    summary.retained_archive_sha256 = summary.archive_sha256;
+  }
   console.log(JSON.stringify(summary, null, 2));
 }
 

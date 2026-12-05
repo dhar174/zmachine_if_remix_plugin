@@ -1,13 +1,13 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmdirSync, rmSync,
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmdirSync, rmSync,
   unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, delimiter, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { test } from "node:test";
-import { verifyPackageFiles, verifyRuntimeTrees } from "./verify-service-package.mjs";
+import { resolveOutputPath, verifyPackageFiles, verifyRuntimeTrees, writeArchiveExclusive } from "./verify-service-package.mjs";
 
 function fixture() {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "zirp-32-package-test-")));
@@ -68,6 +68,22 @@ test("runtime source trees reject unexpected non-code files", () => {
   assert.throws(() => verifyRuntimeTrees([], ["vendor"]), /empty runtime tree/u);
 });
 
+test("retained archives stay outside the checkout and never replace an existing file", () => {
+  const { root } = fixture();
+  const checkout = fileURLToPath(new URL("../../", import.meta.url));
+  const target = join(root, "preview.tar");
+  const bytes = Buffer.from("verified archive");
+  try {
+    assert.equal(resolveOutputPath(target, [checkout]), target);
+    assert.throws(() => resolveOutputPath(join(checkout, "preview.tar"), [checkout]), /outside all repository/u);
+    assert.equal(writeArchiveExclusive(target, bytes), createHash("sha256").update(bytes).digest("hex"));
+    assert.deepEqual(readFileSync(target), bytes);
+    assert.throws(() => resolveOutputPath(target, [checkout]), /already exists/u);
+    assert.throws(() => writeArchiveExclusive(target, Buffer.from("different")), { code: "EEXIST" });
+    assert.deepEqual(readFileSync(target), bytes);
+  } finally { clean(root); }
+});
+
 test("a failed offline install removes the disposable package stage", () => {
   const root = fileURLToPath(new URL("../../", import.meta.url));
   const script = fileURLToPath(new URL("./verify-service-package.mjs", import.meta.url));
@@ -80,11 +96,12 @@ test("a failed offline install removes the disposable package stage", () => {
   mkdirSync(bin);
   const windows = process.platform === "win32";
   const fakeNpm = join(bin, windows ? "npm.cmd" : "npm");
-  writeFileSync(fakeNpm, windows ? "@echo off\r\necho intentional-offline-failure 1>&2\r\nexit /b 17\r\n"
-    : "#!/bin/sh\necho intentional-offline-failure >&2\nexit 17\n");
+  writeFileSync(fakeNpm, windows ? "@echo off\r\nif \"%1\"==\"--version\" (echo 11.12.1& exit /b 0)\r\necho intentional-offline-failure 1>&2\r\nexit /b 17\r\n"
+    : "#!/bin/sh\nif [ \"$1\" = \"--version\" ]; then echo 11.12.1; exit 0; fi\necho intentional-offline-failure >&2\nexit 17\n");
   if (!windows) chmodSync(fakeNpm, 0o755);
   try {
-    const child = spawnSync(process.execPath, [script, head.stdout.trim()], { cwd: root, encoding: "utf8", timeout: 30_000,
+    const child = spawnSync(process.execPath, [script, head.stdout.trim(), "--output", join(sandbox, "preview.tar")], {
+      cwd: root, encoding: "utf8", timeout: 30_000,
       env: { ...process.env, PATH: bin + delimiter + process.env.PATH, TEMP: sandbox, TMP: sandbox, TMPDIR: sandbox } });
     assert.ifError(child.error);
     assert.equal(child.status, 1, child.stdout + child.stderr);
