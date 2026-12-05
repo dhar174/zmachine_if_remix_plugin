@@ -12,6 +12,7 @@ import { inventoryRuntimeNotices } from "./inventory-runtime-notices.mjs";
 const root = fileURLToPath(new URL("../../", import.meta.url));
 const manifestPath = join(root, "engine/package/service-package.v1.json");
 const baselinePath = join(root, "docs/evidence/issue-32-runtime-notices-f3e91bd.json");
+const dependencyBaselinePath = join(root, "engine/package/service-runtime-dependencies.v1.json");
 const sha256 = (bytes) => createHash("sha256").update(bytes).digest("hex");
 const timestamp = new Date("2000-01-01T00:00:00.000Z");
 
@@ -73,6 +74,15 @@ export function resolveOutputPath(input, forbiddenRoots) {
       throw new Error("Archive output must be outside all repository worktrees.");
     }
   }
+  for (let ancestor = parent;; ancestor = dirname(ancestor)) {
+    try {
+      lstatSync(join(ancestor, ".git"));
+      throw new Error("Archive output must be outside Git checkouts.");
+    } catch (error) {
+      if (error.code !== "ENOENT") throw error;
+    }
+    if (dirname(ancestor) === ancestor) break;
+  }
   const target = join(parent, basename(requested));
   try {
     lstatSync(target);
@@ -81,6 +91,45 @@ export function resolveOutputPath(input, forbiddenRoots) {
     if (error.code !== "ENOENT") throw error;
   }
   return target;
+}
+
+export function verifyProductionLockIdentities(lock, baseline) {
+  assert.equal(baseline.format, "zirp-service-dependencies-v1");
+  if (!lock.packages || typeof lock.packages !== "object") throw new Error("Production lock entries are missing.");
+  const entries = Object.entries(lock.packages).filter(([path, entry]) => path.startsWith("node_modules/") && !entry.dev)
+    .map(([path, entry]) => {
+      relativePath(path);
+      if (![entry.version, entry.resolved, entry.integrity].every((value) => typeof value === "string" && value.length > 0)) {
+        throw new Error("A production lock identity is incomplete: " + path);
+      }
+      return { path, version: entry.version, resolved: entry.resolved, integrity: entry.integrity };
+    }).sort((a, b) => a.path.localeCompare(b.path, "en"));
+  assert.deepEqual(entries, baseline.packages, "Production lock identities differ from the observed baseline.");
+}
+
+export function verifyLocalCompiler(engine) {
+  const sourceManifest = JSON.parse(readFileSync(join(engine, "package.json"), "utf8"));
+  const lock = JSON.parse(readFileSync(join(engine, "package-lock.json"), "utf8"));
+  const locked = lock.packages?.["node_modules/typescript"];
+  if (!locked || locked.dev !== true || typeof locked.version !== "string" ||
+      sourceManifest.devDependencies?.typescript !== locked.version) {
+    throw new Error("The TypeScript compiler is not pinned in the source lockfile.");
+  }
+  assert.equal(sourceManifest.scripts?.build, "tsc -p tsconfig.build.json", "Unsupported source build command.");
+  const packagePath = join(engine, "node_modules/typescript/package.json");
+  const cliPath = join(engine, "node_modules/typescript/bin/tsc");
+  if (!existsSync(packagePath) || !existsSync(cliPath)) throw new Error("The locked local TypeScript compiler is missing.");
+  const installed = JSON.parse(readFileSync(packagePath, "utf8"));
+  assert.equal(installed.name, "typescript", "Local compiler package name differs.");
+  assert.equal(installed.version, locked.version, "Local compiler version differs from the lockfile.");
+  if (!statSync(cliPath).isFile()) throw new Error("The local TypeScript CLI is not a file.");
+  const modules = realpathSync(join(engine, "node_modules"));
+  const compiler = realpathSync(cliPath);
+  const pathFromModules = relative(modules, compiler);
+  if (!pathFromModules || pathFromModules === ".." || pathFromModules.startsWith(".." + sep) || isAbsolute(pathFromModules)) {
+    throw new Error("The local compiler resolves outside the installation.");
+  }
+  return { path: compiler, version: locked.version };
 }
 
 export function writeArchiveExclusive(target, bytes) {
@@ -147,6 +196,14 @@ function sourceFiles(revision, paths) {
   return files;
 }
 
+export function hasTrackedRootLicense(treeEntry) {
+  if (!treeEntry) return false;
+  if (!/^(?:100644|100755) blob [a-f0-9]{40}\tLICENSE\0$/u.test(treeEntry)) {
+    throw new Error("The source LICENSE must be one tracked regular file.");
+  }
+  return true;
+}
+
 function npmCommand(args, cwd, env, foreground = true) {
   if (env.ZIRP_PACKAGE_NPM_CLI) {
     const cli = realpathSync(env.ZIRP_PACKAGE_NPM_CLI);
@@ -190,12 +247,21 @@ async function main() {
   assert.ok([24, 26].includes(Number(process.versions.node.split(".")[0])), "Unsupported Node major version.");
   for (const path of [...manifest.source_paths, ...manifest.runtime_paths, manifest.compiled_directory,
     ...manifest.javascript_only_trees, manifest.entrypoint, manifest.notice_inventory]) relativePath(path);
-  const source = sourceFiles(revision, manifest.source_paths);
-  const runtime = sourceFiles(revision, manifest.runtime_paths);
+  const licenseEntry = command("git", ["ls-tree", "-z", "--full-tree", revision, "--", "LICENSE"]);
+  const licensePaths = hasTrackedRootLicense(licenseEntry) ? ["LICENSE"] : [];
+  const sourcePaths = [...manifest.source_paths, ...licensePaths];
+  const runtimePaths = [...manifest.runtime_paths, ...licensePaths];
+  const source = sourceFiles(revision, sourcePaths);
+  const runtime = sourceFiles(revision, runtimePaths);
   assert.ok(runtime.every((path) => source.includes(path)), "Runtime files must come from the selected source paths.");
   assert.ok(manifest.javascript_only_trees.every((tree) => manifest.runtime_paths.includes(tree)));
   verifyRuntimeTrees(runtime, manifest.javascript_only_trees);
   const baseline = JSON.parse(readFileSync(baselinePath, "utf8"));
+  const dependencyBaseline = JSON.parse(readFileSync(dependencyBaselinePath, "utf8"));
+  assert.equal(dependencyBaseline.source_revision, baseline.source_revision);
+  assert.equal(dependencyBaseline.lockfile_sha256, baseline.lockfile_sha256);
+  const sourceLock = JSON.parse(command("git", ["show", `${revision}:engine/package-lock.json`]));
+  verifyProductionLockIdentities(sourceLock, dependencyBaseline);
   const scratch = realpathSync(mkdtempSync(join(tmpdir(), "zirp-32-service-package-")));
   if (dirname(scratch) !== realpathSync(tmpdir()) || !basename(scratch).startsWith("zirp-32-service-package-")) {
     throw new Error("Unexpected disposable package path.");
@@ -213,9 +279,10 @@ async function main() {
     const gitVersion = command("git", ["--version"]).trim();
     const tarVersion = command("tar", ["--version"]).trim();
     const archive = join(scratch, "source.tar");
-    command("git", ["archive", "--format=tar", `--output=${archive}`, revision, ...manifest.source_paths]);
+    command("git", ["archive", "--format=tar", `--output=${archive}`, revision, ...sourcePaths]);
     const archives = [];
     let buildInventory;
+    let compilerVersion;
     for (let index = 1; index <= 2; index++) {
       const build = join(scratch, "build-" + index);
       const output = join(scratch, "package-" + index);
@@ -227,8 +294,11 @@ async function main() {
       const sourceManifest = JSON.parse(readFileSync(join(engine, "package.json"), "utf8"));
       assert.equal(sourceManifest.engines.node, manifest.node, "Source Node range differs from the package manifest.");
       assert.equal(sourceManifest.packageManager, "npm@" + manifest.npm, "Source npm pin differs from the package manifest.");
-      npmCommand(["ci", "--offline", "--ignore-scripts", "--no-audit", "--no-fund"], engine, env);
-      npmCommand(["run", "build", "--ignore-scripts"], engine, env);
+      npmCommand(["ci", "--offline", "--include=dev", "--ignore-scripts", "--no-audit", "--no-fund"], engine, env);
+      const compiler = verifyLocalCompiler(engine);
+      if (compilerVersion) assert.equal(compiler.version, compilerVersion);
+      compilerVersion = compiler.version;
+      command(process.execPath, [compiler.path, "-p", "tsconfig.build.json"], { cwd: engine, env, foreground: true });
       npmCommand(["ci", "--offline", "--omit=dev", "--ignore-scripts", "--no-audit", "--no-fund"], engine, env);
       npmCommand(["ls", "--offline", "--omit=dev", "--all", "--json"], engine, env, false);
       const inventory = { source_revision: revision, ...inventoryRuntimeNotices(engine) };
@@ -292,6 +362,7 @@ async function main() {
       platform: process.platform, arch: process.arch, git: gitVersion, tar: tarVersion,
       archive_sha256: sha256(first), archive_bytes: first.length, files: files.files.length + 1,
       manifest_sha256: sha256(manifestBytes), lockfile_sha256: buildInventory.lockfile_sha256,
+      typescript_version: compilerVersion, production_lock_identities: "passed",
       production_packages: buildInventory.installed_package_count, independent_archives_identical: true,
       extracted_inventory_verified: true, offline_clean_install: "passed", compiled_restore: compiledRestore };
   } finally {
