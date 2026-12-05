@@ -2223,6 +2223,32 @@
             "This is a sequential retry of one synthetic fixture amendment, not every concurrency or native recovery case.",
             "The corrected preview and release candidate require their own review and qualification."
           ]
+        },
+        {
+          "evidence_id": "A25-issue32-local-package-preview",
+          "layer": "native_adapter",
+          "disposition": "partial",
+          "tested_revision": "fd36a797376c8993fed693bd1c1eb699ab58662d",
+          "artifact_revision": null,
+          "artifact": "docs/evidence/acceptance-revision-followup-2026-12-05.md#local-hardened-service-package-preview",
+          "source_artifact": "https://github.com/dhar174/zmachine_if_remix_plugin/blob/11f278694a53c13088c5637aa29ba608047553b3/docs/evidence/release-readiness.md",
+          "source_artifact_revision": "11f278694a53c13088c5637aa29ba608047553b3",
+          "procedure": "Use the service package checker at the recorded checker revision with the full preview source commit and the prerequisites in the linked report.",
+          "fixture_sha256": "96c80b804d4400ed1cf4f9e383727c4d7a0f2925e1eac4e6bbe15bd455190c2b",
+          "policy_sha256": null,
+          "runtime_revision": null,
+          "adapter_revision": "dcd0848a105798679f43c542a8402ea4df28cd1b7ced4aea843f2251430b4e49",
+          "model": null,
+          "skill_release": null,
+          "execution_ids": [
+            "issue32-preview-node24",
+            "issue32-preview-node26"
+          ],
+          "result": "The locally staged compiled service replayed the browser-approved native relocation receipt.",
+          "limitations": [
+            "The replay was local to the fixture package and test identity provider.",
+            "This preliminary package is not a selected or qualified release candidate."
+          ]
         }
       ],
       "fixture_sha256": null,
@@ -2905,6 +2931,32 @@
           "limitations": [
             "The result covers the registered fixture images and selected continuation boundary.",
             "This is a provisional deterministic composition, not final review, packaging, or host/device qualification."
+          ]
+        },
+        {
+          "evidence_id": "A31-issue32-local-package-preview",
+          "layer": "native_adapter",
+          "disposition": "partial",
+          "tested_revision": "fd36a797376c8993fed693bd1c1eb699ab58662d",
+          "artifact_revision": null,
+          "artifact": "docs/evidence/acceptance-revision-followup-2026-12-05.md#local-hardened-service-package-preview",
+          "source_artifact": "https://github.com/dhar174/zmachine_if_remix_plugin/blob/11f278694a53c13088c5637aa29ba608047553b3/docs/evidence/release-readiness.md",
+          "source_artifact_revision": "11f278694a53c13088c5637aa29ba608047553b3",
+          "procedure": "Use the service package checker at the recorded checker revision with the full preview source commit and the prerequisites in the linked report.",
+          "fixture_sha256": "96c80b804d4400ed1cf4f9e383727c4d7a0f2925e1eac4e6bbe15bd455190c2b",
+          "policy_sha256": null,
+          "runtime_revision": null,
+          "adapter_revision": "dcd0848a105798679f43c542a8402ea4df28cd1b7ced4aea843f2251430b4e49",
+          "model": null,
+          "skill_release": null,
+          "execution_ids": [
+            "issue32-preview-node24",
+            "issue32-preview-node26"
+          ],
+          "result": "The installed compiled service completed the pre-edit combined restore and a separate native character-prompt restore and continuation.",
+          "limitations": [
+            "The result is limited to the disposable Windows x64 package rehearsals.",
+            "This preliminary package is not a selected or qualified release candidate."
           ]
         }
       ],
@@ -4003,6 +4055,32 @@
             "This is compiled local test evidence and does not represent an actual chatbot session.",
             "The staged source precedes the final hardened candidate and host/device qualification."
           ]
+        },
+        {
+          "evidence_id": "A39-issue32-local-package-preview",
+          "layer": "native_adapter",
+          "disposition": "partial",
+          "tested_revision": "fd36a797376c8993fed693bd1c1eb699ab58662d",
+          "artifact_revision": null,
+          "artifact": "docs/evidence/acceptance-revision-followup-2026-12-05.md#local-hardened-service-package-preview",
+          "source_artifact": "https://github.com/dhar174/zmachine_if_remix_plugin/blob/11f278694a53c13088c5637aa29ba608047553b3/docs/evidence/release-readiness.md",
+          "source_artifact_revision": "11f278694a53c13088c5637aa29ba608047553b3",
+          "procedure": "Use the service package checker at the recorded checker revision with the full preview source commit and the prerequisites in the linked report.",
+          "fixture_sha256": "96c80b804d4400ed1cf4f9e383727c4d7a0f2925e1eac4e6bbe15bd455190c2b",
+          "policy_sha256": null,
+          "runtime_revision": null,
+          "adapter_revision": "dcd0848a105798679f43c542a8402ea4df28cd1b7ced4aea843f2251430b4e49",
+          "model": null,
+          "skill_release": null,
+          "execution_ids": [
+            "issue32-preview-node24",
+            "issue32-preview-node26"
+          ],
+          "result": "The compiled service exposed its catalog and completed authenticated local browser approval, native edit and restore flows.",
+          "limitations": [
+            "This is a loopback test with test identities; it is not an actual ChatGPT or physical-device trial.",
+            "This preliminary package is not a selected or qualified release candidate."
+          ]
         }
       ],
       "fixture_sha256": null,
@@ -4961,6 +5039,58 @@
       },
       "focused_tests_passed": 1,
       "source_report": "https://github.com/dhar174/zmachine_if_remix_plugin/blob/fd36a797376c8993fed693bd1c1eb699ab58662d/docs/security/threat-model.md"
+    },
+    {
+      "id": "issue32-preview-node24",
+      "tested_revision": "fd36a797376c8993fed693bd1c1eb699ab58662d",
+      "checker_revision": "9dddef584e5e937b376e5c3c300df09bd63f9650",
+      "artifact_revision": "11f278694a53c13088c5637aa29ba608047553b3",
+      "disposition": "passed",
+      "fixture_sha256": "96c80b804d4400ed1cf4f9e383727c4d7a0f2925e1eac4e6bbe15bd455190c2b",
+      "policy_sha256": null,
+      "runtime_revision": null,
+      "adapter_revision": "dcd0848a105798679f43c542a8402ea4df28cd1b7ced4aea843f2251430b4e49",
+      "model": null,
+      "skill_release": null,
+      "environment": {
+        "os": "Windows x64",
+        "node": "24.13.0",
+        "npm": "11.12.1"
+      },
+      "archives_built": 2,
+      "archive_entries": 82,
+      "archive_bytes": 1026048,
+      "service_archive_sha256": "06dd9e8980effcd797f1ee8af7b24f5b84c7fc193e7ca6c7591178c779a7e69b",
+      "manifest_sha256": "f7b7cd672ae8df4ac1e251278cd4904f39fc6283c7149e155efe7af91ca48199",
+      "lockfile_sha256": "8f1b4412f263522b80c7ca390518c29b037fae2e73ff72ad83d7880353420ec0",
+      "checker_tests_passed": 7,
+      "source_report": "https://github.com/dhar174/zmachine_if_remix_plugin/blob/11f278694a53c13088c5637aa29ba608047553b3/docs/evidence/release-readiness.md"
+    },
+    {
+      "id": "issue32-preview-node26",
+      "tested_revision": "fd36a797376c8993fed693bd1c1eb699ab58662d",
+      "checker_revision": "9dddef584e5e937b376e5c3c300df09bd63f9650",
+      "artifact_revision": "11f278694a53c13088c5637aa29ba608047553b3",
+      "disposition": "passed",
+      "fixture_sha256": "96c80b804d4400ed1cf4f9e383727c4d7a0f2925e1eac4e6bbe15bd455190c2b",
+      "policy_sha256": null,
+      "runtime_revision": null,
+      "adapter_revision": "dcd0848a105798679f43c542a8402ea4df28cd1b7ced4aea843f2251430b4e49",
+      "model": null,
+      "skill_release": null,
+      "environment": {
+        "os": "Windows x64",
+        "node": "26.0.0",
+        "npm": "11.12.1"
+      },
+      "archives_built": 2,
+      "archive_entries": 82,
+      "archive_bytes": 1026048,
+      "service_archive_sha256": "06dd9e8980effcd797f1ee8af7b24f5b84c7fc193e7ca6c7591178c779a7e69b",
+      "manifest_sha256": "f7b7cd672ae8df4ac1e251278cd4904f39fc6283c7149e155efe7af91ca48199",
+      "lockfile_sha256": "8f1b4412f263522b80c7ca390518c29b037fae2e73ff72ad83d7880353420ec0",
+      "checker_tests_passed": 7,
+      "source_report": "https://github.com/dhar174/zmachine_if_remix_plugin/blob/11f278694a53c13088c5637aa29ba608047553b3/docs/evidence/release-readiness.md"
     }
   ],
   "issue27": {
@@ -5153,7 +5283,6 @@
     }
   },
   "issue32": {
-    "draft_head": "8916d41d980306abbfe00db1e4e01a178c22a1a7",
     "staged_source_revision": "03a1e21ab8e5cddcfd96fd818110e60ee78a9b22",
     "checker_revision": "a366ff2e37d632fb7abc46533049c6936ad9b5e2",
     "scanner_revision": "b71f98da24e8a8d06a6d37923b431e8479ce5206",
@@ -5168,6 +5297,24 @@
       "revision": "8916d41d980306abbfe00db1e4e01a178c22a1a7",
       "passed": 15,
       "total": 15
-    }
+    },
+    "local_package_preview": {
+      "tested_revision": "fd36a797376c8993fed693bd1c1eb699ab58662d",
+      "checker_revision": "9dddef584e5e937b376e5c3c300df09bd63f9650",
+      "report_revision": "11f278694a53c13088c5637aa29ba608047553b3",
+      "service_archive_sha256": "06dd9e8980effcd797f1ee8af7b24f5b84c7fc193e7ca6c7591178c779a7e69b",
+      "manifest_sha256": "f7b7cd672ae8df4ac1e251278cd4904f39fc6283c7149e155efe7af91ca48199",
+      "lockfile_sha256": "8f1b4412f263522b80c7ca390518c29b037fae2e73ff72ad83d7880353420ec0",
+      "files": 82,
+      "bytes": 1026048,
+      "windows_node_versions": [
+        "24.13.0",
+        "26.0.0"
+      ],
+      "archives_per_run": 2,
+      "disposition": "provisional local preview; no host or release qualification"
+    },
+    "initial_draft_head": "8916d41d980306abbfe00db1e4e01a178c22a1a7",
+    "latest_report_head": "11f278694a53c13088c5637aa29ba608047553b3"
   }
 }
