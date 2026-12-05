@@ -83,7 +83,8 @@ For a rollback, stop the current coordinator and preserve its current database s
 | Startup reports a configuration or database error | Check the strict field names, paths, loopback origin, configured public keys, profile and transfer-key requirements. Preserve an existing database before investigating. |
 | Browser reports `BROWSER_AUTH_REQUIRED` | Sign in to the separately authenticated browser route and reopen the current control page. A chat approval does not create a browser grant. |
 | Approval target is unavailable or `STALE_REVISION` appears | Refresh the current session and head, confirm the intended operation, and prepare a fresh review. A preview may have expired, belonged to a different scope, or been invalidated by a change or restore. |
-| A response is interrupted or `ABORTED` | Retry the exact request and arguments to recover a committed result or obtain the appropriate next response. Avoid a new request ID until the prior outcome is understood. |
+| The response is interrupted or reports `ABORTED` with `retry: same_request` | Retry the exact request ID and arguments to recover any committed receipt or retry the same candidate. |
+| `ABORTED` reports `retry: none` and says the candidate was cancelled | Refresh the session head and prepare a fresh request if the player still wants the action. |
 | Restore returns `VALIDATION_FAILED` or `CAPABILITY_MISSING` | Preserve the store and recorded metadata. Check story, runtime, adapter, checkpoint format, pending input, and saved history compatibility. |
 | MCP returns `QUERY_NOT_SUPPORTED` or `REQUEST_LIMIT` | Use `/mcp` without query parameters and respect the service request bound. |
 | Native worker or interpreter result is unexpected | Retain the exact revision, fixture digest, request and receipt privately. Compare against the bounded fixture evidence before retrying. |
