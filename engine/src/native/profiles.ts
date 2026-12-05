@@ -63,10 +63,15 @@ export function nativeReceiptMatches(previous: TurnImage | undefined, image: Tur
         canonicalJson(receipt.narration_facts) === canonicalJson(observed.value.facts) &&
         canonicalJson([...events]) === canonicalJson(observed.value.events);
     }
-    if (story === nativeStory && !nativeInventoryTransitionConsistent(before.data.checkpoint, after.data.checkpoint)) return false;
-    const observed = story === heidiStory
-      ? observeHeidiReceipt(heidiView(before.data.checkpoint), heidiView(after.data.checkpoint))
-      : observeFixtureReceipt(checkpointView(before.data.checkpoint), checkpointView(after.data.checkpoint));
+    let observed;
+    if (story === heidiStory) {
+      observed = observeHeidiReceipt(heidiView(before.data.checkpoint), heidiView(after.data.checkpoint));
+    } else {
+      const prior = checkpointView(before.data.checkpoint);
+      const currentView = checkpointView(after.data.checkpoint);
+      if (prior.holder !== currentView.holder && !nativeInventoryTransitionConsistent(before.data.checkpoint, after.data.checkpoint)) return false;
+      observed = observeFixtureReceipt(prior, currentView);
+    }
     return observed !== undefined && nativeElapsed === observed.time_cost && receipt.time_cost === observed.time_cost &&
       receipt.in_fiction_result === observed.outcome && canonicalJson(receipt.native_output) === canonicalJson(observed.output) &&
       canonicalJson([...events]) === canonicalJson(observed.events);
