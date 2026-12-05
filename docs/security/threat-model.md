@@ -41,4 +41,12 @@ node --test --test-name-pattern 'combined restore process death at before_checkp
 
 An earlier broad `npm test` run began against an uncommitted working tree based on `440bce18258d5bf788e2aa46e46e4299b5435136`. A type-only source edit and a test assertion were made before the run finished, so it did not test a stable revision. It reported 155 passes and one failure. The `before_checkpoint (native-z5)` case failed while reading a missing receipt from its setup move at `tests/fixture-mcp.test.ts:2096`, before the intended process interruption. The setup result did not include a captured status, so its cause is unverified. The isolated rerun above passed on the committed source. A complete suite on a stable final revision remains to be established.
 
+After merging main at `9c4906d2f40ee05015234101c1a908ae0a825fc6`, the following focused test ran on Windows with Node 24.13.0 against `c2ea10c82299a3c7dd0f1fbe52edbbc6e95d5539`. All seven cases passed.
+
+```powershell
+node --test --test-concurrency=1 tests/security-native-recovery.test.ts tests/native-adapter.test.ts tests/native-inspector.test.ts
+```
+
+The new recovery case calls the actual native executor with a seeded fixture image. A signal aborted before recreation returned `ABORTED` with the image unchanged and no increase in Node's active `ProcessWrap` count. Starting another recreation produced one additional active process handle. Aborting that request returned `ABORTED`, preserved the image, and returned the active count to at most its prior value on the next event-loop turn. A fresh recreation then succeeded with the same image. The existing adapter and inspector cases checked native checkpoint recreation and the supported read-only projection. These observations concern the tested process handles and fixture paths. They do not establish filesystem or network isolation, a total-process memory bound, or behavior on other Node versions or platforms.
+
 Release qualification still needs evidence for resource isolation, CPU and memory containment, request-rate controls, malicious story and model content, the full transfer and recovery threat cases, and the complete supported release configuration. Review the native mutation boundary against the version delivered by issue #29. [Issue #29](https://github.com/dhar174/zmachine_if_remix_plugin/issues/29)
