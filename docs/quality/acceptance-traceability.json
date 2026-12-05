@@ -986,7 +986,7 @@
           "artifact": "docs/evidence/acceptance-report.md#separated-worker-release-gaps",
           "source_artifact": "https://github.com/dhar174/zmachine_if_remix_plugin/blob/ea1efce526ae32f1912d60f9c842a003dca114c6/docs/evidence/issue-101-worker-termination-rehearsal.md#run-the-two-termination-tests",
           "source_artifact_revision": "ea1efce526ae32f1912d60f9c842a003dca114c6",
-          "procedure": "Run both modes of the pinned separated-worker termination rehearsal and verify the typed outcome, unchanged store, retry, and receipt replay.",
+          "procedure": "Run both modes of the pinned separated-worker termination rehearsal and verify the typed outcome, unchanged inspected persisted state, retry, and receipt replay.",
           "fixture_sha256": "96c80b804d4400ed1cf4f9e383727c4d7a0f2925e1eac4e6bbe15bd455190c2b",
           "policy_sha256": null,
           "runtime_revision": "6ac63e6b61144d4353a168df16c4ad5c22526f88",
@@ -996,7 +996,7 @@
           "execution_ids": [
             "issue101-separated-worker-typed-termination"
           ],
-          "result": "The isolated worker parent observed signal SIGKILL with no exit code under the one-second CPU limit. The coordinator returned ABORTED with same_request. A normal 137 exit returned CAPABILITY_MISSING with none. Both preserved the published state.",
+          "result": "The isolated worker parent observed signal SIGKILL with no exit code under the one-second CPU limit. The coordinator returned ABORTED with same_request. A normal 137 exit returned CAPABILITY_MISSING with none. The inspected persisted state stayed unchanged in both cases.",
           "limitations": [
             "Local test harness and one seeded native action. Production supervision, loss of the outcome frame, and actual host behavior remain outside this recorded execution."
           ]
@@ -2307,7 +2307,7 @@
           "artifact": "docs/evidence/acceptance-report.md#separated-worker-release-gaps",
           "source_artifact": "https://github.com/dhar174/zmachine_if_remix_plugin/blob/ea1efce526ae32f1912d60f9c842a003dca114c6/docs/evidence/issue-101-worker-termination-rehearsal.md#run-the-two-termination-tests",
           "source_artifact_revision": "ea1efce526ae32f1912d60f9c842a003dca114c6",
-          "procedure": "Run both modes of the pinned separated-worker termination rehearsal and verify the typed outcome, unchanged store, retry, and receipt replay.",
+          "procedure": "Run both modes of the pinned separated-worker termination rehearsal and verify the typed outcome, unchanged inspected persisted state, retry, and receipt replay.",
           "fixture_sha256": "96c80b804d4400ed1cf4f9e383727c4d7a0f2925e1eac4e6bbe15bd455190c2b",
           "policy_sha256": null,
           "runtime_revision": "6ac63e6b61144d4353a168df16c4ad5c22526f88",
@@ -5436,7 +5436,12 @@
           "reproduction_fault_ms": 413
         }
       ],
-      "published_state_unchanged_after_failure": true,
+      "inspected_persisted_fields_unchanged_after_failure": [
+        "head checkpoint reference",
+        "checkpoint IDs, digests, and publication flags",
+        "request receipt and claim",
+        "event count"
+      ],
       "identical_retry_and_replay": "passed",
       "all_disposable_containers_and_test_images_removed": true,
       "source_report": "https://github.com/dhar174/zmachine_if_remix_plugin/blob/ea1efce526ae32f1912d60f9c842a003dca114c6/docs/evidence/issue-101-worker-termination-rehearsal.md#run-the-two-termination-tests"
