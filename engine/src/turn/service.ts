@@ -9,12 +9,13 @@ import { activeRules, buildRetrieval, FixtureContextIndex, publicReference, rece
 import { checkNarration, groundedReceipt } from "../fixture/narration.ts";
 import { contextLimits } from "../fixture/read-contracts.ts";
 import { pedestalOperation, pedestalPolicy } from "../fixture/pedestal-actions.ts";
-import type { ContextMemory, FactSelection, inspectionQuery, NarrationCheck } from "../fixture/read-contracts.ts";
+import type { ContextMemory, FactSelection, inspectionQuery, NarrationCheck, NativeInspection } from "../fixture/read-contracts.ts";
 import { OfferAccept } from "../world/rule-contracts.ts";
 import { offerEligible } from "../world/rule-state.ts";
 import { activeFact } from "../world/model.ts";
 import { heidiStory, isNativeStory, nativePayload, nativeStory, validateStoryBytes } from "../native/checkpoint.ts";
 import { createNativeFixtureExecutor, nativeContext, openNativeFixture } from "../native/executor.ts";
+import { inspectFixtureObjects, lookupFixtureCapability } from "../native/inspector.ts";
 import { coveredInput } from "../native/profiles.ts";
 import { compileDirective, selectDirectiveSubset } from "../policy/directive-compiler.ts";
 import type { CompilationProposal, ModelInterpretation, SupportedSubsetSelection } from "../policy/directive-contracts.ts";
@@ -48,8 +49,10 @@ type FixtureRead = { expected_head?: z.infer<typeof publicHead> | undefined; foc
 type InspectionQuery = z.infer<typeof inspectionQuery>;
 type FixtureInspection = { context: z.infer<typeof fixtureContext>; receipts: z.infer<typeof receiptView>[];
   receipt_on_active_lineage?: boolean; fact?: z.infer<typeof FactSelection>; rule?: z.infer<typeof fixtureContext>["rules"][number];
-  memories?: z.infer<typeof ContextMemory>[]; narration?: z.infer<typeof NarrationCheck> };
+  memories?: z.infer<typeof ContextMemory>[]; narration?: z.infer<typeof NarrationCheck>;
+  native_inspection?: z.infer<typeof NativeInspection> };
 const fixtureCapability = "capability:fixture";
+const nativeInspectionCapability = "capability:fixture-visible-object-inspection";
 const nativeInputCapability = (kind: "line" | "character") => "capability:z5-" + kind;
 const missingCapability = (message: string, code: string, capability: string) =>
   withWhy(failure("CAPABILITY_MISSING", message), { code, rule_ids: [], capability_ids: [capability], evidence_ids: [] });
@@ -374,10 +377,20 @@ readonly fixtureProfile: FixtureProfile;
     const mode = this.authority.context(access.owner_id, image.snapshot.head, requestId);
     if (!mode.ok) return mode;
     const head = this.publicFixtureHead(image.snapshot.head);
+    if (purpose === "native_objects" && !options.expected_head) return invalid();
     if (options.expected_head && canonicalJson(options.expected_head) !== canonicalJson(head)) return stale();
 
     const bridge = checkpoint.bridge;
     const inside = bridge?.owner === "remix";
+    if (purpose === "native_objects") {
+      if (draft || inside || checkpoint.story_sha256 !== nativeStory) {
+        return missingCapability("Native object inspection is unavailable at the active scene.",
+          "native_inspection_unavailable", nativeInspectionCapability);
+      }
+      const available = lookupFixtureCapability(checkpoint, "inspect.visible_objects", checkpoint.native_state.pending_input.kind);
+      if (!available.ok) return available;
+      if (!validateImage(image, this.executor).ok) return invalid();
+    }
     const anchorReady = !draft && (inside || atPedestal(image));
     const pending = draft || inside ? null : checkpoint.native_state.pending_input.kind;
     const { native, sources } = this.fixtureSources(image, draft);
@@ -388,6 +401,10 @@ readonly fixtureProfile: FixtureProfile;
     const rules = editor && purpose === "rules" ? allRules : visibleRules(sources, allRules);
     const capabilities = pending === "line" || pending === "character"
       ? [native ? nativeInputCapability(pending) : fixtureCapability] : [];
+    const inspectionAvailable = !draft && !inside && checkpoint.story_sha256 === nativeStory && pending !== null &&
+      (purpose === "native_objects" || validateImage(image, this.executor).ok) &&
+      lookupFixtureCapability(checkpoint, "inspect.visible_objects", pending).ok;
+    if (inspectionAvailable) capabilities.push(nativeInspectionCapability);
     if (anchorReady) capabilities.push(pedestalCapability);
     const recent = draft || purpose ? undefined : this.fixtureHistory(access, checkpoint.checkpoint_id, contextLimits.recent + 1, true);
     const retrieval = buildRetrieval(sources, allRules, capabilities, recent?.records ?? [],
@@ -416,6 +433,7 @@ readonly fixtureProfile: FixtureProfile;
       pending_input: pending,
       operations: draft ? ["initial_directive"] : [
         ...(!inside ? ["play"] : []), "editor_assignment", "policy_amendment", "inspect",
+        ...(inspectionAvailable ? ["native.inspect"] : []),
         ...(world && (!bridge || inside) ? bridge && world.version === "1.0.0"
           ? ["overlay.speech"] : ["rule.install", "overlay.speech", "offer.accept"] : []),
         ...(inside ? ["bridge.return", "overlay.generate", "overlay.inventory"] : anchorReady && bridge ? ["bridge.enter"] :
@@ -701,6 +719,12 @@ readonly fixtureProfile: FixtureProfile;
       if (query.kind !== "offers") delete context.pending_offers;
       const view: FixtureInspection = { context, receipts: [] };
       switch (query.kind) {
+        case "native_objects": {
+          const result = inspectFixtureObjects(image.checkpoint, nativePayload.parse(image.native).checkpoint, query.object_id, editor);
+          if (!result.ok) return result;
+          view.native_inspection = result.value;
+          break;
+        }
         case "fact":
           view.fact = draft ? { status: "UNRESOLVED" } : selectFact(sources, query.entity_id, query.field, editor);
           break;

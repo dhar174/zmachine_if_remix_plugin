@@ -220,6 +220,130 @@ async function activateFixture(fixture: Awaited<ReturnType<typeof harness>>, exi
   return { version, session_id, branch_id };
 }
 
+void test("authenticated native object inspection is scoped, revision-bound and nonmutating", async () => {
+  const directory = mkdtempSync(join(tmpdir(), "zirp-native-inspector-"));
+  const path = join(directory, "fixture.sqlite");
+  let fixture = await harness(directory, true, undefined, "native-z5");
+  const query = { kind: "native_objects" };
+  const response = z.object({
+    status: z.literal("INSPECTION"),
+    native_inspection: z.object({
+      capability: z.object({ id: z.literal("capability:fixture-visible-object-inspection"),
+        identity: z.object({ story_sha256: z.string(), runtime_build: z.string(), adapter_build: z.string() }),
+        inspector_build: z.string(), write_set: z.array(z.string()) }),
+      objects: z.array(z.object({ id: z.string(), name: z.string(), structural_parent: z.unknown(),
+        mapped_attributes: z.record(z.string(), z.boolean()), semantic_role: z.unknown(),
+        unmapped_attributes: z.unknown(), unmapped_properties: z.unknown() })),
+    }),
+  });
+  try {
+    const draft = await fixture.open(await fixture.launch());
+    const ref = { version, session_id: draft.head.session_id, branch_id: draft.head.branch_id };
+    const args = (head: Context["head"], extra: object = {}) => ({ ...ref, expected_head: head, query: { ...query, ...extra } });
+    assert.ok(!draft.operations.includes("native.inspect"));
+    assert.ok(!draft.retrieval?.capability_ids.includes("capability:fixture-visible-object-inspection"));
+    assert.equal(outcome.parse(await fixture.call("inspect_session", args(draft.head))).status, "CAPABILITY_MISSING");
+    await activateFixture(fixture, draft);
+    const read = async () => context.parse(await fixture.call("get_turn_context", ref)).context;
+    const chamber = await read();
+    assert.ok(chamber.operations.includes("native.inspect"));
+    assert.ok(chamber.retrieval?.capability_ids.includes("capability:fixture-visible-object-inspection"));
+    assert.equal(outcome.parse(await fixture.call("inspect_session", { ...ref, query })).status, "VALIDATION_FAILED");
+    assert.equal(outcome.parse(await fixture.call("inspect_session", args(chamber.head), "other")).status, "VALIDATION_FAILED");
+    const before = publishedImage(path);
+    const rowsBefore = fixtureRows(path);
+    const first = response.parse(await fixture.call("inspect_session", args(chamber.head), "reader")).native_inspection;
+    assert.equal(first.capability.identity.story_sha256, nativeStory);
+    assert.deepEqual(first.capability.write_set, []);
+    assert.ok(first.objects.some(({ id }) => id === `native:${nativeStory}:30`));
+    assert.ok(!JSON.stringify(first).includes("basalt pedestal"));
+    assert.ok(!JSON.stringify(first).includes("vault door"));
+    assert.equal(outcome.parse(await fixture.call("inspect_session",
+      args(chamber.head, { object_id: `native:${nativeStory}:35` }))).status, "VALIDATION_FAILED");
+    assert.deepEqual(publishedImage(path), before);
+    assert.deepEqual(fixtureRows(path), rowsBefore);
+
+    const move = await commitFixtureInput(fixture, chamber.head, "request:inspector-north", { kind: "line", text: "north" });
+    assert.equal(outcome.parse(move.result).status, "COMMITTED");
+    assert.equal(outcome.parse(await fixture.call("inspect_session", args(chamber.head))).status, "STALE_REVISION");
+    const gallery = await read();
+    const galleryImage = publishedImage(path);
+    const objects = response.parse(await fixture.call("inspect_session", args(gallery.head))).native_inspection.objects;
+    assert.deepEqual(objects.find(({ id }) => id === `native:${nativeStory}:34`)?.mapped_attributes, {});
+    const tokens = objects.filter(({ name }) => name === "brass token");
+    assert.deepEqual(tokens.map(({ id }) => id).sort(), [`native:${nativeStory}:32`, `native:${nativeStory}:33`].sort());
+    for (const token of tokens) {
+      assert.deepEqual(token.structural_parent, { state: "known", value: `native:${nativeStory}:28` });
+      assert.deepEqual(token.semantic_role, { state: "unknown" });
+    }
+    assert.equal(outcome.parse(await fixture.call("inspect_session",
+      args(gallery.head, { object_id: "brass token" }))).status, "NEEDS_CLARIFICATION");
+    assert.equal(outcome.parse(await fixture.call("inspect_session",
+      args(gallery.head, { object_id: `native:${"f".repeat(64)}:32` }))).status, "VALIDATION_FAILED");
+    assert.deepEqual(publishedImage(path), galleryImage);
+
+    const editor = await fixture.post("/fixture-mode", { ...gallery.head, request_id: "request:inspector-edit", command: "/edit" });
+    assert.equal(editor.status, 200, await editor.text());
+    const editorView = response.parse(await fixture.call("inspect_session", args(gallery.head))).native_inspection;
+    assert.deepEqual(editorView.objects.find(({ id }) => id === `native:${nativeStory}:34`)?.mapped_attributes,
+      { locked: true, open: false });
+    assert.deepEqual(editorView.objects.map(({ id }) => id), objects.map(({ id }) => id));
+    assert.deepEqual(publishedImage(path), galleryImage);
+
+    const db = new DatabaseSync(path);
+    try {
+      const native = nativePayload.parse(galleryImage.native);
+      const tampered = TurnImage.parse({ ...galleryImage, native: { ...native, opening: {
+        ...native.opening, output: ["tampered", native.opening.output[1] ?? ""],
+      } } });
+      const badRuntime = TurnImage.parse({ ...galleryImage, checkpoint: { ...galleryImage.checkpoint, runtime_build: "f".repeat(64) } });
+      const badAdapter = TurnImage.parse({ ...galleryImage, checkpoint: { ...galleryImage.checkpoint, adapter_build: "f".repeat(64) } });
+      const badStory = TurnImage.parse({ ...galleryImage, checkpoint: { ...galleryImage.checkpoint, story_sha256: heidiStory } });
+      for (const [changed, status] of [[tampered, "VALIDATION_FAILED"], [badRuntime, "CAPABILITY_MISSING"],
+        [badAdapter, "CAPABILITY_MISSING"], [badStory, "CAPABILITY_MISSING"]] as const) {
+        assert.equal(db.prepare("UPDATE checkpoints SET body=?,digest=? WHERE id=?")
+          .run(canonicalJson(changed), canonicalDigest(changed), galleryImage.checkpoint.checkpoint_id).changes, 1);
+        assert.equal(outcome.parse(await fixture.call("inspect_session", args(gallery.head))).status, status);
+        if (changed === badRuntime || changed === badAdapter) {
+          const withheld = await read();
+          assert.ok(!withheld.operations.includes("native.inspect"));
+          assert.ok(!withheld.retrieval?.capability_ids.includes("capability:fixture-visible-object-inspection"));
+        }
+      }
+      assert.equal(db.prepare("UPDATE checkpoints SET body=?,digest=? WHERE id=?")
+        .run(canonicalJson(galleryImage), canonicalDigest(galleryImage), galleryImage.checkpoint.checkpoint_id).changes, 1);
+    } finally { db.close(); }
+
+    const play = await fixture.post("/fixture-mode", { ...gallery.head, request_id: "request:inspector-play", command: "/play" });
+    assert.equal(play.status, 200, await play.text());
+    const save_id = await saveCombined(fixture, gallery.head, "request:inspector-save");
+    const advanced = await commitFixtureInput(fixture, gallery.head, "request:inspector-advance", { kind: "line", text: "look" });
+    assert.equal(outcome.parse(advanced.result).status, "COMMITTED");
+    const restoreArgs = { version, target: { ...(await read()).head, request_id: "request:inspector-restore" }, save_id };
+    await reviewRestore(fixture, restoreArgs);
+    assert.equal(outcome.parse(await fixture.call("restore_session", restoreArgs)).status, "RESTORED");
+    const restored = await read();
+    assert.equal(outcome.parse(await fixture.call("inspect_session", args(gallery.head))).status, "STALE_REVISION");
+    assert.deepEqual(response.parse(await fixture.call("inspect_session", args(restored.head))).native_inspection.objects, objects);
+    const legacy = publishedImage(path);
+    legacy.checkpoint.adapter_build = priorFixtureAdapter;
+    await fixture.close();
+    const legacyDb = new DatabaseSync(path);
+    try {
+      assert.equal(legacyDb.prepare("UPDATE checkpoints SET body=?,digest=? WHERE id=?")
+        .run(canonicalJson(legacy), canonicalDigest(legacy), legacy.checkpoint.checkpoint_id).changes, 1);
+    } finally { legacyDb.close(); }
+    fixture = await harness(directory, true, undefined, "native-z5");
+    const legacyView = response.parse(await fixture.call("inspect_session", args(restored.head))).native_inspection;
+    assert.equal(legacyView.capability.identity.adapter_build, priorFixtureAdapter);
+    assert.deepEqual(legacyView.objects, objects);
+    assert.deepEqual(publishedImage(path), legacy);
+  } finally {
+    await fixture.close();
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
 void test("bounded rules through authenticated MCP launch, approve, gossip, offer, accept, and restore", async (t) => {
   const directory = mkdtempSync(join(tmpdir(), "zirp-mcp-rules-"));
   const fixture = await harness(directory, true, undefined, "synthetic-rules");
@@ -916,6 +1040,14 @@ void test("#27 runs the private seeded Z5 Play, generation, Editor, revisit and 
   const entered = await playAction("enter", enter);
   assert.equal(entered.visible.time_cost, 0);
   assert.equal((await read()).native?.projection, null);
+  const insideBeforeInspection = image();
+  assert.ok(!(await read()).operations.includes("native.inspect"));
+  assert.ok(!(await read()).retrieval?.capability_ids.includes("capability:fixture-visible-object-inspection"));
+  assert.equal(outcome.parse(await inspect({ kind: "native_objects" })).status, "CAPABILITY_MISSING");
+  await mode("/edit");
+  assert.equal(outcome.parse(await inspect({ kind: "native_objects" })).status, "CAPABILITY_MISSING");
+  await mode("/play");
+  assert.deepEqual(image(), insideBeforeInspection);
   assert.ok((await read()).operations.includes("overlay.generate"));
   assert.ok((await read()).operations.includes("overlay.inventory"));
   await playAction("keeper", character("Keeper", "A careful archivist."));
