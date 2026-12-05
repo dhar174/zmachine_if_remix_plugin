@@ -34,15 +34,20 @@ function verify() {
     throw new Error("The supplied ID does not resolve to that exact commit.");
   }
 
-  const entries = run("git", ["ls-tree", "-r", "-z", "--full-tree", commit, "--", "plugin"])
+  const entries = run("git", ["ls-tree", "-r", "-z", "--full-tree", commit, "--", "LICENSE", "plugin"])
     .split("\0")
     .filter(Boolean);
-  const trackedFiles = entries.map((entry) => {
+  const trackedPaths = entries.map((entry) => {
     const match = /^(100644|100755) blob [a-f0-9]{40}\t([^\r\n]+)$/u.exec(entry);
     if (!match) throw new Error("The plugin contains an unsupported tree entry.");
-    return `zmachine-if-remix/${match[2]}`;
-  }).sort();
-  if (trackedFiles.length === 0) throw new Error("The commit has no tracked plugin files.");
+    const path = match[2];
+    if (path !== "LICENSE" && !path.startsWith("plugin/")) throw new Error("Unexpected plugin archive path.");
+    return path;
+  });
+  if (!trackedPaths.some((path) => path.startsWith("plugin/"))) throw new Error("The commit has no tracked plugin files.");
+  const includesLicense = trackedPaths.includes("LICENSE");
+  const archivePaths = includesLicense ? ["LICENSE", "plugin"] : ["plugin"];
+  const trackedFiles = trackedPaths.map((path) => `zmachine-if-remix/${path}`).sort();
 
   const scratch = mkdtempSync(join(tmpdir(), "zirp-plugin-archive-"));
   const first = join(scratch, "first.tar");
@@ -52,7 +57,7 @@ function verify() {
     for (const archive of [first, second]) {
       run("git", [
         "archive", "--format=tar", "--prefix=zmachine-if-remix/",
-        `--output=${archive}`, commit, "plugin",
+        `--output=${archive}`, commit, ...archivePaths,
       ]);
     }
 
@@ -85,6 +90,7 @@ function verify() {
       archive_files: archiveFiles,
       archives_identical: true,
       contents_match_commit: true,
+      project_license_included: includesLicense,
       bounded_privacy_scan: scanPluginPrivacy(scannedFiles),
     };
   } finally {
