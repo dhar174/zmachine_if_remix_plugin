@@ -82,6 +82,19 @@ if (manifest.issue30?.provisional_composition) {
     composition.source_revisions.every((revision) => /^[0-9a-f]{40}$/.test(revision)),
   "The provisional hardening composition must retain its tree and source revisions");
 }
+if (manifest.issue30?.guarded_composition) {
+  const composition = manifest.issue30.guarded_composition;
+  const selected = executions.get("issue30-guarded-composition");
+  const full = executions.get("issue30-guarded-full-suite");
+  const revision = (value) => typeof value === "string" && /^[0-9a-f]{40}$/.test(value);
+  check(revision(composition.tested_revision) && revision(composition.report_revision) &&
+    composition.tested_revision !== composition.report_revision &&
+    selected?.tested_revision === composition.tested_revision && selected.disposition === "passed" &&
+    selected.focused_tests_passed === 16 && selected.selection_expression === null &&
+    full?.tested_revision === composition.report_revision && full.disposition === "passed" &&
+    full.tests_passed === 171 && full.tests_failed === 0 && full.tests_skipped === 0,
+  "The provisional hardening composition must retain separate focused and full-suite revisions");
+}
 if (manifest.issue29?.accepted) {
   const accepted = manifest.issue29.accepted;
   const regression = manifest.issue29.regression;

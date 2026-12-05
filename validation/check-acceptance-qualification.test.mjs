@@ -74,6 +74,13 @@ test("qualification reporting keeps candidate, host and waiver evidence distinct
     assert.equal(result.status, 1, result.stderr);
     assert.match(result.stderr, /timed-continuation regression/);
   });
+  await t.test("rejects attributing the guarded focused run to its later report", () => {
+    const copy = structuredClone(inventory);
+    copy.issue30.guarded_composition.tested_revision = copy.issue30.guarded_composition.report_revision;
+    const result = runInventory(copy);
+    assert.equal(result.status, 1, result.stderr);
+    assert.match(result.stderr, /separate focused and full-suite revisions/);
+  });
   await t.test("rejects assigning PR-head checks to the merge revision", () => {
     const copy = structuredClone(inventory);
     copy.issue29.accepted.hosted_checks.revision = copy.issue29.accepted.merge_revision;

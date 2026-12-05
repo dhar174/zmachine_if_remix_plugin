@@ -68,6 +68,8 @@
       "references": [
         { "kind": "external_commit", "revision": "2800d726144a57945f3f078b13730181431ccb8e", "path": "docs/security/threat-model.md" },
         { "kind": "external_commit", "revision": "f0150be5ed72dddd18a6350ac7119dafbd3a0348", "path": "docs/security/threat-model.md" },
+        { "kind": "external_commit", "revision": "ba01a83ac68486d26eb437fa97be859a346a7ae9", "path": "docs/security/threat-model.md" },
+        { "kind": "local", "path": "docs/evidence/acceptance-hardening-candidate-2026-12-05.md" },
         { "kind": "local", "path": "docs/evidence/acceptance-native-edit-intake-2026-12-05.md" }
       ],
       "commands": [
@@ -77,12 +79,13 @@
       ],
       "working_directory": "engine",
       "inputs": [
-        { "name": "Integrated #29 and #30 candidate revision", "state": "missing" },
+        { "name": "Provisional #29/#30 composition a7553bb8c8d59d78fcaf8dc22c9b47ba153bc0ea and ba01a83ac68486d26eb437fa97be859a346a7ae9 full local suite", "state": "available" },
+        { "name": "Final integrated #29 and #30 candidate revision and independent review", "state": "missing" },
         { "name": "Commands and observations for uncovered CPU, memory, isolation and request-rate boundaries", "state": "missing" },
         { "name": "Disposition of the earlier unstable native setup failure with unverified cause", "state": "missing" },
         { "name": "Failure, retry and privacy results with exact configuration", "state": "needed" }
       ],
-      "gap": "Selected commands belong to the #30 source revisions recorded in the intake. Resource isolation, the earlier unstable setup failure, and final #29 integration remain to be qualified."
+      "gap": "The provisional composition has selected local controls and a later 171-test full suite. Deployment-level resource isolation and edge controls, the earlier unstable setup failure, and final integrated review remain to be qualified."
     },
     {
       "id": "package-and-install",

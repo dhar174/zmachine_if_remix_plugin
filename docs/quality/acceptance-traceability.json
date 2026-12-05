@@ -540,6 +540,31 @@
             "This exercises the seeded fixture effects, not every possible shortcut or native world.",
             "The final combined #29/#30 candidate and applicable host/device qualification remain open."
           ]
+        },
+        {
+          "evidence_id": "A07-issue30-guarded-composition",
+          "layer": "native_adapter",
+          "disposition": "partial",
+          "tested_revision": "a7553bb8c8d59d78fcaf8dc22c9b47ba153bc0ea",
+          "artifact_revision": null,
+          "artifact": "docs/evidence/acceptance-hardening-candidate-2026-12-05.md",
+          "source_artifact": "https://github.com/dhar174/zmachine_if_remix_plugin/blob/ba01a83ac68486d26eb437fa97be859a346a7ae9/docs/security/threat-model.md",
+          "source_artifact_revision": "ba01a83ac68486d26eb437fa97be859a346a7ae9",
+          "procedure": "The source report names the selected fixture and security cases. The exact 16-case selection expression was not retained; the later full-suite command is recorded separately.",
+          "fixture_sha256": "96c80b804d4400ed1cf4f9e383727c4d7a0f2925e1eac4e6bbe15bd455190c2b",
+          "policy_sha256": null,
+          "runtime_revision": "6ac63e6b61144d4353a168df16c4ad5c22526f88",
+          "adapter_revision": "2f317751bc0e19a4d58cf53ec0e9d1564d273282ce7368341e210d85028c7724",
+          "model": null,
+          "skill_release": null,
+          "execution_ids": [
+            "issue30-guarded-composition"
+          ],
+          "result": "The selected native relocation case exercised approved holder and container protections in the guarded, composed source.",
+          "limitations": [
+            "This covers seeded fixture effects, not all native gate bypasses.",
+            "This is a provisional deterministic composition, not final review, packaging, or host/device qualification."
+          ]
         }
       ],
       "fixture_sha256": null,
@@ -1043,6 +1068,31 @@
           "limitations": [
             "The source report was a local Git object at intake.",
             "The result does not establish filesystem, network or total-process memory isolation."
+          ]
+        },
+        {
+          "evidence_id": "A15-issue30-guarded-composition",
+          "layer": "native_adapter",
+          "disposition": "partial",
+          "tested_revision": "a7553bb8c8d59d78fcaf8dc22c9b47ba153bc0ea",
+          "artifact_revision": null,
+          "artifact": "docs/evidence/acceptance-hardening-candidate-2026-12-05.md",
+          "source_artifact": "https://github.com/dhar174/zmachine_if_remix_plugin/blob/ba01a83ac68486d26eb437fa97be859a346a7ae9/docs/security/threat-model.md",
+          "source_artifact_revision": "ba01a83ac68486d26eb437fa97be859a346a7ae9",
+          "procedure": "The source report names the selected fixture and security cases. The exact 16-case selection expression was not retained; the later full-suite command is recorded separately.",
+          "fixture_sha256": "96c80b804d4400ed1cf4f9e383727c4d7a0f2925e1eac4e6bbe15bd455190c2b",
+          "policy_sha256": null,
+          "runtime_revision": "6ac63e6b61144d4353a168df16c4ad5c22526f88",
+          "adapter_revision": "2f317751bc0e19a4d58cf53ec0e9d1564d273282ce7368341e210d85028c7724",
+          "model": null,
+          "skill_release": null,
+          "execution_ids": [
+            "issue30-guarded-composition"
+          ],
+          "result": "Aborted native recreation preserved the image; a fresh recreation subsequently succeeded.",
+          "limitations": [
+            "The observed cancellation points and process handles do not exhaust every speculative native state.",
+            "This is a provisional deterministic composition, not final review, packaging, or host/device qualification."
           ]
         }
       ],
@@ -1799,6 +1849,31 @@
             "The result applies to the registered pedestal anchor and tested host.",
             "Checkpoint policy digests and trace identifiers are recorded per execution."
           ]
+        },
+        {
+          "evidence_id": "A22-issue30-guarded-composition",
+          "layer": "native_adapter",
+          "disposition": "partial",
+          "tested_revision": "a7553bb8c8d59d78fcaf8dc22c9b47ba153bc0ea",
+          "artifact_revision": null,
+          "artifact": "docs/evidence/acceptance-hardening-candidate-2026-12-05.md",
+          "source_artifact": "https://github.com/dhar174/zmachine_if_remix_plugin/blob/ba01a83ac68486d26eb437fa97be859a346a7ae9/docs/security/threat-model.md",
+          "source_artifact_revision": "ba01a83ac68486d26eb437fa97be859a346a7ae9",
+          "procedure": "The source report names the selected fixture and security cases. The exact 16-case selection expression was not retained; the later full-suite command is recorded separately.",
+          "fixture_sha256": "96c80b804d4400ed1cf4f9e383727c4d7a0f2925e1eac4e6bbe15bd455190c2b",
+          "policy_sha256": null,
+          "runtime_revision": "6ac63e6b61144d4353a168df16c4ad5c22526f88",
+          "adapter_revision": "2f317751bc0e19a4d58cf53ec0e9d1564d273282ce7368341e210d85028c7724",
+          "model": null,
+          "skill_release": null,
+          "execution_ids": [
+            "issue30-guarded-composition"
+          ],
+          "result": "The selected authenticated deterministic fixture loop exercised the verified native extension bridge and revisit.",
+          "limitations": [
+            "The fixture loop is not a fresh live-model or device trial.",
+            "This is a provisional deterministic composition, not final review, packaging, or host/device qualification."
+          ]
         }
       ],
       "fixture_sha256": "96c80b804d4400ed1cf4f9e383727c4d7a0f2925e1eac4e6bbe15bd455190c2b",
@@ -2095,6 +2170,31 @@
           "limitations": [
             "The retry scenario is specific to the seeded relocation and test route.",
             "The final combined #29/#30 candidate and applicable host/device qualification remain open."
+          ]
+        },
+        {
+          "evidence_id": "A25-issue30-guarded-composition",
+          "layer": "native_adapter",
+          "disposition": "partial",
+          "tested_revision": "a7553bb8c8d59d78fcaf8dc22c9b47ba153bc0ea",
+          "artifact_revision": null,
+          "artifact": "docs/evidence/acceptance-hardening-candidate-2026-12-05.md",
+          "source_artifact": "https://github.com/dhar174/zmachine_if_remix_plugin/blob/ba01a83ac68486d26eb437fa97be859a346a7ae9/docs/security/threat-model.md",
+          "source_artifact_revision": "ba01a83ac68486d26eb437fa97be859a346a7ae9",
+          "procedure": "The source report names the selected fixture and security cases. The exact 16-case selection expression was not retained; the later full-suite command is recorded separately.",
+          "fixture_sha256": "96c80b804d4400ed1cf4f9e383727c4d7a0f2925e1eac4e6bbe15bd455190c2b",
+          "policy_sha256": null,
+          "runtime_revision": "6ac63e6b61144d4353a168df16c4ad5c22526f88",
+          "adapter_revision": "2f317751bc0e19a4d58cf53ec0e9d1564d273282ce7368341e210d85028c7724",
+          "model": null,
+          "skill_release": null,
+          "execution_ids": [
+            "issue30-guarded-composition"
+          ],
+          "result": "The selected native relocation case recovered its durable receipt after interruption and concurrent exact retries.",
+          "limitations": [
+            "The observed retries are scoped to the fixture relocation and test route.",
+            "This is a provisional deterministic composition, not final review, packaging, or host/device qualification."
           ]
         }
       ],
@@ -2504,6 +2604,31 @@
             "This is a native relocation fault path, not a complete proof for every directive-activation transaction.",
             "The final combined #29/#30 candidate and applicable host/device qualification remain open."
           ]
+        },
+        {
+          "evidence_id": "A30-issue30-guarded-composition",
+          "layer": "native_adapter",
+          "disposition": "partial",
+          "tested_revision": "a7553bb8c8d59d78fcaf8dc22c9b47ba153bc0ea",
+          "artifact_revision": null,
+          "artifact": "docs/evidence/acceptance-hardening-candidate-2026-12-05.md",
+          "source_artifact": "https://github.com/dhar174/zmachine_if_remix_plugin/blob/ba01a83ac68486d26eb437fa97be859a346a7ae9/docs/security/threat-model.md",
+          "source_artifact_revision": "ba01a83ac68486d26eb437fa97be859a346a7ae9",
+          "procedure": "The source report names the selected fixture and security cases. The exact 16-case selection expression was not retained; the later full-suite command is recorded separately.",
+          "fixture_sha256": "96c80b804d4400ed1cf4f9e383727c4d7a0f2925e1eac4e6bbe15bd455190c2b",
+          "policy_sha256": null,
+          "runtime_revision": "6ac63e6b61144d4353a168df16c4ad5c22526f88",
+          "adapter_revision": "2f317751bc0e19a4d58cf53ec0e9d1564d273282ce7368341e210d85028c7724",
+          "model": null,
+          "skill_release": null,
+          "execution_ids": [
+            "issue30-guarded-composition"
+          ],
+          "result": "The selected relocation case kept the prior image active at the tested pre-publication fault boundaries.",
+          "limitations": [
+            "This is not a complete proof of all directive-amendment transactions.",
+            "This is a provisional deterministic composition, not final review, packaging, or host/device qualification."
+          ]
         }
       ],
       "fixture_sha256": null,
@@ -2699,6 +2824,31 @@
           "limitations": [
             "This exercises the seeded fixture and supported native input boundaries, not every VM continuation or undo path.",
             "The final combined #29/#30 candidate and applicable host/device qualification remain open."
+          ]
+        },
+        {
+          "evidence_id": "A31-issue30-guarded-composition",
+          "layer": "native_adapter",
+          "disposition": "partial",
+          "tested_revision": "a7553bb8c8d59d78fcaf8dc22c9b47ba153bc0ea",
+          "artifact_revision": null,
+          "artifact": "docs/evidence/acceptance-hardening-candidate-2026-12-05.md",
+          "source_artifact": "https://github.com/dhar174/zmachine_if_remix_plugin/blob/ba01a83ac68486d26eb437fa97be859a346a7ae9/docs/security/threat-model.md",
+          "source_artifact_revision": "ba01a83ac68486d26eb437fa97be859a346a7ae9",
+          "procedure": "The source report names the selected fixture and security cases. The exact 16-case selection expression was not retained; the later full-suite command is recorded separately.",
+          "fixture_sha256": "96c80b804d4400ed1cf4f9e383727c4d7a0f2925e1eac4e6bbe15bd455190c2b",
+          "policy_sha256": null,
+          "runtime_revision": "6ac63e6b61144d4353a168df16c4ad5c22526f88",
+          "adapter_revision": "2f317751bc0e19a4d58cf53ec0e9d1564d273282ce7368341e210d85028c7724",
+          "model": null,
+          "skill_release": null,
+          "execution_ids": [
+            "issue30-guarded-composition"
+          ],
+          "result": "The selected relocation case saved and imported the fixture state, then restored the earlier combined image; the guarded adapter also accepted the registered previous relocation identity.",
+          "limitations": [
+            "The result covers the registered fixture images and selected continuation boundary.",
+            "This is a provisional deterministic composition, not final review, packaging, or host/device qualification."
           ]
         }
       ],
@@ -2933,6 +3083,31 @@
             "The result is limited to the selected restore and authority path.",
             "The final combined #29/#30 candidate and applicable host/device qualification remain open."
           ]
+        },
+        {
+          "evidence_id": "A33-issue30-guarded-composition",
+          "layer": "native_adapter",
+          "disposition": "partial",
+          "tested_revision": "a7553bb8c8d59d78fcaf8dc22c9b47ba153bc0ea",
+          "artifact_revision": null,
+          "artifact": "docs/evidence/acceptance-hardening-candidate-2026-12-05.md",
+          "source_artifact": "https://github.com/dhar174/zmachine_if_remix_plugin/blob/ba01a83ac68486d26eb437fa97be859a346a7ae9/docs/security/threat-model.md",
+          "source_artifact_revision": "ba01a83ac68486d26eb437fa97be859a346a7ae9",
+          "procedure": "The source report names the selected fixture and security cases. The exact 16-case selection expression was not retained; the later full-suite command is recorded separately.",
+          "fixture_sha256": "96c80b804d4400ed1cf4f9e383727c4d7a0f2925e1eac4e6bbe15bd455190c2b",
+          "policy_sha256": null,
+          "runtime_revision": "6ac63e6b61144d4353a168df16c4ad5c22526f88",
+          "adapter_revision": "2f317751bc0e19a4d58cf53ec0e9d1564d273282ce7368341e210d85028c7724",
+          "model": null,
+          "skill_release": null,
+          "execution_ids": [
+            "issue30-guarded-composition"
+          ],
+          "result": "The selected combined restore rejected the previously approved native candidate after restoration.",
+          "limitations": [
+            "Other stale proposal and lease paths need their own evidence.",
+            "This is a provisional deterministic composition, not final review, packaging, or host/device qualification."
+          ]
         }
       ],
       "fixture_sha256": null,
@@ -3119,6 +3294,31 @@
           "result": "All four hosted engine jobs failed the unsupported timed-continuation assertion because the generic history rejection replaced the specific native-checkpoint rejection.",
           "limitations": [
             "This was a rejection-boundary regression; the later fix and passing checks are separately attached to the accepted head."
+          ]
+        },
+        {
+          "evidence_id": "A34-issue30-guarded-composition",
+          "layer": "native_adapter",
+          "disposition": "partial",
+          "tested_revision": "a7553bb8c8d59d78fcaf8dc22c9b47ba153bc0ea",
+          "artifact_revision": null,
+          "artifact": "docs/evidence/acceptance-hardening-candidate-2026-12-05.md",
+          "source_artifact": "https://github.com/dhar174/zmachine_if_remix_plugin/blob/ba01a83ac68486d26eb437fa97be859a346a7ae9/docs/security/threat-model.md",
+          "source_artifact_revision": "ba01a83ac68486d26eb437fa97be859a346a7ae9",
+          "procedure": "The source report names the selected fixture and security cases. The exact 16-case selection expression was not retained; the later full-suite command is recorded separately.",
+          "fixture_sha256": "96c80b804d4400ed1cf4f9e383727c4d7a0f2925e1eac4e6bbe15bd455190c2b",
+          "policy_sha256": null,
+          "runtime_revision": "6ac63e6b61144d4353a168df16c4ad5c22526f88",
+          "adapter_revision": "2f317751bc0e19a4d58cf53ec0e9d1564d273282ce7368341e210d85028c7724",
+          "model": null,
+          "skill_release": null,
+          "execution_ids": [
+            "issue30-guarded-composition"
+          ],
+          "result": "The selected cases rejected incompatible native saves and mismatched relocation histories while preserving prior-build archive compatibility.",
+          "limitations": [
+            "The checks do not cover every malformed archive or all supported runtimes.",
+            "This is a provisional deterministic composition, not final review, packaging, or host/device qualification."
           ]
         }
       ],
@@ -4623,6 +4823,46 @@
       "failed_jobs": 4,
       "failure": "Unsupported timed-continuation rejection returned the generic history error instead of the selected native-checkpoint error.",
       "source_report": "https://github.com/dhar174/zmachine_if_remix_plugin/actions/runs/47548799081"
+    },
+    {
+      "id": "issue30-guarded-composition",
+      "tested_revision": "a7553bb8c8d59d78fcaf8dc22c9b47ba153bc0ea",
+      "disposition": "passed",
+      "artifact_revision": "ba01a83ac68486d26eb437fa97be859a346a7ae9",
+      "fixture_sha256": "96c80b804d4400ed1cf4f9e383727c4d7a0f2925e1eac4e6bbe15bd455190c2b",
+      "policy_sha256": null,
+      "runtime_revision": "6ac63e6b61144d4353a168df16c4ad5c22526f88",
+      "adapter_revision": "2f317751bc0e19a4d58cf53ec0e9d1564d273282ce7368341e210d85028c7724",
+      "model": null,
+      "skill_release": null,
+      "environment": {
+        "os": "Windows",
+        "node": "24.13.0"
+      },
+      "focused_tests_passed": 16,
+      "selection_expression": null,
+      "source_report": "https://github.com/dhar174/zmachine_if_remix_plugin/blob/ba01a83ac68486d26eb437fa97be859a346a7ae9/docs/security/threat-model.md"
+    },
+    {
+      "id": "issue30-guarded-full-suite",
+      "tested_revision": "ba01a83ac68486d26eb437fa97be859a346a7ae9",
+      "disposition": "passed",
+      "fixture_sha256": "96c80b804d4400ed1cf4f9e383727c4d7a0f2925e1eac4e6bbe15bd455190c2b",
+      "policy_sha256": null,
+      "runtime_revision": "6ac63e6b61144d4353a168df16c4ad5c22526f88",
+      "adapter_revision": "2f317751bc0e19a4d58cf53ec0e9d1564d273282ce7368341e210d85028c7724",
+      "model": null,
+      "skill_release": null,
+      "environment": {
+        "os": "Windows",
+        "node": "24.13.0"
+      },
+      "command": "node --disable-warning=ExperimentalWarning --test --test-concurrency=2 'tests/*.test.ts'",
+      "working_directory": "engine",
+      "tests_passed": 171,
+      "tests_failed": 0,
+      "tests_skipped": 0,
+      "source_report": "Coordinator-observed command output; publication in the corrected #30 threat model is pending."
     }
   ],
   "issue27": {
@@ -4708,6 +4948,29 @@
       "revision": "f0150be5ed72dddd18a6350ac7119dafbd3a0348",
       "passed": 15,
       "total": 15
+    },
+    "guarded_composition": {
+      "tested_revision": "a7553bb8c8d59d78fcaf8dc22c9b47ba153bc0ea",
+      "report_revision": "ba01a83ac68486d26eb437fa97be859a346a7ae9",
+      "parent_revisions": [
+        "6b886d68e5c6391f142857050cc480e525ae2002",
+        "155f765120d3ec894181ef4b341fc7af50c1f5dc"
+      ],
+      "selected_tests_passed": 16,
+      "selection_expression": null,
+      "source_adapter_sha256": "2f317751bc0e19a4d58cf53ec0e9d1564d273282ce7368341e210d85028c7724",
+      "compiled_adapter_sha256": "dcd0848a105798679f43c542a8402ea4df28cd1b7ced4aea843f2251430b4e49",
+      "full_suite": {
+        "tested_revision": "ba01a83ac68486d26eb437fa97be859a346a7ae9",
+        "passed": 171,
+        "failed": 0,
+        "skipped": 0,
+        "concurrency": 2,
+        "source": "Coordinator command output; corrected source report pending."
+      },
+      "final_review": "pending",
+      "hosted_checks": "in progress",
+      "candidate_qualification": "pending"
     }
   },
   "issue29": {
