@@ -90,7 +90,7 @@ For the `d00acce` composition, the fixture SHA-256 was `96c80b804d4400ed1cf4f9e3
 
 This is a feasibility check of Node's permission model for the fixed worker, and the runtime has not been changed to use it. The granted directories are recursive and have not been minimized to individual files. Node describes its permission model as a safeguard for trusted code, without a hostile-code security guarantee. The Node 24 documentation does not list network access among its restricted resources. The Node 26 documentation describes a network permission, which this check did not exercise. OS-level filesystem and network isolation and a total-process memory limit remain unverified. [Node 24 permissions](https://nodejs.org/download/release/v24.13.0/docs/api/permissions.html) · [Node 26 permissions](https://nodejs.org/api/permissions.html)
 
-Release qualification still needs evidence for resource isolation, CPU and memory containment, request-rate controls, malicious story and model content, the full transfer and recovery threat cases, and the complete supported release configuration. Review the native mutation boundary against the version delivered by issue #29. [Issue #29](https://github.com/dhar174/zmachine_if_remix_plugin/issues/29)
+Release qualification still needs evidence for resource isolation, CPU and memory containment, network-edge request controls, malicious story and model content, the full transfer and recovery threat cases, and the complete supported release configuration. Review the native mutation boundary against the version delivered by issue #29. [Issue #29](https://github.com/dhar174/zmachine_if_remix_plugin/issues/29)
 
 ## Native worker filesystem permission control
 
@@ -112,3 +112,15 @@ npm audit --json
 ```
 
 Thirteen selected tests and nine schema cases passed on the guarded source. The compiled recapture smoke, build, typecheck and lint passed. The audit returned zero findings at the time of the Windows check.
+
+## HTTP request rates
+
+Each fixture server instance meters admitted HTTP requests in two independent 10-second monotonic windows. The `/mcp` path accepts up to 300 requests per window and browser and control paths accept up to 120. These budgets apply after the origin check and before authentication or body processing. The accepted-origin GET for OAuth protected-resource metadata can still complete when either window is exhausted. A request above its budget receives HTTP 429, an integer `Retry-After` header and a closed connection. The counters aggregate all callers on the fixture server and use neither credential text nor a network address.
+
+The fixed-window counters reset when the service restarts and allow bursts across adjacent windows. An authorized rate regression recorded HTTP 200 for MCP request 301 at baseline. At `6b886d68e5c6391f142857050cc480e525ae2002`, two focused tests passed on Windows Node 24.13.0 and 26.0.0. They cover independent window boundaries, rollover, aggregation across the synthetic credentials, denial before authentication, and continued metadata access. Three selected existing MCP and browser checks also passed. The control bounds fixture application traffic. Network-edge rate limiting and fairness across users require their own deployment evidence.
+
+```text
+node --test tests/security-request-budget.test.ts
+```
+
+The accepted #29 main merge `155f765120d3ec894181ef4b341fc7af50c1a908ae0a825fc6` was then incorporated into the hardened branch. Sixteen selected Windows cases passed together, including the authenticated #27 loop, #28 inspection, #29 relocation and prior-build archive compatibility, incompatible native-save denial, authentication, native cancellation, and both request-window cases. The guarded adapter digests above still apply.
