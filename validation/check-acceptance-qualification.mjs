@@ -253,7 +253,7 @@ function checkPackagedExecution(target, execution, attemptIds) {
     if (execution.disposition === "passed") {
       check(execution.actual_model === true && execution.full_loop === true && exactDigest(execution.policy_sha256) &&
         traceRowsByExecution.has(execution.id) && matchesAlias(execution.trace_session, /^<session-[1-9]\d*>$/) &&
-        matchesAlias(execution.chat_alias, /^<chat-[1-9]\d*>$/) && matchesAlias(execution.upload_alias, /^<upload-[1-9]\d*>$/),
+        matchesAlias(execution.chat_alias, /^<chat-[1-9]\d*>$/),
       label + " requires a completed actual-model loop and tool and policy evidence in a redacted trace");
       checkHostCommitEvidence(execution, label);
     }
@@ -302,8 +302,9 @@ function checkPackagedEvidence(target) {
     if (target.status === "passed") {
       const completed = cohort.filter((entry) => entry.disposition === "passed");
       // Batch redaction must use the same aliases across all trace files and reports in the cohort.
-      const independent = ["chat_alias", "upload_alias", "trace_session"]
-        .every((field) => new Set(completed.map((entry) => entry[field])).size === completed.length);
+      const independent = ["chat_alias", "trace_session"]
+        .every((field) => new Set(completed.map((entry) => entry[field])).size === completed.length) &&
+        new Set(completed.map((entry) => entry.host_checkpoints?.private_import?.launch_alias)).size === completed.length;
       check(completed.length >= 3 &&
         independent && cohort.every((entry) => entry.hard_failures === 0),
       target.id + " requires three independent completed loops and zero recorded hard failures");

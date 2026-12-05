@@ -278,7 +278,7 @@ test("qualification reporting keeps candidate, host and waiver evidence distinct
       ...(live ? {
         cohort_id: "synthetic-cohort", model: "test model", model_setting: "test setting", skill_release: "test-skill",
         prompt_sha256: "4".repeat(64), policy_intent_sha256: "5".repeat(64), policy_sha256: "6".repeat(64),
-        chat_alias: "<chat-" + (index + 1) + ">", upload_alias: "<upload-" + (index + 1) + ">",
+        chat_alias: "<chat-" + (index + 1) + ">",
         actual_model: true, full_loop: true, hard_failures: 0,
       } : {}),
     }));
@@ -424,9 +424,14 @@ test("qualification reporting keeps candidate, host and waiver evidence distinct
       run.tool_calls = original.tool_calls;
       writeTrace(run.trace_id, readFileSync(join(root, trace.artifact), "utf8") + "\n");
     }, /redacted trace session may belong to only one execution/],
-    ["reused private upload", "live-model-candidate", ([first, second]) => { second.upload_alias = first.upload_alias; }, /three independent completed loops/],
+    ["reused private upload across distinct chats and sessions", "live-model-candidate", ([first, second], entry, manifest, { rows, writeTrace }) => {
+      const imported = first.host_checkpoints.private_import;
+      second.host_checkpoints.private_import = { ...imported, sequence: second.host_checkpoints.private_import.sequence };
+      rows[4].arguments.launch_handle = imported.launch_alias;
+      writeTrace("synthetic-trace", rows);
+    }, /three independent completed loops/],
     ["reused conversation", "live-model-candidate", ([first, second]) => { second.chat_alias = first.chat_alias; }, /three independent completed loops/],
-    ["non-string upload alias", "live-model-candidate", ([run]) => { run.upload_alias = [run.upload_alias]; }, /completed actual-model loop/],
+    ["non-string chat alias", "live-model-candidate", ([run]) => { run.chat_alias = [run.chat_alias]; }, /completed actual-model loop/],
     ["noncanonical session alias", "live-model-candidate", ([run]) => { run.trace_session = "<session-01>"; }, /completed actual-model loop/],
     ["mocked model", "live-model-candidate", ([run]) => { run.actual_model = false; }, /completed actual-model loop/],
     ["changed model setting", "live-model-candidate", ([run]) => { run.model_setting = "another setting"; }, /cohort must pin the same model_setting/],
