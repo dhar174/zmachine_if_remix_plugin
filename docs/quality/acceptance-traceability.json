@@ -2323,6 +2323,30 @@
           ]
         },
         {
+          "evidence_id": "A25-issue101-integrated-competing-worker-recovery",
+          "layer": "fault_concurrency",
+          "disposition": "partial",
+          "tested_revision": "a92d59bf4db86c1dbc09da3a4d7500465898dc99",
+          "fixture_sha256": "96c80b804d4400ed1cf4f9e383727c4d7a0f2925e1eac4e6bbe15bd455190c2b",
+          "policy_sha256": null,
+          "runtime_revision": null,
+          "adapter_revision": "dcd0848a105798679f43c542a8402ea4df28cd1b7ced4aea843f2251430b4e49",
+          "model": null,
+          "skill_release": null,
+          "artifact_revision": null,
+          "artifact": "docs/evidence/acceptance-report.md#separated-worker-release-gaps",
+          "source_artifact": "https://github.com/dhar174/zmachine_if_remix_plugin/blob/f6cb1be3b461733e0d833901e5aed28aa8fdf049/docs/evidence/issue-101-worker-termination-rehearsal.md#competing-recovery-of-a-worker-that-is-still-running",
+          "source_artifact_revision": "f6cb1be3b461733e0d833901e5aed28aa8fdf049",
+          "procedure": "Use the exact package and local broker. End the test remover before termination, then give two replacements the journal path and exercise overlapping recovery attempts for the recorded running worker.",
+          "execution_ids": [
+            "issue101-integrated-competing-worker-recovery"
+          ],
+          "result": "The failed request committed once on identical retry after competing cleanup. Both owners' exact receipts replayed after reopening SQLite, and a later recovery pass verified the durable cleanup without issuing another termination.",
+          "limitations": [
+            "Local test harness selected the process ordering. Automatic recovery and recovery after a claimant dies while holding the claim remain open in the production supervisor."
+          ]
+        },
+        {
           "evidence_id": "A25-issue101-integrated-post-removal-recovery",
           "layer": "fault_concurrency",
           "disposition": "partial",
@@ -2711,6 +2735,30 @@
             "Issue #30 remains open and final qualification includes issue #29."
           ],
           "source_artifact_revision": "2800d726144a57945f3f078b13730181431ccb8e"
+        },
+        {
+          "evidence_id": "A28-issue101-integrated-competing-worker-recovery",
+          "layer": "fault_concurrency",
+          "disposition": "partial",
+          "tested_revision": "a92d59bf4db86c1dbc09da3a4d7500465898dc99",
+          "fixture_sha256": "96c80b804d4400ed1cf4f9e383727c4d7a0f2925e1eac4e6bbe15bd455190c2b",
+          "policy_sha256": null,
+          "runtime_revision": null,
+          "adapter_revision": "dcd0848a105798679f43c542a8402ea4df28cd1b7ced4aea843f2251430b4e49",
+          "model": null,
+          "skill_release": null,
+          "artifact_revision": null,
+          "artifact": "docs/evidence/acceptance-report.md#separated-worker-release-gaps",
+          "source_artifact": "https://github.com/dhar174/zmachine_if_remix_plugin/blob/f6cb1be3b461733e0d833901e5aed28aa8fdf049/docs/evidence/issue-101-worker-termination-rehearsal.md#competing-recovery-of-a-worker-that-is-still-running",
+          "source_artifact_revision": "f6cb1be3b461733e0d833901e5aed28aa8fdf049",
+          "procedure": "Use the exact package and local broker. End the test remover before termination, then give two replacements the journal path and exercise overlapping recovery attempts for the recorded running worker.",
+          "execution_ids": [
+            "issue101-integrated-competing-worker-recovery"
+          ],
+          "result": "A remover exited after recording its still-running worker in removing state and before termination. Two replacements overlapped. Only the replacement that acquired the SQLite recovery claim verified and terminated the exact worker. The inspected failed-session rows stayed unchanged until retry.",
+          "limitations": [
+            "Local test harness selected the process ordering. Automatic recovery and recovery after a claimant dies while holding the claim remain open in the production supervisor."
+          ]
         },
         {
           "evidence_id": "A28-issue101-integrated-post-removal-recovery",
@@ -6172,6 +6220,63 @@
       "test_stores_and_container_removed": true,
       "synthetic_payloads_retained": false,
       "source_report": "https://github.com/dhar174/zmachine_if_remix_plugin/blob/1c89e456b5fa686ccf5660918a6d925890956f0c/docs/evidence/release-readiness.md#signed-combined-save-runtime-boundary"
+    },
+    {
+      "id": "issue101-integrated-competing-worker-recovery",
+      "disposition": "passed",
+      "tested_revision": "a92d59bf4db86c1dbc09da3a4d7500465898dc99",
+      "fixture_sha256": "96c80b804d4400ed1cf4f9e383727c4d7a0f2925e1eac4e6bbe15bd455190c2b",
+      "policy_sha256": null,
+      "runtime_revision": null,
+      "adapter_revision": "dcd0848a105798679f43c542a8402ea4df28cd1b7ced4aea843f2251430b4e49",
+      "model": null,
+      "skill_release": null,
+      "artifact_revision": "f6cb1be3b461733e0d833901e5aed28aa8fdf049",
+      "observed_on": "2026-12-05",
+      "service_archive_sha256": "876bcc47b1fb1aa5d41c9afd2bd160cacefd7cd0f7f8743ea4b7a6eb96f77381",
+      "local_driver_sha256": "43fbcb5099648647ce1add8dcca3f18f7ab66e897cf20eb2c0062ae75e421710",
+      "environment": {
+        "platform": "linux",
+        "node": "24.23.0",
+        "broker_node": "24.13.0",
+        "docker_engine": "29.8.0",
+        "image_base": "sha256:6bf06de8117fff9f34ff54aa84eac04906fef1af102cf31f1f685697afca887d"
+      },
+      "fault": {
+        "remover_exit_before_termination": 84,
+        "worker_still_running_verified": true,
+        "overlapping_replacements": 2,
+        "successful_termination_requests": 1,
+        "rival_skipped_while_claim_was_held": true,
+        "cleanup_replayed_from_journal": true,
+        "status": "ABORTED",
+        "retry_hint": "same_request"
+      },
+      "trials": [
+        {
+          "launch_through_competing_cleanup_and_replay_ms": 2092,
+          "healthy_commit_ms": 1817,
+          "fault_deadline_ms": 5001,
+          "test_image": "sha256:b7973f963256cafa6a74f850037b82cd75f7da675636ba21e1a737fed4a2deb1"
+        },
+        {
+          "launch_through_competing_cleanup_and_replay_ms": 2109,
+          "healthy_commit_ms": 1927,
+          "fault_deadline_ms": 5001,
+          "test_image": "sha256:055564101fd8dd8df2384accdb4c92f48c6c6940833c098d9d6e67ec9f11c0d0"
+        }
+      ],
+      "failed_request_fields_unchanged": [
+        "head",
+        "checkpoint_rows",
+        "request_row",
+        "event_rows"
+      ],
+      "healthy_committed_while_fault_claim_active": true,
+      "identical_retry_published_once": true,
+      "both_exact_receipts_replayed_after_sqlite_reopen": true,
+      "disposable_containers_images_and_launch_journals_removed": true,
+      "source_report": "https://github.com/dhar174/zmachine_if_remix_plugin/blob/f6cb1be3b461733e0d833901e5aed28aa8fdf049/docs/evidence/issue-101-worker-termination-rehearsal.md#competing-recovery-of-a-worker-that-is-still-running"
     },
     {
       "id": "issue101-integrated-post-removal-recovery",
