@@ -91,3 +91,24 @@ For the `d00acce` composition, the fixture SHA-256 was `96c80b804d4400ed1cf4f9e3
 This is a feasibility check of Node's permission model for the fixed worker, and the runtime has not been changed to use it. The granted directories are recursive and have not been minimized to individual files. Node describes its permission model as a safeguard for trusted code, without a hostile-code security guarantee. The Node 24 documentation does not list network access among its restricted resources. The Node 26 documentation describes a network permission, which this check did not exercise. OS-level filesystem and network isolation and a total-process memory limit remain unverified. [Node 24 permissions](https://nodejs.org/download/release/v24.13.0/docs/api/permissions.html) · [Node 26 permissions](https://nodejs.org/api/permissions.html)
 
 Release qualification still needs evidence for resource isolation, CPU and memory containment, request-rate controls, malicious story and model content, the full transfer and recovery threat cases, and the complete supported release configuration. Review the native mutation boundary against the version delivered by issue #29. [Issue #29](https://github.com/dhar174/zmachine_if_remix_plugin/issues/29)
+
+## Native worker filesystem permission control
+
+The fixture coordinator starts native workers with the Node permission model, the existing 128 MiB V8 old-space setting, an empty environment, and the existing bounded standard I/O. The read allowlist covers the source or compiled engine directory, its installed dependencies and package metadata, the pinned interpreter and checkpoint support, and the bundled seeded Z5 file. The process is granted no filesystem writes, subprocess creation, native addons, or worker-thread access through this permission model. The exact upload bytes travel over standard input. Keep private service configuration and SQLite state outside the granted code and fixture locations.
+
+A local production-launch-argument probe observed permitted worker and fixture reads and denied an unlisted read, writes, and subprocess creation through Node's permission API. The compiled coordinator bootstrapped and recreated a seeded checkpoint with the new flags. The local Windows Node 24.13.0 source adapter build was `2f317751bc0e19a4d58cf53ec0e9d1564d273282ce7368341e210d85028c7724` and the compiled build was `dcd0848a105798679f43c542a8402ea4df28cd1b7ced4aea843f2251430b4e49`. The runtime and checkpoint codec remain pinned as above. Security controls are tied to the selected process configuration. OS-level enforcement, Node 24 network isolation, and total-process memory containment remain unverified. The [Node permission documentation](https://nodejs.org/download/release/v24.13.0/docs/api/permissions.html) describes the limits for trusted code, inherited descriptors, and access mechanisms outside the checked filesystem APIs.
+
+The guarded launch changes the adapter build identity. The runtime registers the previously qualified producing identity for relocation-history validation and retains strict identity and prior-policy checks. The service supports normal recreation of the old fixture checkpoint format. The current build's new mutation is available only on current-build images. The local integration regression labels a valid test archive with the registered prior relocation build, imports it, and checks its native inventory and clocks. A prior read-only inspector identity still cannot substantiate a relocation event.
+
+Run these focused guarded-source checks from `engine/`.
+
+```text
+node --disable-warning=ExperimentalWarning --test --test-name-pattern "^#29|^authenticated native object inspection|^native restore rejects incompatible saved images|^native worker launch|^aborted native recreation|^browser and bearer|^authentication flow|^an oversized token|^in-flight token" tests/fixture-mcp.test.ts tests/native-relocation.test.ts tests/security-native-recovery.test.ts tests/security-auth.test.ts
+npm run build
+npm run typecheck
+npm run lint
+npm run test:schema
+npm audit --json
+```
+
+Thirteen selected tests and nine schema cases passed on the guarded source. The compiled recapture smoke, build, typecheck and lint passed. The audit returned zero findings at the time of the Windows check.

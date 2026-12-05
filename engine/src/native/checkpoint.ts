@@ -92,6 +92,11 @@ export const priorInspectionAdapter = extname(fileURLToPath(import.meta.url)) ==
   ? "d2db44d991a9baf29069424400c00e606984960db73e51601c4f82c477faf078"
   : "90ec55a92dd8e0761e7b00cb2238b473e35e1319b01623010368e104ac20ca7b";
 
+// Verified producing identities from #29, before the worker launch restrictions.
+export const priorRelocationAdapter = extname(fileURLToPath(import.meta.url)) === ".ts"
+  ? "6d0a03eda64a0166111ed8343c1c04da3c8e91d255bbe74b4b9f09313f846cc1"
+  : "36adbaedfb76da6df7c8a71adb52e14b3c9a387f96cb9fcc460174ad68283016";
+
 export function nativeIdentity(story = nativeStory) {
   return { ...(localIdentity ??= buildIdentity()), story_sha256: story };
 }

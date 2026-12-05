@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import type { Json } from "../contracts.ts";
 import { failure, ok } from "../turn/contracts.ts";
 import {
-  checkpointMemory, checkpointView, entityId, nativeIdentity, nativeStory, objects, priorFixtureAdapter, priorInspectionAdapter, validateCheckpoint,
+  checkpointMemory, checkpointView, entityId, nativeIdentity, nativeStory, objects, priorFixtureAdapter, priorInspectionAdapter, priorRelocationAdapter, validateCheckpoint,
 } from "./checkpoint.ts";
 import { publicProjection } from "./fixture-rules.ts";
 
@@ -33,7 +33,7 @@ export function lookupFixtureCapability(identity: Identity, operation: string, b
   }
   if (identity.story_sha256 !== nativeStory || identity.runtime_build !== current.runtime_build ||
       (identity.adapter_build !== current.adapter_build && identity.adapter_build !== priorFixtureAdapter &&
-        identity.adapter_build !== priorInspectionAdapter) ||
+        identity.adapter_build !== priorInspectionAdapter && identity.adapter_build !== priorRelocationAdapter) ||
       identity.checkpoint_format !== current.checkpoint_format ||
       operation !== "inspect.visible_objects" || (boundary !== "line" && boundary !== "character")) {
     return failure("CAPABILITY_MISSING", "This native inspection is outside verified capability coverage.");

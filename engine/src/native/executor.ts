@@ -9,7 +9,7 @@ import { ResolverSnapshot } from "../policy/resolver-contracts.ts";
 import type { Result } from "../ports.ts";
 import { TurnImage, failure, limits, ok } from "../turn/contracts.ts";
 import type { Access, TurnExecutor } from "../turn/contracts.ts";
-import { heidiStory, isNativeStory, nativeIdentity, nativePayload, nativeStory, priorFixtureAdapter, priorInspectionAdapter, startupRecord, validateCheckpoint } from "./checkpoint.ts";
+import { heidiStory, isNativeStory, nativeIdentity, nativePayload, nativeStory, priorFixtureAdapter, priorInspectionAdapter, priorRelocationAdapter, startupRecord, validateCheckpoint } from "./checkpoint.ts";
 import type { NativeInput } from "./checkpoint.ts";
 import type { NativeRelocation } from "./relocation-contract.ts";
 import { nativeInventoryConsistent, observeRelocation, projectRelocation, relocationCoverage } from "./relocation.ts";
@@ -29,12 +29,17 @@ const unsupported = () => failure("CAPABILITY_MISSING", "The pinned native check
 const invalid = () => failure("VALIDATION_FAILED", "Invalid native fixture image.");
 const storyDigest = (story?: Buffer) => story === undefined ? nativeStory : createHash("sha256").update(story).digest("hex");
 
+const workerReadPaths = ["../", "../../node_modules", "../../package.json",
+  "../../../experiments/vm-checkpoint", "../../../experiments/vm-io", "../../../tests/fixtures/zmachine/fixture.z5"];
+export const nativeWorkerOptions = Object.freeze(["--max-old-space-size=128", "--permission",
+  ...workerReadPaths.map((path) => "--allow-fs-read=" + fileURLToPath(new URL(path, import.meta.url)))]);
+
 function worker(request: Request, signal: AbortSignal, story?: Buffer): Promise<Result<Response>> {
   const input = JSON.stringify({ request, story: story?.toString("base64") });
   if (signal.aborted || Buffer.byteLength(input) > limits.checkpoint_bytes) return Promise.resolve(aborted());
   const script = new URL("worker" + extname(fileURLToPath(import.meta.url)), import.meta.url);
   return new Promise((resolve) => {
-    const child = spawn(process.execPath, ["--max-old-space-size=128", fileURLToPath(script)], {
+    const child = spawn(process.execPath, [...nativeWorkerOptions, fileURLToPath(script)], {
       stdio: ["pipe", "pipe", "pipe"], windowsHide: true, env: {},
     });
     const chunks: Buffer[] = [];
@@ -115,7 +120,7 @@ const inputOf = (operation: Parameters<TurnExecutor["project"]>[1]["operations"]
 
 function checkpointIdentity({ story_sha256, adapter_build }: TurnImage["checkpoint"]) {
   const current = nativeIdentity(story_sha256);
-  const compatible = adapter_build === priorInspectionAdapter ||
+  const compatible = adapter_build === priorRelocationAdapter || adapter_build === priorInspectionAdapter ||
     story_sha256 === nativeStory && adapter_build === priorFixtureAdapter;
   return compatible ? { ...current, adapter_build } : current;
 }

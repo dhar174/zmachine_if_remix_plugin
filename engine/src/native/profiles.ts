@@ -55,7 +55,7 @@ export function nativeReceiptMatches(previous: TurnImage | undefined, image: Tur
       const { item_id, to_id } = relocation.data;
       const operation = { kind: "native.relocate" as const, item_id, destination_id: to_id };
       if (old.adapter_build !== current.adapter_build || old.runtime_build !== current.runtime_build ||
-          old.checkpoint_format !== current.checkpoint_format || !relocationCoverage(previous, operation).ok) return false;
+          old.checkpoint_format !== current.checkpoint_format || !relocationCoverage(previous, operation, "history").ok) return false;
       const observed = observeRelocation(before.data.checkpoint, after.data.checkpoint, operation);
       return observed.ok && nonNativeResult && receipt.visibility === "owner" && receipt.time_cost === 0 &&
         canonicalJson(old.clocks) === canonicalJson(current.clocks) && canonicalJson(old.bridge ?? null) === canonicalJson(current.bridge ?? null) &&
@@ -63,10 +63,15 @@ export function nativeReceiptMatches(previous: TurnImage | undefined, image: Tur
         canonicalJson(receipt.narration_facts) === canonicalJson(observed.value.facts) &&
         canonicalJson([...events]) === canonicalJson(observed.value.events);
     }
-    if (story === nativeStory && !nativeInventoryTransitionConsistent(before.data.checkpoint, after.data.checkpoint)) return false;
-    const observed = story === heidiStory
-      ? observeHeidiReceipt(heidiView(before.data.checkpoint), heidiView(after.data.checkpoint))
-      : observeFixtureReceipt(checkpointView(before.data.checkpoint), checkpointView(after.data.checkpoint));
+    let observed;
+    if (story === heidiStory) {
+      observed = observeHeidiReceipt(heidiView(before.data.checkpoint), heidiView(after.data.checkpoint));
+    } else {
+      const prior = checkpointView(before.data.checkpoint);
+      const currentView = checkpointView(after.data.checkpoint);
+      if (prior.holder !== currentView.holder && !nativeInventoryTransitionConsistent(before.data.checkpoint, after.data.checkpoint)) return false;
+      observed = observeFixtureReceipt(prior, currentView);
+    }
     return observed !== undefined && nativeElapsed === observed.time_cost && receipt.time_cost === observed.time_cost &&
       receipt.in_fiction_result === observed.outcome && canonicalJson(receipt.native_output) === canonicalJson(observed.output) &&
       canonicalJson([...events]) === canonicalJson(observed.events);

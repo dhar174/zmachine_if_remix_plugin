@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { OwnerId } from "../src/contracts.ts";
-import { capture, checkpointView, nativeIdentity, nativePayload, nativeStory, objects, openStory, priorInspectionAdapter, send, storyBytes, validateCheckpoint } from "../src/native/checkpoint.ts";
+import { capture, checkpointView, nativeIdentity, nativePayload, nativeStory, objects, openStory, priorInspectionAdapter, priorRelocationAdapter, send, storyBytes, validateCheckpoint } from "../src/native/checkpoint.ts";
 import { createNativeFixtureExecutor, openNativeFixture } from "../src/native/executor.ts";
 import { nativeEntities } from "../src/native/profiles.ts";
 import { applyRelocation, brassKeyRelocation, nativeInventoryMatches, nativeInventoryTransitionConsistent, observeRelocation, relocationCoverage } from "../src/native/relocation.ts";
@@ -69,6 +69,7 @@ void test("#29 fails closed at mismatched builds and character input", async () 
     { runtime_build: "f".repeat(64) },
     { adapter_build: "f".repeat(64) },
     { adapter_build: priorInspectionAdapter },
+    { adapter_build: priorRelocationAdapter },
     { checkpoint_format: "format:other" },
   ]) {
     const denied = relocationCoverage({ ...image, native, checkpoint: { ...image.checkpoint, ...mismatch } }, brassKeyRelocation);

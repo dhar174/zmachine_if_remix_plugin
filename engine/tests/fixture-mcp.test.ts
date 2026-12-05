@@ -22,7 +22,7 @@ import { createFixtureExecutor } from "../src/fixture/synthetic-world.ts";
 import { fixtureServer } from "../src/mcp/server.ts";
 import { createDemoTrace } from "../src/mcp/demo-trace.ts";
 import { scopes } from "../src/mcp/tools.ts";
-import { capture, checkpointView, fingerprint, heidiStory, nativePayload, nativeStory, openStory, priorFixtureAdapter, priorInspectionAdapter, restore, send, storyBytes } from "../src/native/checkpoint.ts";
+import { capture, checkpointView, fingerprint, heidiStory, nativePayload, nativeStory, openStory, priorFixtureAdapter, priorInspectionAdapter, priorRelocationAdapter, restore, send, storyBytes } from "../src/native/checkpoint.ts";
 import { createNativeFixtureExecutor } from "../src/native/executor.ts";
 import { previewPolicy } from "../src/policy/policy-resolver.ts";
 import { TurnImage, failure } from "../src/turn/contracts.ts";
@@ -449,6 +449,11 @@ void test("#29 approved native brass-key relocation changes the original parser 
     const mislabeled = encodePortable(legacyArchive, transferKey);
     assert.ok(mislabeled);
     assert.equal(decodePortable(mislabeled, owner, transferKey), undefined);
+    const priorRelocation = structuredClone(untouchedArchive);
+    for (const entry of priorRelocation) entry.image.checkpoint.adapter_build = priorRelocationAdapter;
+    const priorPackage = encodePortable(priorRelocation, transferKey);
+    assert.ok(priorPackage);
+    assert.deepEqual(decodePortable(priorPackage, owner, transferKey), priorRelocation);
     const destinationDir = mkdtempSync(join(tmpdir(), "zirp-relocation-import-"));
     const destination = await harness(destinationDir, true, undefined, "native-z5", Date.now, true);
     try {
@@ -465,6 +470,12 @@ void test("#29 approved native brass-key relocation changes the original parser 
       assert.equal(importedContext.native?.projection?.inventory.some(({ name }) => name === "brass key"), false);
       assert.deepEqual(importedContext.clocks, holding.clocks);
       assert.deepEqual(publishedImage(join(destinationDir, "fixture.sqlite")).native, after.native);
+      const priorUpload = take(destination.service.uploadPrivateStory(owner, "combined", storyBytes()));
+      const importedPrior = take(await destination.service.importPrivateSession(owner, priorUpload, "request:import-prior-relocation", priorPackage));
+      const priorContext = context.parse(await destination.call("get_turn_context", { version,
+        session_id: importedPrior.head.session_id, branch_id: importedPrior.head.branch_id })).context;
+      assert.equal(priorContext.native?.projection?.inventory.length, 0);
+      assert.deepEqual(priorContext.clocks, holding.clocks);
     } finally {
       await destination.close();
       rmSync(destinationDir, { recursive: true, force: true });

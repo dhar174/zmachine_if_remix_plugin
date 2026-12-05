@@ -148,7 +148,7 @@ export function worldTransitionValid(previous: TurnImage | undefined, image: Tur
 
 function nativeRelocationAllowed(previous: TurnImage, record: DurableReceipt, event: z.infer<typeof NativeRelocationEvent>) {
   const operation = { kind: "native.relocate" as const, item_id: event.item_id, destination_id: event.to_id };
-  const native = projectRelocation(previous, operation);
+  const native = projectRelocation(previous, operation, "history");
   if (!native.ok) return false;
   const entities = nativeInventoryPlanningEntities(previous.snapshot.entities,
     nativePayload.parse(previous.native).checkpoint, relocationEffects);
