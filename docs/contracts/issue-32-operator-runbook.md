@@ -42,6 +42,17 @@ Use a redistributable fixture and an authenticated owner. Keep opaque identifier
 
 The recorded #27 live trial exercises this sequence in its pinned ChatGPT web configuration. The separate [restore runbook](issue-21-restore-runbook.md) describes replay and crash recovery in detail.
 
+## Capture evidence from an actual client
+
+Use a fresh trial for each proposed client and record the service source, both archive digests, the seeded fixture digest, and the actual service Node version. Verify which app and skill versions the signed-in client exposes. Record an unavailable version as unavailable and leave the affected qualification open. Use a physical Android device for the Android trial.
+
+1. For the seeded private fixture, set `demo_trace_file` to a new absolute path outside Git in the owner's restricted trial directory before starting the service. Review the existing trace-capture scope and start the short-lived route when the owner and device are ready. [Trace configuration](issue-27-integrated-demo-runbook.md)
+2. Have the owner use the independent authenticated browser to approve the upload. Privately compare the handle issued from that upload with the handle used by the successful `open_story_session` call. Verify the fixture digest in the resulting context. In the published trace, use its redacted `launch` alias. Use that same alias in the separate redacted browser-upload observation and record the exact source and service archive digest. A bundled fixture launch exercises a different path, so record it separately.
+3. In the main client, record the tool sequences for the intended Editor change, the successful combined save, and the successful restore of that save. Verify the Editor request against the receipt, and verify that the restored head advances to a fresh generation in the same session with the saved origin. Keep browser approval and player-visible results in the dated report. For a live-model cohort, assign stable redacted aliases for each fresh conversation, private upload, and game session across the cohort's files.
+4. Review the trace and browser observation before copying their redacted forms to the evidence directory. Compute SHA-256 from the retained redacted file bytes. Link the exact service trace, browser observation, and dated report to the applicable execution and case records. Stop at the reached checkpoint if authorization or import fails, and capture the terminal route, tool, and cleanup outcomes. [Acceptance evidence fields](https://github.com/dhar174/zmachine_if_remix_plugin/blob/d74aeff634b087169ef85a60ab30a2d83501af5a/docs/evidence/acceptance-report.md#qualification-procedure-audit)
+
+The service tool trace captures structured MCP calls. The separately observed browser upload records the consent step the tool trace cannot see. Repository evidence uses redacted aliases and digests throughout. Keep raw browser requests, session handles, and credentials in the restricted trial environment.
+
 ## Private data lifecycle
 
 The service database can contain uploaded story bytes, directive text, checkpoints, history, and receipts. A portable combined download can contain story text, spoilers, and player-created content. The model receives the context and native output authorized by the session. ChatGPT's retention settings govern its conversation separately. Restrict database, backup, download, configuration, and key access. Keep those materials, authentication headers, raw transcripts, and private URLs out of repository artifacts and public logs.
