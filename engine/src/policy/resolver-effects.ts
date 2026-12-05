@@ -141,6 +141,14 @@ export function deriveFootprint(snapshot: ResolverSnapshot, entities: Map<string
       seeds = resolvedCapability.capability.effects;
       break;
     }
+    case "native.relocate": {
+      if (snapshot.mode !== "EDITOR" || !snapshot.clock.native_running || native?.pending.kind !== "line") {
+        throw missing("native_relocation", "Native relocation requires Editor mode at the supported native line prompt.");
+      }
+      resolvedCapability = resolveCapability(operation.kind);
+      seeds = resolvedCapability.capability.effects;
+      break;
+    }
     case "inspect.entity": {
       const entity = present(operation.entity_id);
       if (entity.origin === "native" || entity.surfaces.some((surface) => surface.owner === "native")) {

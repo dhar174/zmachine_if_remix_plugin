@@ -3,6 +3,7 @@ import type { EffectRef, EntityProjection } from "../policy/resolver-contracts.t
 import { failure, ok } from "../turn/contracts.ts";
 import { entityId, objects } from "./checkpoint.ts";
 import type { NativeInput, checkpointView } from "./checkpoint.ts";
+import { inventoryContentsEffects } from "./relocation.ts";
 
 export type View = ReturnType<typeof checkpointView>;
 const fixtureState = "native:fixture";
@@ -73,7 +74,14 @@ export function nativeEffects(view: View, input: NativeInput) {
     return failure("NEEDS_CLARIFICATION", "The intended entity is unobserved in the current scope.");
   }
   if (input.text.length > (view.maxlen ?? 0)) return failure("CAPABILITY_MISSING", "The line exceeds the native input buffer.");
-  return ok(commands[command].map(effect));
+  const effects = commands[command].map(effect);
+  if ((command === "take brass key" || command === "unlock vault door with brass key") && view.holder === view.room) {
+    effects.push(...inventoryContentsEffects(view.room, objects.player));
+  }
+  if (command === "drop brass key" && view.holder === objects.player) {
+    effects.push(...inventoryContentsEffects(objects.player, view.room));
+  }
+  return ok(effects);
 }
 
 const names = {
@@ -163,7 +171,8 @@ export function observe(before: View, after: View, input: NativeInput) {
   const time_cost = after.turns - before.turns;
   const changed = fieldNames.filter((field) => canonicalDigest(before[field]) !== canonicalDigest(after[field]));
   const effects = changed.map(effect);
-  const allowed = new Set(covered.value.map(({ field }) => field));
+  if (before.holder !== after.holder) effects.push(...inventoryContentsEffects(before.holder, after.holder));
+  const allowed = new Set(covered.value.map((entry) => canonicalDigest(entry)));
   const chime = output.includes("[F06:event=chime]");
   // On this story, the parser can take the key before checking an unlocked door.
   const tookKeyBeforeFailedUnlock = input.kind === "line" && input.text === "unlock vault door with brass key" &&
@@ -173,7 +182,7 @@ export function observe(before: View, after: View, input: NativeInput) {
     field !== "turns" && !(tookKeyBeforeFailedUnlock && (field === "holder" || field === "moved")));
   if (!outcome || after.pending.kind !== (menu ? "character" : "line") || time_cost !== (menu ? 0 : 1) ||
       (!menu && !output.includes("[F06:turn=" + after.turns + "]")) || chime !== (time_cost === 1 && after.turns === 3) ||
-      effects.some(({ field }) => !allowed.has(field)) || unexpectedFailureEffect) return invalid();
+      effects.some((entry) => !allowed.has(canonicalDigest(entry))) || unexpectedFailureEffect) return invalid();
   return ok({ outcome, time_cost, output: [output], effects,
     events: chime ? [{ kind: "native_timer", event: "chime", turn: after.turns }] : [] });
 }

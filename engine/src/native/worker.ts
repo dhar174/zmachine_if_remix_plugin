@@ -3,11 +3,14 @@ import { z } from "zod";
 import { canonicalDigest } from "../contracts.ts";
 import { limits } from "../turn/contracts.ts";
 import { capture, fingerprint, heidiStory, nativeIdentity, openStory, restore, send, storyBytes, validateStoryBytes } from "./checkpoint.ts";
+import { NativeRelocation } from "./relocation-contract.ts";
+import { applyRelocation } from "./relocation.ts";
 import { coveredInput, interpreterInput, nativeView } from "./profiles.ts";
 
 const requests = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("bootstrap") }),
   z.strictObject({ kind: z.literal("verify"), checkpoint: z.json() }),
+  z.strictObject({ kind: z.literal("relocate"), checkpoint: z.json(), operation: NativeRelocation }),
   z.strictObject({ kind: z.literal("execute"), checkpoint: z.json(), input: z.discriminatedUnion("kind", [
     z.strictObject({ kind: z.literal("line"), text: z.string() }),
     z.strictObject({ kind: z.literal("character"), value: z.string() }),
@@ -69,6 +72,9 @@ async function main() {
       }
       opening = { command: "SEED 42", output: [first.delta, seed.delta], startup_counter: 7 };
     }
+  } else if (request.kind === "relocate") {
+    if (digest === heidiStory) throw new Error("Relocation requires the seeded Z5 story.");
+    applyRelocation(adapter.__g1bInternals().vm, request.checkpoint, request.operation);
   } else if (request.kind === "execute") {
     if (digest === heidiStory) {
       Math.random = () => { throw new Error("Unseeded continuation is outside Heidi qualification."); };
