@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
+import { relocationCapability } from "../native/relocation-contract.ts";
 import { CombinedCheckpoint, DirectiveBundle, HeadExpectation, Revision, canonicalDigest, canonicalJson } from "../contracts.ts";
 import type { Json } from "../contracts.ts";
 import type { Result } from "../ports.ts";
@@ -20,6 +21,10 @@ export function supported(plan: EffectPlan): boolean {
   if (first && isBridgeAction(first.operation)) {
     return operations.length === 1 && plan.route === "bridged" && plan.time === "none" &&
       !plan.world_mode && !plan.amendment && first.capability_ids.includes(pedestalCapability);
+  }
+  if (first?.operation.kind === "native.relocate") {
+    return operations.length === 1 && plan.route === "native" && plan.time === "none" &&
+      !plan.world_mode && !plan.amendment && first.capability_ids.includes(relocationCapability);
   }
   if (plan.world_mode) return plan.route === "remix" && operations.length <= limits.operations;
   return operations.length <= limits.operations && operations.every(({ operation, effects }) => {
@@ -109,9 +114,9 @@ export function buildImage(before: TurnImage, execution: Execution, plan: Effect
     if (!verified.ok) return verified;
     if (canonicalDigest(z.json().parse(execution)) !== canonicalDigest(z.json().parse(verified.value))) return invalidEffect();
   } else if (execution.world !== undefined) return invalidEffect();
-  const runNative = plan.time === "native";
+  const runNative = plan.time === "native" || first?.kind === "native.relocate";
   if (!Number.isSafeInteger(execution.time_cost) || execution.time_cost < 0 ||
-      (!runNative && execution.time_cost !== 0) || execution.events.length > limits.events ||
+      (plan.time !== "native" && execution.time_cost !== 0) || execution.events.length > limits.events ||
       !fits(JSON.stringify([execution.output, execution.facts]), limits.output_bytes)) {
     return failure("ABORTED", "The isolated turn exceeded its execution or output budget.");
   }

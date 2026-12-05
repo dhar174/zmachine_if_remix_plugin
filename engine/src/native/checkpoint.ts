@@ -40,7 +40,7 @@ export type NativeInput = { kind: "line"; text: string } | { kind: "character"; 
 type ProbeInput = { kind: "line"; text: string } | { kind: "char"; key: string };
 type ProbeStep = { status: string; delta: string; errors: unknown[]; unexpectedGlk: unknown[] };
 type Adapter = { start(): ProbeStep; send(input: ProbeInput): ProbeStep;
-  __g1bInternals(): { vm: { xorshift_seed: number } } };
+  __g1bInternals(): { vm: { xorshift_seed: number; insert_obj(item: number, destination: number): void } } };
 type Codec = {
   captureCheckpoint(adapter: Adapter, identity: typeof expected): Json;
   restoreCheckpoint(envelope: Json, story: Buffer, identity: typeof expected): Adapter;
@@ -74,7 +74,7 @@ function buildIdentity() {
   if (probe.runtimeRevision !== runtimeRevision || probe.runtimeBuildSha256 !== runtimeBuild ||
       probe.adapterBuildSha256 !== codecBuild) throw new Error("The pinned interpreter or checkpoint codec differs.");
   const ext = extname(fileURLToPath(import.meta.url));
-  const modules = ["checkpoint", "worker", "executor", "fixture-rules", "heidi-rules", "profiles"].map((name) =>
+  const modules = ["checkpoint", "worker", "executor", "fixture-rules", "heidi-rules", "profiles", "relocation", "relocation-contract"].map((name) =>
     sha256(readFileSync(new URL(name + ext, import.meta.url))));
   return {
     story_sha256: nativeStory, runtime_build: runtimeBuild,
@@ -86,6 +86,11 @@ function buildIdentity() {
 export const priorFixtureAdapter = extname(fileURLToPath(import.meta.url)) === ".ts"
   ? "f231b969adf08e215249469e7210566154e0a080ea65b0a9c4ed5196b68a1557"
   : "70e18b5e5bf0124b1087956ef07bf04b42bbb9d338fbeeb5ffc2dfe3952b6311";
+
+// Source/emitted identities at the accepted #28 revision. The runtime and checkpoint codec are unchanged.
+export const priorInspectionAdapter = extname(fileURLToPath(import.meta.url)) === ".ts"
+  ? "d2db44d991a9baf29069424400c00e606984960db73e51601c4f82c477faf078"
+  : "90ec55a92dd8e0761e7b00cb2238b473e35e1319b01623010368e104ac20ca7b";
 
 export function nativeIdentity(story = nativeStory) {
   return { ...(localIdentity ??= buildIdentity()), story_sha256: story };

@@ -9,8 +9,10 @@ import { ResolverSnapshot } from "../policy/resolver-contracts.ts";
 import type { Result } from "../ports.ts";
 import { TurnImage, failure, limits, ok } from "../turn/contracts.ts";
 import type { Access, TurnExecutor } from "../turn/contracts.ts";
-import { heidiStory, isNativeStory, nativeIdentity, nativePayload, nativeStory, priorFixtureAdapter, startupRecord, validateCheckpoint } from "./checkpoint.ts";
+import { heidiStory, isNativeStory, nativeIdentity, nativePayload, nativeStory, priorFixtureAdapter, priorInspectionAdapter, startupRecord, validateCheckpoint } from "./checkpoint.ts";
 import type { NativeInput } from "./checkpoint.ts";
+import type { NativeRelocation } from "./relocation-contract.ts";
+import { nativeInventoryConsistent, observeRelocation, projectRelocation, relocationCoverage } from "./relocation.ts";
 import { coveredInput, nativeEntities, nativeProjection, nativeView, observeNative } from "./profiles.ts";
 
 const response = z.strictObject({
@@ -20,7 +22,8 @@ const response = z.strictObject({
 });
 type Response = z.infer<typeof response>;
 type Request = { kind: "bootstrap" } | { kind: "verify"; checkpoint: Response["checkpoint"] } |
-  { kind: "execute"; checkpoint: Response["checkpoint"]; input: NativeInput };
+  { kind: "execute"; checkpoint: Response["checkpoint"]; input: NativeInput } |
+  { kind: "relocate"; checkpoint: Response["checkpoint"]; operation: NativeRelocation };
 const aborted = () => failure("ABORTED", "The native candidate did not complete within its worker bounds.", "same_request");
 const unsupported = () => failure("CAPABILITY_MISSING", "The pinned native checkpoint or transition could not be verified.");
 const invalid = () => failure("VALIDATION_FAILED", "Invalid native fixture image.");
@@ -112,8 +115,9 @@ const inputOf = (operation: Parameters<TurnExecutor["project"]>[1]["operations"]
 
 function checkpointIdentity({ story_sha256, adapter_build }: TurnImage["checkpoint"]) {
   const current = nativeIdentity(story_sha256);
-  return story_sha256 === nativeStory && adapter_build === priorFixtureAdapter
-    ? { ...current, adapter_build: priorFixtureAdapter } : current;
+  const compatible = adapter_build === priorInspectionAdapter ||
+    story_sha256 === nativeStory && adapter_build === priorFixtureAdapter;
+  return compatible ? { ...current, adapter_build } : current;
 }
 
 export function createNativeFixtureExecutor(storyFor: (scope: Access) => Buffer | undefined = () => undefined): TurnExecutor {
@@ -123,6 +127,10 @@ export function createNativeFixtureExecutor(storyFor: (scope: Access) => Buffer 
       const story = image.checkpoint.story_sha256;
       if (!isNativeStory(story)) return synthetic.project(image, proposal);
       const operation = proposal.operations[0];
+      if (operation?.kind === "native.relocate") {
+        if (proposal.mode !== "EDITOR" || proposal.operations.length !== 1) return unsupported();
+        return projectRelocation(image, operation);
+      }
       const input = inputOf(operation);
       if (!operation || !input || proposal.operations.length !== 1) return ok(null);
       const pending = image.checkpoint.native_state.pending_input;
@@ -140,6 +148,19 @@ export function createNativeFixtureExecutor(storyFor: (scope: Access) => Buffer 
     async execute(image, plan, budget, signal) {
       const story = image.checkpoint.story_sha256;
       if (!isNativeStory(story)) return synthetic.execute(image, plan, budget, signal);
+      const operation = plan.operations[0]?.operation;
+      if (operation?.kind === "native.relocate") {
+        const scope = relocationCoverage(image, operation);
+        if (!scope.ok) return scope;
+        const payload = nativePayload.parse(image.native);
+        const result = await verified({ kind: "relocate", checkpoint: payload.checkpoint, operation }, signal, storyFor(image.snapshot.head));
+        if (!result.ok) return result;
+        const observed = observeRelocation(payload.checkpoint, result.value.checkpoint, operation);
+        if (!observed.ok) return observed;
+        const entities = [...image.snapshot.entities.filter(({ origin }) => origin === "remix"), ...nativeEntities(story, result.value.checkpoint)];
+        return ok({ ...observed.value, pending: image.checkpoint.native_state.pending_input, entities,
+          native: { ...payload, checkpoint: result.value.checkpoint } });
+      }
       if (plan.time !== "native") {
         const entities = image.snapshot.entities;
         const events = executeFixtureOverlay(entities, plan);
@@ -162,11 +183,22 @@ export function createNativeFixtureExecutor(storyFor: (scope: Access) => Buffer 
     verifyNative(image, execution, plan) {
       const story = image.checkpoint.story_sha256;
       if (!isNativeStory(story)) return synthetic.verifyNative(image, execution, plan);
-      const input = inputOf(plan.operations[0]?.operation);
-      if (!input) return invalid();
+      const operation = plan.operations[0]?.operation;
       const old = nativePayload.parse(image.native);
       const next = nativePayload.parse(execution.native);
       const after = nativeView(story, next.checkpoint);
+      if (operation?.kind === "native.relocate") {
+        const scope = relocationCoverage(image, operation);
+        if (!scope.ok) return scope;
+        const observed = observeRelocation(old.checkpoint, next.checkpoint, operation);
+        if (!observed.ok) return observed;
+        const { output, effects, events, facts, time_cost, outcome } = execution;
+        return canonicalDigest({ output: [...output], effects: [...effects], events: [...events], facts: [...facts], time_cost, outcome }) ===
+          canonicalDigest(observed.value) && canonicalDigest(execution.pending) === canonicalDigest(after.pending) &&
+          canonicalDigest(old.opening) === canonicalDigest(next.opening) ? ok(undefined) : invalid();
+      }
+      const input = inputOf(operation);
+      if (!input) return invalid();
       const observed = observeNative(story, old.checkpoint, next.checkpoint, input);
       if (!observed.ok) return observed;
       const { output, effects, events, time_cost, outcome } = execution;
@@ -194,6 +226,7 @@ export function createNativeFixtureExecutor(storyFor: (scope: Access) => Buffer 
         validateCheckpoint(payload.checkpoint, story);
         const view = nativeView(story, payload.checkpoint);
         return Object.entries(identity).every(([key, value]) => checkpoint[key as keyof typeof identity] === value) &&
+          (story !== nativeStory || nativeInventoryConsistent(payload.checkpoint)) &&
           view.startup === payload.opening.startup_counter && view.output.startsWith(payload.opening.output.join("")) &&
           view.turns === checkpoint.clocks.native && view.pending.kind === checkpoint.native_state.pending_input.kind &&
           canonicalDigest(nativeEntities(story, payload.checkpoint)) === canonicalDigest(snapshot.entities.filter(({ origin }) => origin === "native"))
