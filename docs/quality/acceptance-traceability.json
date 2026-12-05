@@ -2323,6 +2323,30 @@
           ]
         },
         {
+          "evidence_id": "A25-issue101-integrated-recovery-claim-takeover",
+          "layer": "fault_concurrency",
+          "disposition": "partial",
+          "tested_revision": "a92d59bf4db86c1dbc09da3a4d7500465898dc99",
+          "fixture_sha256": "96c80b804d4400ed1cf4f9e383727c4d7a0f2925e1eac4e6bbe15bd455190c2b",
+          "policy_sha256": null,
+          "runtime_revision": null,
+          "adapter_revision": "dcd0848a105798679f43c542a8402ea4df28cd1b7ced4aea843f2251430b4e49",
+          "model": null,
+          "skill_release": null,
+          "artifact_revision": null,
+          "artifact": "docs/evidence/acceptance-report.md#separated-worker-release-gaps",
+          "source_artifact": "https://github.com/dhar174/zmachine_if_remix_plugin/blob/b3ec43f00de4ca7466e7a7fc00b386c75cd65d9e/docs/evidence/issue-101-worker-termination-rehearsal.md#takeover-after-a-recovery-claimant-exits",
+          "source_artifact_revision": "b3ec43f00de4ca7466e7a7fc00b386c75cd65d9e",
+          "procedure": "Run the exact package through the test harness and observe the claimant child exit. Pass the successor the journal path and observed process ID, verify that the former journal identity cannot complete cleanup, and replay both original receipts.",
+          "execution_ids": [
+            "issue101-integrated-recovery-claim-takeover"
+          ],
+          "result": "After the successor cleaned up the worker, an identical retry committed the affected request once and both owners' exact receipts replayed. The durable journal also replayed its own cleanup without another termination.",
+          "limitations": [
+            "The local harness observed the actual exit of the process it launched. Automatic claimant-loss detection and stale external worker actions or result delivery remain unqualified."
+          ]
+        },
+        {
           "evidence_id": "A25-issue101-integrated-competing-worker-recovery",
           "layer": "fault_concurrency",
           "disposition": "partial",
@@ -2735,6 +2759,30 @@
             "Issue #30 remains open and final qualification includes issue #29."
           ],
           "source_artifact_revision": "2800d726144a57945f3f078b13730181431ccb8e"
+        },
+        {
+          "evidence_id": "A28-issue101-integrated-recovery-claim-takeover",
+          "layer": "fault_concurrency",
+          "disposition": "partial",
+          "tested_revision": "a92d59bf4db86c1dbc09da3a4d7500465898dc99",
+          "fixture_sha256": "96c80b804d4400ed1cf4f9e383727c4d7a0f2925e1eac4e6bbe15bd455190c2b",
+          "policy_sha256": null,
+          "runtime_revision": null,
+          "adapter_revision": "dcd0848a105798679f43c542a8402ea4df28cd1b7ced4aea843f2251430b4e49",
+          "model": null,
+          "skill_release": null,
+          "artifact_revision": null,
+          "artifact": "docs/evidence/acceptance-report.md#separated-worker-release-gaps",
+          "source_artifact": "https://github.com/dhar174/zmachine_if_remix_plugin/blob/b3ec43f00de4ca7466e7a7fc00b386c75cd65d9e/docs/evidence/issue-101-worker-termination-rehearsal.md#takeover-after-a-recovery-claimant-exits",
+          "source_artifact_revision": "b3ec43f00de4ca7466e7a7fc00b386c75cd65d9e",
+          "procedure": "Run the exact package through the test harness and observe the claimant child exit. Pass the successor the journal path and observed process ID, verify that the former journal identity cannot complete cleanup, and replay both original receipts.",
+          "execution_ids": [
+            "issue101-integrated-recovery-claim-takeover"
+          ],
+          "result": "The test harness observed the claimant exit. A successor acquired its claim with a conditional journal update, verified that a synthetic cleanup update using the former identity changed zero rows, and then verified and removed the still-running worker once.",
+          "limitations": [
+            "The local harness observed the actual exit of the process it launched. Automatic claimant-loss detection and stale external worker actions or result delivery remain unqualified."
+          ]
         },
         {
           "evidence_id": "A28-issue101-integrated-competing-worker-recovery",
@@ -6220,6 +6268,63 @@
       "test_stores_and_container_removed": true,
       "synthetic_payloads_retained": false,
       "source_report": "https://github.com/dhar174/zmachine_if_remix_plugin/blob/1c89e456b5fa686ccf5660918a6d925890956f0c/docs/evidence/release-readiness.md#signed-combined-save-runtime-boundary"
+    },
+    {
+      "id": "issue101-integrated-recovery-claim-takeover",
+      "disposition": "passed",
+      "tested_revision": "a92d59bf4db86c1dbc09da3a4d7500465898dc99",
+      "fixture_sha256": "96c80b804d4400ed1cf4f9e383727c4d7a0f2925e1eac4e6bbe15bd455190c2b",
+      "policy_sha256": null,
+      "runtime_revision": null,
+      "adapter_revision": "dcd0848a105798679f43c542a8402ea4df28cd1b7ced4aea843f2251430b4e49",
+      "model": null,
+      "skill_release": null,
+      "artifact_revision": "b3ec43f00de4ca7466e7a7fc00b386c75cd65d9e",
+      "observed_on": "2026-12-05",
+      "service_archive_sha256": "876bcc47b1fb1aa5d41c9afd2bd160cacefd7cd0f7f8743ea4b7a6eb96f77381",
+      "local_driver_sha256": "319f8b9d93e98061d04e3ce73407bb7506c6883d82c1f1cfdc3e04387d77b595",
+      "environment": {
+        "platform": "linux",
+        "node": "24.23.0",
+        "broker_node": "24.13.0",
+        "docker_engine": "29.8.0",
+        "image_base": "sha256:6bf06de8117fff9f34ff54aa84eac04906fef1af102cf31f1f685697afca887d"
+      },
+      "fault": {
+        "claimant_exit_after_recording_claim": 83,
+        "child_exit_verified_by_harness": true,
+        "former_journal_identity_rows_updated": 0,
+        "worker_still_running_verified": true,
+        "termination_requests": 1,
+        "cleanup_replayed_from_journal": true,
+        "status": "ABORTED",
+        "retry_hint": "same_request"
+      },
+      "trials": [
+        {
+          "launch_through_takeover_cleanup_and_replay_ms": 2189,
+          "healthy_commit_ms": 1880,
+          "fault_deadline_ms": 5002,
+          "test_image": "sha256:5fcb67a2b2cb086b8ca3811a35dda860dacf0e35189e41a559197d6a8bd09476"
+        },
+        {
+          "launch_through_takeover_cleanup_and_replay_ms": 2121,
+          "healthy_commit_ms": 1954,
+          "fault_deadline_ms": 5001,
+          "test_image": "sha256:5429298c67f13fe17c8c854d576124d350b469ddd4bb6cfe19ee6af73385753a"
+        }
+      ],
+      "failed_request_fields_unchanged": [
+        "head",
+        "checkpoint_rows",
+        "request_row",
+        "event_rows"
+      ],
+      "healthy_committed_while_fault_claim_active": true,
+      "identical_retry_published_once": true,
+      "both_exact_receipts_replayed_after_sqlite_reopen": true,
+      "disposable_containers_images_and_launch_journals_removed": true,
+      "source_report": "https://github.com/dhar174/zmachine_if_remix_plugin/blob/b3ec43f00de4ca7466e7a7fc00b386c75cd65d9e/docs/evidence/issue-101-worker-termination-rehearsal.md#takeover-after-a-recovery-claimant-exits"
     },
     {
       "id": "issue101-integrated-competing-worker-recovery",
