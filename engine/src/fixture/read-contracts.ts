@@ -54,6 +54,7 @@ export const NarrationCheck = z.strictObject({
 });
 
 export const inspectionQuery = z.discriminatedUnion("kind", [
+  z.strictObject({ kind: z.literal("native_objects"), object_id: id.optional() }),
   z.strictObject({ kind: z.literal("facts") }),
   z.strictObject({ kind: z.literal("fact"), entity_id: contextEntity, field }),
   z.strictObject({ kind: z.literal("rules") }),
@@ -65,6 +66,30 @@ export const inspectionQuery = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("narration"), ...receiptKey,
     claims: z.array(z.strictObject({ evidence_id: id.nullable(), claim: submittedClaim })).max(16) }),
 ]);
+
+const nativeKnownParent = z.discriminatedUnion("state", [
+  z.strictObject({ state: z.literal("known"), value: contextEntity.nullable() }),
+  z.strictObject({ state: z.literal("unknown") }),
+]);
+const nativeUnknown = z.strictObject({ state: z.literal("unknown") });
+const nativeDigest = z.string().regex(/^[a-f0-9]{64}$/u);
+export const NativeInspection = z.strictObject({
+  capability: z.strictObject({
+    id: z.literal("capability:fixture-visible-object-inspection"),
+    operation: z.literal("inspect.visible_objects"),
+    identity: z.strictObject({ story_sha256: nativeDigest, runtime_build: nativeDigest,
+      adapter_build: nativeDigest, checkpoint_format: id }),
+    inspector_build: nativeDigest,
+    supported_boundaries: z.array(z.enum(["line", "character"])).length(2),
+    preconditions: z.array(id), read_set: z.array(id), write_set: z.array(id),
+    dependent_effects: z.array(id), recovery: z.literal("unchanged checkpoint"), evidence: z.array(id),
+  }),
+  objects: z.array(z.strictObject({
+    id: contextEntity, legacy_id: contextEntity, name: id, qualifier: id.nullable(),
+    structural_parent: nativeKnownParent, mapped_attributes: z.record(z.string(), z.boolean()),
+    semantic_role: nativeUnknown, unmapped_attributes: nativeUnknown, unmapped_properties: nativeUnknown,
+  })).max(32),
+});
 
 export const FactSelection = z.discriminatedUnion("status", [
   z.strictObject({ status: z.literal("PRESENT"), fact: ContextFact }),

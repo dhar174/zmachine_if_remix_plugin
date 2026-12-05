@@ -71,7 +71,7 @@ export const fixtureContext = z.strictObject({
   story_sha256: digest, pending_input: z.enum(["line", "character", "halted"]).nullable(),
   operations: z.array(z.enum(["initial_directive", "play", "editor_assignment", "policy_amendment", "inspect",
     "overlay.speech", "overlay.generate", "overlay.inventory", "rule.install", "offer.accept",
-    "bridge.author", "bridge.generate", "bridge.enter", "bridge.return"])),
+    "bridge.author", "bridge.generate", "bridge.enter", "bridge.return", "native.inspect"])),
   extension_anchor: z.literal(pedestalAnchor).optional(),
   bridge: BridgeScene.optional(),
   pending_offers: z.array(Offer.omit({ consumed_by: true })).max(32).optional(),
