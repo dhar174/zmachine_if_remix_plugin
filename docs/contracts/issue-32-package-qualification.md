@@ -51,6 +51,8 @@ Afterward, remove the explicitly identified disposable stage and verify its remo
 
 The exact distribution format remains to be selected. Construct the candidate from an explicit manifest and check its extracted file list and hashes against that manifest.
 
+The [internal service package v1](issue-32-service-package-v1.md) exercises one such manifest and an offline clean install. Its output remains a disposable rehearsal until the final candidate, rights, notices, and host checks are reviewed.
+
 | Component | Candidate contents and review |
 | --- | --- |
 | Plugin | The pinned `plugin/plugin.json`, four skill files, and the fixture MCP reference. Run the archive and bounded privacy checks, then review the complete extracted contents. |

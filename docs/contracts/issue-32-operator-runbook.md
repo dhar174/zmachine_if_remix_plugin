@@ -18,6 +18,8 @@ This runbook covers the bounded fixture service and the local issue #32 rehearsa
 
 The compiled service check exercises the separate browser approval route and a combined restore at a native character prompt. The compiled adapter also opens and recaptures the seeded native checkpoint. A separate staged source-level regression covers native line and character restores. See the [compiled-service evidence](../evidence/release-readiness.md#compiled-service-restore-rehearsal) for the tested revisions and scope.
 
+The [internal service package v1 procedure](issue-32-service-package-v1.md) separately builds and installs the actual compiled service file set from a pinned source revision using an existing offline npm cache. It includes production notices and checks a native edit and restore after installation.
+
 ## Configure an authorized private fixture
 
 Build the selected revision in `engine` using `npm ci` and `npm run build`. Keep the configuration file and SQLite database outside the checkout and give only the intended operator access. Use one coordinator for each database.
