@@ -4,7 +4,7 @@ This is a local #101 test of the fixture worker's process boundary. It uses the 
 
 ## Stage the fixed local image
 
-Run these PowerShell blocks on a machine with Docker Engine and the reviewed Node 24 Linux image. Set `$archive` to the exact retained service archive from composition `0a8d28734b133fd683c789532b565c2fe904dd0c`. Set `$modules` to the production-only dependency directory from that archive's reviewed offline install. The [package procedure](https://github.com/dhar174/zmachine_if_remix_plugin/blob/e3aff4346a247575779e86fa6d8ca904fbd261d8/docs/contracts/issue-32-service-package-v1.md#re-run-the-confined-linux-rehearsal) covers the package and dependency checks. Mount or copy only those two named local inputs. The setup container uses no network.
+Run these PowerShell blocks on a machine with Docker Engine, a compatible host `node` executable, and the reviewed Node 24 Linux image. Record the host Node version. Both recorded runs used Windows Node 24.13.0 to run the broker. Set `$archive` to the exact retained service archive from composition `0a8d28734b133fd683c789532b565c2fe904dd0c`. Set `$modules` to the production-only dependency directory from that archive's reviewed offline install. The [package procedure](https://github.com/dhar174/zmachine_if_remix_plugin/blob/e3aff4346a247575779e86fa6d8ca904fbd261d8/docs/contracts/issue-32-service-package-v1.md#re-run-the-confined-linux-rehearsal) covers the package and dependency checks. Mount or copy only those two named local inputs. The setup container uses no network.
 
 ```powershell
 $base = 'sha256:6bf06de8117fff9f34ff54aa84eac04906fef1af102cf31f1f685697afca887d'
@@ -35,7 +35,7 @@ if ($LASTEXITCODE -ne 0 -or $remaining) { throw 'Setup container remained' }
 
 ## Run the two termination tests
 
-Set `$mode = 'cpu-limit'` and run the following block. Then set `$mode = 'normal-137'` and run it again. Both use one CPU, 192 MiB, zero swap, 64 PIDs, a read-only root, no external network, and no Docker socket. The coordinator alone has a disposable SQLite tmpfs. The injected child code is fixed by the chosen mode. It either consumes its one-second CPU budget or exits normally with code 137. Workers otherwise run the unchanged compiled fixture code.
+Set `$mode = 'cpu-limit'` and run the following block. Then set `$mode = 'normal-137'` and run it again. Both use one CPU, 192 MiB, zero swap, 64 PIDs, a read-only root, no external network, and no Docker socket. The coordinator alone has a disposable SQLite tmpfs. The injected child code runs a fixed computation under a configured one-second CPU limit or exits normally with code 137. Workers otherwise run the unchanged compiled fixture code.
 
 ```powershell
 $env:ZIRP_PROBE_DOCKER_EXE = (Get-Command docker -ErrorAction Stop).Source
@@ -184,7 +184,7 @@ if ($LASTEXITCODE -ne 0 -or $remaining.Count) { throw 'At least one temporary wo
 if ($testExit -ne 0) { exit $testExit }
 ```
 
-In the `cpu-limit` run on Linux Node 24.23.0, the child was observed as `{code: null, signal: "SIGKILL"}` and the coordinator returned `ABORTED` with retry hint `same_request`. In `normal-137`, the child outcome was `{code: 137, signal: null}` and the coordinator returned `CAPABILITY_MISSING` with retry hint `none`. Both preserved the published state and replayed the exact successful retry receipt after SQLite reopened. The observed fault response times were 1,404 ms and 409 ms, respectively. The two run containers and every worker container were removed.
+In the `cpu-limit` run on Linux Node 24.23.0, the child was observed as `{code: null, signal: "SIGKILL"}` and the coordinator returned `ABORTED` with retry hint `same_request`. The configured limit and fixed workload support a CPU-limit explanation. The parent recorded the signal itself. In `normal-137`, the child outcome was `{code: 137, signal: null}` and the coordinator returned `CAPABILITY_MISSING` with retry hint `none`. Both preserved the published state and replayed the exact successful retry receipt after SQLite reopened. The first pair used image `sha256:69d100554f1469a8663418e6f0f45061b7284b3d6fa07b85a173810c94961474` and recorded fault response times of 1,404 ms and 409 ms. The rerun of the published blocks used image `sha256:2129eac89d200b35d38b221c83ff54d18ec80256801bb84104334d4f9a7bba94` and recorded 1,412 ms and 413 ms with the same outcomes. Removal of all test containers and both untagged test images was verified.
 
 After collecting the result and confirming no containers reference the exact test image, check its `org.zirp.rehearsal` label and remove that untagged image by its ID. Preserve the existing base image. Treat the image ID produced by each new run as a separate observed identity.
 
