@@ -4862,7 +4862,12 @@
       "tests_passed": 171,
       "tests_failed": 0,
       "tests_skipped": 0,
-      "source_report": "Coordinator-observed command output; publication in the corrected #30 threat model is pending."
+      "source_report": "Coordinator-observed command output; publication in the corrected #30 threat model is pending.",
+      "hosted_checks": {
+        "revision": "ba01a83ac68486d26eb437fa97be859a346a7ae9",
+        "passed": 15,
+        "total": 15
+      }
     }
   ],
   "issue27": {
@@ -4968,8 +4973,13 @@
         "concurrency": 2,
         "source": "Coordinator command output; corrected source report pending."
       },
-      "final_review": "pending",
-      "hosted_checks": "in progress",
+      "final_review": "A limited review of ba01a83 found an incorrect merge reference and no behavioral finding; corrected-head review is pending.",
+      "hosted_checks": {
+        "revision": "ba01a83ac68486d26eb437fa97be859a346a7ae9",
+        "passed": 15,
+        "total": 15,
+        "engine_workflow": "https://github.com/dhar174/zmachine_if_remix_plugin/actions/runs/47551244872"
+      },
       "candidate_qualification": "pending"
     }
   },

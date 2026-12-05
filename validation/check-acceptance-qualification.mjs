@@ -12,6 +12,12 @@ const evidence = new Map(inventory.cases.flatMap((item) => item.evidence.map((en
 const statuses = new Set(["not_run", "blocked", "failed", "passed", "waived"]);
 const procedureStates = new Set(["available", "partial", "missing"]);
 const inputStates = new Set(["available", "needed", "missing", "unknown", "optional"]);
+// Version 1.0.0 defines the complete audit set; adding targets requires a validator version update.
+const requiredTargets = new Set([
+  "candidate-engine-suite", "native-relocation", "hardening-and-resource-controls",
+  "package-and-install", "compiled-service-restore", "live-model-candidate",
+  "web-host-candidate", "desktop-host-candidate", "android-host-candidate", "spoiler-trials-issue26",
+]);
 const layers = new Set(["deterministic_engine", "native_adapter", "fault_concurrency", "static", "live_model", "host_device"]);
 const errors = [];
 const check = (condition, message) => { if (!condition) errors.push(message); };
@@ -31,11 +37,13 @@ check(candidate.fixture_sha256 == null || (typeof candidate.fixture_sha256 === "
 for (const field of ["plugin_sha256", "service_sha256", "runtime_build", "adapter_build"]) {
   check(candidate[field] === null || (typeof candidate[field] === "string" && /^[0-9a-f]{64}$/.test(candidate[field])), `Invalid candidate ${field}`);
 }
-check(Array.isArray(qualification.targets) && qualification.targets.length > 0, "Qualification targets are missing");
+check(Array.isArray(qualification.targets) && qualification.targets.length === requiredTargets.size,
+  "Version 1.0.0 requires exactly ten qualification targets");
 const ids = new Set();
 for (const target of qualification.targets ?? []) {
   check(typeof target.id === "string" && !ids.has(target.id), "Target IDs must be unique strings");
   ids.add(target.id);
+  check(requiredTargets.has(target.id), "Unknown qualification target " + target.id);
   check(layers.has(target.layer), `${target.id} has an invalid evidence layer`);
   check(statuses.has(target.status), `${target.id} has an invalid disposition`);
   check(procedureStates.has(target.procedure_state), `${target.id} has an invalid procedure state`);
@@ -107,6 +115,8 @@ for (const target of qualification.targets ?? []) {
     }
   }
 }
+
+for (const id of requiredTargets) check(ids.has(id), "Required target " + id + " is missing");
 
 if (errors.length) {
   for (const error of errors) console.error(error);

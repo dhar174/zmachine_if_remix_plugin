@@ -91,6 +91,10 @@ test("qualification reporting keeps candidate, host and waiver evidence distinct
 
   const invalid = [
     ["an unknown case", (copy) => { target(copy, "native-relocation").cases.push("A99"); }, /unknown acceptance cases/],
+    ["a removed Android target", (copy) => { copy.targets = copy.targets.filter((entry) => entry.id !== "android-host-candidate"); }, /Required target android-host-candidate is missing/],
+    ["a removed spoiler-waiver target", (copy) => { copy.targets = copy.targets.filter((entry) => entry.id !== "spoiler-trials-issue26"); }, /Required target spoiler-trials-issue26 is missing/],
+    ["a duplicate required target", (copy) => { copy.targets[0] = structuredClone(copy.targets[1]); }, /Target IDs must be unique/],
+    ["an unknown extra target in version 1.0.0", (copy) => { copy.targets.push({ ...structuredClone(copy.targets[0]), id: "future-target" }); }, /Unknown qualification target future-target/],
     ["an unpinned hardening revision", (copy) => { copy.candidate.hardening_revision = "main"; }, /Invalid candidate hardening_revision/],
     ["an unpinned packaging checker", (copy) => { copy.candidate.packaging_checker_revision = "draft"; }, /Invalid candidate packaging_checker_revision/],
     ["a malformed fixture digest", (copy) => { copy.candidate.fixture_sha256 = "abc"; }, /Invalid candidate fixture_sha256/],

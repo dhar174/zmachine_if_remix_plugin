@@ -92,7 +92,9 @@ if (manifest.issue30?.guarded_composition) {
     selected?.tested_revision === composition.tested_revision && selected.disposition === "passed" &&
     selected.focused_tests_passed === 16 && selected.selection_expression === null &&
     full?.tested_revision === composition.report_revision && full.disposition === "passed" &&
-    full.tests_passed === 171 && full.tests_failed === 0 && full.tests_skipped === 0,
+    full.tests_passed === 171 && full.tests_failed === 0 && full.tests_skipped === 0 &&
+    composition.hosted_checks?.revision === composition.report_revision &&
+    composition.hosted_checks?.passed === 15 && composition.hosted_checks?.total === 15,
   "The provisional hardening composition must retain separate focused and full-suite revisions");
 }
 if (manifest.issue29?.accepted) {
