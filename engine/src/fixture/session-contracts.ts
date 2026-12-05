@@ -27,11 +27,27 @@ const play = z.strictObject({ kind: z.literal("play"), input: TurnEnvelope.shape
 const directive = z.strictObject({ kind: z.literal("directive"), source_ref: opaque("source") });
 const speech = z.strictObject({ kind: z.literal("overlay.speech"), text: z.string().min(1).max(2048) });
 const install = z.strictObject({ kind: z.literal("rule.install"), mode: z.enum(["PLAY", "EDITOR"]), rule: RuleDefinition });
-export const requestAction = z.discriminatedUnion("kind", [play, directive, speech, install, OfferAccept, ...BridgeAction.options]);
+const overlayId = z.string().regex(/^remix:[A-Za-z0-9._:-]{1,194}$/u);
+const label = z.string().min(1).max(256).refine((text) => text === text.trim());
+const description = z.string().min(1).max(2048).refine((text) => text === text.trim());
+const generate = z.strictObject({ kind: z.literal("overlay.generate"), entity: z.discriminatedUnion("kind", [
+  z.strictObject({ kind: z.literal("character"), label, description }),
+  z.strictObject({ kind: z.literal("item"), label, holder_id: overlayId }),
+]) });
+const inventory = z.strictObject({ kind: z.literal("overlay.inventory"), operation: z.enum(["take", "drop", "grant"]), item_id: overlayId });
+export const requestAction = z.discriminatedUnion("kind", [
+  play, directive, speech, install, generate, inventory, OfferAccept, ...BridgeAction.options,
+]);
 export const preparedAction = z.discriminatedUnion("kind", [
-  play, directive.extend({ interpretation: ModelInterpretation }), speech, install, OfferAccept, ...BridgeAction.options,
+  play, directive.extend({ interpretation: ModelInterpretation }), speech, install, generate, inventory, OfferAccept, ...BridgeAction.options,
   z.strictObject({ kind: z.literal("mixed") }),
 ]);
+export type OverlayAction = z.infer<typeof generate> | z.infer<typeof inventory>;
+export function isEditorAction(action: z.infer<typeof requestAction> | { kind: "mixed" }): boolean {
+  return action.kind === "directive" || action.kind === "bridge.author" ||
+    action.kind === "rule.install" && action.mode === "EDITOR" ||
+    action.kind === "overlay.inventory" && action.operation === "grant";
+}
 export const capture = target.extend({ purpose: sourcePurpose, text: z.string().min(1).max(4096) });
 export const subset = z.strictObject({
   source_ref: opaque("source"), proposal_digest: digest,
@@ -54,7 +70,8 @@ export const fixtureContext = z.strictObject({
   head: publicHead, state: z.enum(["draft", "active"]), mode: z.enum(["PLAY", "EDITOR"]),
   story_sha256: digest, pending_input: z.enum(["line", "character", "halted"]).nullable(),
   operations: z.array(z.enum(["initial_directive", "play", "editor_assignment", "policy_amendment", "inspect",
-    "overlay.speech", "rule.install", "offer.accept", "bridge.author", "bridge.enter", "bridge.return"])),
+    "overlay.speech", "overlay.generate", "overlay.inventory", "rule.install", "offer.accept",
+    "bridge.author", "bridge.generate", "bridge.enter", "bridge.return"])),
   extension_anchor: z.literal(pedestalAnchor).optional(),
   bridge: BridgeScene.optional(),
   pending_offers: z.array(Offer.omit({ consumed_by: true })).max(32).optional(),
@@ -70,6 +87,10 @@ export const compilerView = z.strictObject({
   purpose: sourcePurpose, request_id: requestId, context_digest: digest,
   fields: z.array(z.strictObject({ entity_id: z.string(), field: z.string() })),
   active_rules: CompilationInput.shape.active_rules, guards: CompilationInput.shape.guards,
+  pedestal_policy: z.strictObject({
+    region_id: z.string(),
+    native_passage_reads: z.array(z.strictObject({ domain: z.enum(["topology", "progression"]), entity_ids: z.array(z.string()) })),
+  }).optional(),
 });
 export const receiptView = z.strictObject({
   version, ...publicHead.pick({ session_id: true, branch_id: true, generation_id: true }).shape, request_id: requestId,

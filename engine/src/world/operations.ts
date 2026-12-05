@@ -214,7 +214,8 @@ export function evaluateWorldOperation(snapshot: ResolverSnapshot, operation: Op
       return { next: base, effects, action, event, policyOperation };
     }
     case "overlay.create": {
-      const { entity, region, label, entity_kind: kind, holder, room, container } = operation;
+      const { entity, region, label, entity_kind: kind, holder, room, container, description } = operation;
+      if (description !== undefined && kind !== "character") throw invalid("Only character creation includes a description.");
       fresh(entity);
       if (!snapshot.regions.includes(region)) throw unclear("The proposed region is not registered.");
       const common = { id: entity, label, source: id };
@@ -225,6 +226,7 @@ export function evaluateWorldOperation(snapshot: ResolverSnapshot, operation: Op
         const target = lookup(room);
         if (target.kind !== "location" || target.region !== region) throw invalid("Character placement needs a room in the declared region.");
         next.entities.push({ ...common, kind, room });
+        if (description !== undefined) assign(entity, "world:description", description);
       } else if (kind === "item" && holder && room === undefined) {
         if (!isHolder(lookup(holder))) throw invalid("The initial item holder is ineligible.");
         readPlacement(holder);
