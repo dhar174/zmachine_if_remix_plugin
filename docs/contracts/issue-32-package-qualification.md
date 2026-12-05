@@ -55,8 +55,8 @@ The [internal service package v1](issue-32-service-package-v1.md) exercises one 
 
 | Component | Candidate contents and review |
 | --- | --- |
-| Plugin | The pinned `plugin/plugin.json`, four skill files, and the fixture MCP reference. Run the archive and bounded privacy checks, then review the complete extracted contents. |
-| Service | The compiled `engine/dist`, engine manifest and lockfile, the installed production dependency closure, and each applicable license and notice file. Include operator and privacy instructions selected for the artifact. |
+| Plugin | The pinned `plugin/plugin.json`, four skill files, fixture MCP reference, and applicable project license. Run the archive and bounded privacy checks, then review the complete extracted contents. |
+| Service | The compiled `engine/dist`, engine manifest and lockfile, the installed production dependency closure, the applicable project license, and each applicable third-party license and notice file. Include operator and privacy instructions selected for the artifact. |
 | Native support | The pinned checkpoint codec files under `experiments/vm-checkpoint/lib`, `experiments/vm-io/glksim.js`, the ifvms adapter, and the required vendored ifvms sources and MIT license. Preserve paths required by the compiled adapter and verify runtime and adapter identities. |
 | Seeded fixture | The pinned project-authored `fixture.z5` and its documented grant and provenance. Review the Inform library terms and banner for the exact distribution and include the notices selected by that review. |
 | Optional Heidi trial | Include only if selected for the release scope and retain its authors' copyright and redistribution notice. |
@@ -71,12 +71,12 @@ The separately gated Heidi source and compiled story carry the authors' notice, 
 
 The earlier Bocfel evidence records GNU Make 4.3 with a GPLv3-or-later license. That record is historical build metadata. GNU Make is not part of the source-stage allowlist above. If a future distribution includes a GPL-covered tool or any other additional component, inventory that exact component and review its obligations before including it. [Historical build identity](../evidence/bocfel-autosave-2026-11-08/build-identity.json)
 
-The inspected repository root has no project license file, and the engine package is marked private. The fixture grant covers the fixture as stated. The owner must select the project license before a release relying on rights for the remaining project-authored code.
+The owner selected the [MIT license](../../LICENSE) for project-authored engine and plugin code; the engine package remains marked private. Third-party components and fixtures retain their own terms. Review rights for project-authored support code outside that stated scope. The earlier `f3e91bd` and `fd36a797` source snapshots predate the root license file, so their recorded preview archives do not contain it. Include and verify the license in the later service and plugin artifacts that distribute the covered code.
 
 ## Final candidate checks
 
 1. Pin the composed source commit, lockfile, build tools, platform, plugin archive, service artifact, runtime, adapter, schema, and fixture digests. Reproduce the build from a clean environment and retain the exact artifact hashes.
 2. Regenerate the production inventory and compare installed paths, versions, lifecycle scripts, licenses and notice hashes against the actual extracted artifact. Review missing or unexpected files and retain required notices with their components.
-3. Review all release files for privacy, copyright, and redistribution permissions, including optional assets and build tools. Resolve the project license and any notice questions with the owner.
+3. Review all release files for privacy, copyright, and redistribution permissions, including optional assets and build tools. Verify that the project MIT notice accompanies covered code and resolve the remaining rights and notice questions with the owner.
 4. Run the compiled-service startup and browser-approved save/restore rehearsal, the approved native capability checks, recovery and security checks, and package smoke tests on the composed candidate. Record each result by its exact revision and artifact digest.
 5. Complete actual-host and physical-device checks for each claimed surface, or mark that surface unverified. Feed the dated outcomes and A39–A42 evidence to #31. A final release decision belongs to the owner.
