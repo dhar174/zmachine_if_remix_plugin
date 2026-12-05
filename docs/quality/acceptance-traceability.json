@@ -2323,6 +2323,30 @@
           ]
         },
         {
+          "evidence_id": "A25-issue101-integrated-post-removal-recovery",
+          "layer": "fault_concurrency",
+          "disposition": "partial",
+          "tested_revision": "a92d59bf4db86c1dbc09da3a4d7500465898dc99",
+          "fixture_sha256": "96c80b804d4400ed1cf4f9e383727c4d7a0f2925e1eac4e6bbe15bd455190c2b",
+          "policy_sha256": null,
+          "runtime_revision": null,
+          "adapter_revision": "dcd0848a105798679f43c542a8402ea4df28cd1b7ced4aea843f2251430b4e49",
+          "model": null,
+          "skill_release": null,
+          "artifact_revision": null,
+          "artifact": "docs/evidence/acceptance-report.md#separated-worker-release-gaps",
+          "source_artifact": "https://github.com/dhar174/zmachine_if_remix_plugin/blob/0e30d3bd6de661fc76ea85de24d392f1d87e81b8/docs/evidence/issue-101-worker-termination-rehearsal.md#recovery-after-removal-and-before-recording-cleanup",
+          "source_artifact_revision": "0e30d3bd6de661fc76ea85de24d392f1d87e81b8",
+          "procedure": "Use the exact package and test broker. Exit after removing the container and before writing cleanup completion. Give the replacement the journal path and verify it confirms absence through the runtime before finalizing cleanup.",
+          "execution_ids": [
+            "issue101-integrated-post-removal-recovery"
+          ],
+          "result": "After the replacement durably recorded cleanup of the already-absent worker, the failed request committed once on identical retry and the exact receipts for both owners replayed after SQLite reopened.",
+          "limitations": [
+            "The local harness chose the process ordering. Production restart, concurrent recovery, and a still-running worker with a removal record remain unqualified."
+          ]
+        },
+        {
           "evidence_id": "A25-issue101-integrated-durable-launch-recovery",
           "layer": "fault_concurrency",
           "disposition": "partial",
@@ -2687,6 +2711,30 @@
             "Issue #30 remains open and final qualification includes issue #29."
           ],
           "source_artifact_revision": "2800d726144a57945f3f078b13730181431ccb8e"
+        },
+        {
+          "evidence_id": "A28-issue101-integrated-post-removal-recovery",
+          "layer": "fault_concurrency",
+          "disposition": "partial",
+          "tested_revision": "a92d59bf4db86c1dbc09da3a4d7500465898dc99",
+          "fixture_sha256": "96c80b804d4400ed1cf4f9e383727c4d7a0f2925e1eac4e6bbe15bd455190c2b",
+          "policy_sha256": null,
+          "runtime_revision": null,
+          "adapter_revision": "dcd0848a105798679f43c542a8402ea4df28cd1b7ced4aea843f2251430b4e49",
+          "model": null,
+          "skill_release": null,
+          "artifact_revision": null,
+          "artifact": "docs/evidence/acceptance-report.md#separated-worker-release-gaps",
+          "source_artifact": "https://github.com/dhar174/zmachine_if_remix_plugin/blob/0e30d3bd6de661fc76ea85de24d392f1d87e81b8/docs/evidence/issue-101-worker-termination-rehearsal.md#recovery-after-removal-and-before-recording-cleanup",
+          "source_artifact_revision": "0e30d3bd6de661fc76ea85de24d392f1d87e81b8",
+          "procedure": "Use the exact package and test broker. Exit after removing the container and before writing cleanup completion. Give the replacement the journal path and verify it confirms absence through the runtime before finalizing cleanup.",
+          "execution_ids": [
+            "issue101-integrated-post-removal-recovery"
+          ],
+          "result": "The remover exited after confirming absence and before writing final cleanup. A replacement got the journal path, independently verified the worker was absent by ID and lease, and completed the durable cleanup record without issuing another termination.",
+          "limitations": [
+            "The local harness chose the process ordering. Production restart, concurrent recovery, and a still-running worker with a removal record remain unqualified."
+          ]
         },
         {
           "evidence_id": "A28-issue101-integrated-durable-launch-recovery",
@@ -6124,6 +6172,62 @@
       "test_stores_and_container_removed": true,
       "synthetic_payloads_retained": false,
       "source_report": "https://github.com/dhar174/zmachine_if_remix_plugin/blob/1c89e456b5fa686ccf5660918a6d925890956f0c/docs/evidence/release-readiness.md#signed-combined-save-runtime-boundary"
+    },
+    {
+      "id": "issue101-integrated-post-removal-recovery",
+      "disposition": "passed",
+      "tested_revision": "a92d59bf4db86c1dbc09da3a4d7500465898dc99",
+      "fixture_sha256": "96c80b804d4400ed1cf4f9e383727c4d7a0f2925e1eac4e6bbe15bd455190c2b",
+      "policy_sha256": null,
+      "runtime_revision": null,
+      "adapter_revision": "dcd0848a105798679f43c542a8402ea4df28cd1b7ced4aea843f2251430b4e49",
+      "model": null,
+      "skill_release": null,
+      "artifact_revision": "0e30d3bd6de661fc76ea85de24d392f1d87e81b8",
+      "observed_on": "2026-12-05",
+      "service_archive_sha256": "876bcc47b1fb1aa5d41c9afd2bd160cacefd7cd0f7f8743ea4b7a6eb96f77381",
+      "local_driver_sha256": "fdfa9202265635fc59320a26d8a427294b534aff7dca6598c6be576ad9bfd350",
+      "environment": {
+        "platform": "linux",
+        "node": "24.23.0",
+        "broker_node": "24.13.0",
+        "docker_engine": "29.8.0",
+        "image_base": "sha256:6bf06de8117fff9f34ff54aa84eac04906fef1af102cf31f1f685697afca887d"
+      },
+      "fault": {
+        "launcher_exit": 86,
+        "remover_exit_after_confirming_absence": 85,
+        "replacement_checked_recorded_id_and_lease": true,
+        "cleanup_recorded_without_second_termination": true,
+        "cleanup_replayed_from_journal": true,
+        "status": "ABORTED",
+        "retry_hint": "same_request"
+      },
+      "trials": [
+        {
+          "launch_through_cleanup_and_journal_replay_ms": 1980,
+          "healthy_commit_ms": 1893,
+          "fault_deadline_ms": 5001,
+          "test_image": "sha256:4b9021ce708f520b3c749d58dc3321976b7559c36b54fa400e0c4fca0dcb96ce"
+        },
+        {
+          "launch_through_cleanup_and_journal_replay_ms": 1966,
+          "healthy_commit_ms": 1930,
+          "fault_deadline_ms": 5000,
+          "test_image": "sha256:c197bcc3885422a91846f237a7c74ad7194d29c68339b445753a69344b545de5"
+        }
+      ],
+      "failed_request_fields_unchanged": [
+        "head",
+        "checkpoint_rows",
+        "request_row",
+        "event_rows"
+      ],
+      "healthy_committed_while_fault_claim_active": true,
+      "identical_retry_published_once": true,
+      "both_exact_receipts_replayed_after_sqlite_reopen": true,
+      "disposable_containers_images_and_launch_journals_removed": true,
+      "source_report": "https://github.com/dhar174/zmachine_if_remix_plugin/blob/0e30d3bd6de661fc76ea85de24d392f1d87e81b8/docs/evidence/issue-101-worker-termination-rehearsal.md#recovery-after-removal-and-before-recording-cleanup"
     },
     {
       "id": "issue101-integrated-durable-launch-recovery",
