@@ -2773,6 +2773,30 @@
       "status": "partial",
       "evidence": [
         {
+          "evidence_id": "A31-issue32-confined-linux-clean-restore",
+          "layer": "native_adapter",
+          "disposition": "partial",
+          "tested_revision": "0a8d28734b133fd683c789532b565c2fe904dd0c",
+          "artifact_revision": "e3aff4346a247575779e86fa6d8ca904fbd261d8",
+          "artifact": "docs/evidence/acceptance-report.md#component-and-earlier-host-intake",
+          "source_artifact": "https://github.com/dhar174/zmachine_if_remix_plugin/blob/e3aff4346a247575779e86fa6d8ca904fbd261d8/docs/evidence/release-readiness.md#confined-linux-clean-install-and-compiled-restore",
+          "source_artifact_revision": "e3aff4346a247575779e86fa6d8ca904fbd261d8",
+          "procedure": "Extract the exact licensed service archive and run the confined Linux clean install and compiled restore rehearsal from the pinned #32 report.",
+          "fixture_sha256": "96c80b804d4400ed1cf4f9e383727c4d7a0f2925e1eac4e6bbe15bd455190c2b",
+          "policy_sha256": null,
+          "runtime_revision": null,
+          "adapter_revision": "dcd0848a105798679f43c542a8402ea4df28cd1b7ced4aea843f2251430b4e49",
+          "model": null,
+          "skill_release": null,
+          "execution_ids": [
+            "issue32-confined-linux-clean-restore"
+          ],
+          "result": "The clean-installed compiled service restored the pre-edit native line state and replayed a restored character choice with identical native output and checkpoint payload.",
+          "limitations": [
+            "Local Linux container with a synthetic loopback identity provider. The result supplies no actual ChatGPT host or final candidate qualification."
+          ]
+        },
+        {
           "evidence_id": "A31-issue27-live",
           "layer": "live_model",
           "disposition": "partial",
@@ -3064,6 +3088,30 @@
       },
       "status": "partial",
       "evidence": [
+        {
+          "evidence_id": "A33-issue32-confined-linux-clean-restore",
+          "layer": "native_adapter",
+          "disposition": "partial",
+          "tested_revision": "0a8d28734b133fd683c789532b565c2fe904dd0c",
+          "artifact_revision": "e3aff4346a247575779e86fa6d8ca904fbd261d8",
+          "artifact": "docs/evidence/acceptance-report.md#component-and-earlier-host-intake",
+          "source_artifact": "https://github.com/dhar174/zmachine_if_remix_plugin/blob/e3aff4346a247575779e86fa6d8ca904fbd261d8/docs/evidence/release-readiness.md#confined-linux-clean-install-and-compiled-restore",
+          "source_artifact_revision": "e3aff4346a247575779e86fa6d8ca904fbd261d8",
+          "procedure": "Extract the exact licensed service archive and run the confined Linux clean install and compiled restore rehearsal from the pinned #32 report.",
+          "fixture_sha256": "96c80b804d4400ed1cf4f9e383727c4d7a0f2925e1eac4e6bbe15bd455190c2b",
+          "policy_sha256": null,
+          "runtime_revision": null,
+          "adapter_revision": "dcd0848a105798679f43c542a8402ea4df28cd1b7ced4aea843f2251430b4e49",
+          "model": null,
+          "skill_release": null,
+          "execution_ids": [
+            "issue32-confined-linux-clean-restore"
+          ],
+          "result": "The compiled service restored to a new generation, recorded the saved origin, denied a stale preparation, and preserved the restored image.",
+          "limitations": [
+            "Local Linux container with a synthetic loopback identity provider. The result supplies no actual ChatGPT host or final candidate qualification."
+          ]
+        },
         {
           "evidence_id": "A33-issue27-live",
           "layer": "live_model",
@@ -3963,6 +4011,30 @@
       },
       "status": "partial",
       "evidence": [
+        {
+          "evidence_id": "A39-issue32-confined-linux-clean-restore",
+          "layer": "native_adapter",
+          "disposition": "partial",
+          "tested_revision": "0a8d28734b133fd683c789532b565c2fe904dd0c",
+          "artifact_revision": "e3aff4346a247575779e86fa6d8ca904fbd261d8",
+          "artifact": "docs/evidence/acceptance-report.md#component-and-earlier-host-intake",
+          "source_artifact": "https://github.com/dhar174/zmachine_if_remix_plugin/blob/e3aff4346a247575779e86fa6d8ca904fbd261d8/docs/evidence/release-readiness.md#confined-linux-clean-install-and-compiled-restore",
+          "source_artifact_revision": "e3aff4346a247575779e86fa6d8ca904fbd261d8",
+          "procedure": "Extract the exact licensed service archive and run the confined Linux clean install and compiled restore rehearsal from the pinned #32 report.",
+          "fixture_sha256": "96c80b804d4400ed1cf4f9e383727c4d7a0f2925e1eac4e6bbe15bd455190c2b",
+          "policy_sha256": null,
+          "runtime_revision": null,
+          "adapter_revision": "dcd0848a105798679f43c542a8402ea4df28cd1b7ced4aea843f2251430b4e49",
+          "model": null,
+          "skill_release": null,
+          "execution_ids": [
+            "issue32-confined-linux-clean-restore"
+          ],
+          "result": "The Linux preview exercised the compiled authenticated MCP catalog, local browser approvals, ordinary Play, a native Editor change, and combined restore using a test identity.",
+          "limitations": [
+            "Local Linux container with a synthetic loopback identity provider. The result supplies no actual ChatGPT host or final candidate qualification."
+          ]
+        },
         {
           "evidence_id": "A39-issue27-attempt1",
           "layer": "live_model",
@@ -5160,6 +5232,44 @@
       "lockfile_sha256": "8f1b4412f263522b80c7ca390518c29b037fae2e73ff72ad83d7880353420ec0",
       "checker_tests_passed": 7,
       "source_report": "https://github.com/dhar174/zmachine_if_remix_plugin/blob/11f278694a53c13088c5637aa29ba608047553b3/docs/evidence/release-readiness.md"
+    },
+    {
+      "id": "issue32-confined-linux-clean-restore",
+      "disposition": "passed",
+      "tested_revision": "0a8d28734b133fd683c789532b565c2fe904dd0c",
+      "artifact_revision": "e3aff4346a247575779e86fa6d8ca904fbd261d8",
+      "checker_revision": "8bfc6b65c88090dcc348cc22236cbeeb8e0c365b",
+      "qualification_target": "compiled-service-restore",
+      "observed_on": "2026-12-05",
+      "fixture_sha256": "96c80b804d4400ed1cf4f9e383727c4d7a0f2925e1eac4e6bbe15bd455190c2b",
+      "policy_sha256": null,
+      "runtime_revision": null,
+      "adapter_revision": "dcd0848a105798679f43c542a8402ea4df28cd1b7ced4aea843f2251430b4e49",
+      "model": null,
+      "skill_release": null,
+      "service_archive_sha256": "ed84120f58bf0d79c8f3d234f458cb89c0a2fa967f895f7e021e4ab3e2d3abdd",
+      "node_version": "24.23.0",
+      "npm_version": "11.12.1",
+      "environment": {
+        "os": "Linux amd64",
+        "identity": "synthetic loopback",
+        "docker_engine": "29.8.0",
+        "container_image": "sha256:71e0e3d2432d7ba968041eb447715a6f3baf68a424a2ce0c6c629abc4a7e5fa1"
+      },
+      "clean_offline_install": true,
+      "checked_archive_files": 83,
+      "production_dependencies": 4,
+      "archive_dependency_notices_match": true,
+      "rehearsal_ms": 12364,
+      "browser_approval": "passed",
+      "native_relocation": "passed",
+      "save_and_restore": "passed",
+      "character_replay": "passed",
+      "stale_head_denied": true,
+      "loopback_listeners_closed": true,
+      "container_removed": true,
+      "cgroup_oom_kill_delta": 0,
+      "source_report": "https://github.com/dhar174/zmachine_if_remix_plugin/blob/e3aff4346a247575779e86fa6d8ca904fbd261d8/docs/evidence/release-readiness.md#confined-linux-clean-install-and-compiled-restore"
     },
     {
       "id": "issue32-licensed-web-discovery",
