@@ -1079,16 +1079,20 @@ readonly fixtureProfile: FixtureProfile;
     const scope = { ...access };
     const promise = Promise.resolve().then(() => this.execute(scope, envelope, work, boundPermit, abort, budget))
       .then((result) => {
-        this.atomic(() => {
-          if (this.store.request(id)?.claim === work.claim) {
+        const settled = this.atomic<Commit>(() => {
+          const request = this.store.request(id);
+          if (!result.ok && result.error.status === "ABORTED" && request?.disposition === "cancelled") {
+            return ok(cancelled());
+          }
+          if (request?.claim === work.claim) {
             this.store.claim(id, null);
             if (!result.ok && result.error.retry !== "same_request") {
               this.authority.finish(expected(envelope), envelope.request_id);
             }
           }
-          return ok(undefined);
+          return ok(result);
         });
-        return result;
+        return settled.ok ? settled.value : result;
       }).finally(() => this.inFlight.delete(id));
     this.inFlight.set(id, { digest: hash, candidate: candidateId, diff: work.stage.diff_digest, promise, abort });
     return promise;

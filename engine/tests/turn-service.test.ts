@@ -163,7 +163,11 @@ void test("inspection and clarification keep head and clocks unchanged, and canc
     await Promise.resolve();
     take(service.cancelTurn(input.access, input.envelope, stage.handle.candidate_id));
     release();
-    rejects(await committing, "ABORTED");
+    const cancelled = await committing;
+    assert.ok(!cancelled.ok);
+    assert.equal(cancelled.error.status, "ABORTED");
+    assert.equal(cancelled.error.retry, "none");
+    assert.deepEqual(await service.commitTurn(input.access, input.envelope, stage.handle.candidate_id), cancelled);
     assert.deepEqual(database(path).head, input.state);
   } finally { release(); service.close(); }
 });
