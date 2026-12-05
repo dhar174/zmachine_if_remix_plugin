@@ -2881,8 +2881,8 @@
           "skill_release": null,
           "artifact_revision": null,
           "artifact": "docs/evidence/acceptance-report.md#component-and-earlier-host-intake",
-          "source_artifact": "https://github.com/dhar174/zmachine_if_remix_plugin/blob/f96c5ab98aef9103bf234745c48b8b3089760e2e/docs/evidence/release-readiness.md#restore-an-earlier-packaged-backup",
-          "source_artifact_revision": "f96c5ab98aef9103bf234745c48b8b3089760e2e",
+          "source_artifact": "https://github.com/dhar174/zmachine_if_remix_plugin/blob/c911d9b5f35a461e7ccc8a4c3090b4da4ff55e2c/docs/evidence/release-readiness.md#restore-an-earlier-packaged-backup",
+          "source_artifact_revision": "c911d9b5f35a461e7ccc8a4c3090b4da4ff55e2c",
           "procedure": "Run the pinned backup and rollback drill with the earlier and integrated archives on Windows Node 24. Verify saved state and the fresh generation at the restored character prompt.",
           "execution_ids": [
             "issue32-integrated-g6-backup-rollback"
@@ -3221,8 +3221,8 @@
           "skill_release": null,
           "artifact_revision": null,
           "artifact": "docs/evidence/acceptance-report.md#component-and-earlier-host-intake",
-          "source_artifact": "https://github.com/dhar174/zmachine_if_remix_plugin/blob/f96c5ab98aef9103bf234745c48b8b3089760e2e/docs/evidence/release-readiness.md#restore-an-earlier-packaged-backup",
-          "source_artifact_revision": "f96c5ab98aef9103bf234745c48b8b3089760e2e",
+          "source_artifact": "https://github.com/dhar174/zmachine_if_remix_plugin/blob/c911d9b5f35a461e7ccc8a4c3090b4da4ff55e2c/docs/evidence/release-readiness.md#restore-an-earlier-packaged-backup",
+          "source_artifact_revision": "c911d9b5f35a461e7ccc8a4c3090b4da4ff55e2c",
           "procedure": "Run the pinned backup and rollback drill with the earlier and integrated archives on Windows Node 24. Verify saved state and the fresh generation at the restored character prompt.",
           "execution_ids": [
             "issue32-integrated-g6-backup-rollback"
@@ -4192,8 +4192,8 @@
           "skill_release": null,
           "artifact_revision": null,
           "artifact": "docs/evidence/acceptance-report.md#component-and-earlier-host-intake",
-          "source_artifact": "https://github.com/dhar174/zmachine_if_remix_plugin/blob/f96c5ab98aef9103bf234745c48b8b3089760e2e/docs/evidence/release-readiness.md#integrated-g6-package-rehearsal",
-          "source_artifact_revision": "f96c5ab98aef9103bf234745c48b8b3089760e2e",
+          "source_artifact": "https://github.com/dhar174/zmachine_if_remix_plugin/blob/c911d9b5f35a461e7ccc8a4c3090b4da4ff55e2c/docs/evidence/release-readiness.md#integrated-g6-package-rehearsal",
+          "source_artifact_revision": "c911d9b5f35a461e7ccc8a4c3090b4da4ff55e2c",
           "procedure": "Build and clean-install the pinned integrated G6 service archive under both recorded Windows Node versions and exercise the compiled local authenticated restore rehearsal.",
           "execution_ids": [
             "issue32-integrated-g6-package"
@@ -5438,7 +5438,7 @@
       "service_archive_sha256": "876bcc47b1fb1aa5d41c9afd2bd160cacefd7cd0f7f8743ea4b7a6eb96f77381",
       "id": "issue32-integrated-g6-package",
       "disposition": "passed",
-      "artifact_revision": "f96c5ab98aef9103bf234745c48b8b3089760e2e",
+      "artifact_revision": "c911d9b5f35a461e7ccc8a4c3090b4da4ff55e2c",
       "observed_on": "2026-12-05",
       "environment": {
         "platform": "win32",
@@ -5456,7 +5456,7 @@
       "offline_install_relocation_restore_and_character_replay": "passed",
       "stale_head_denied": true,
       "exact_service_archive_identical_per_node_version_and_across_versions": true,
-      "source_report": "https://github.com/dhar174/zmachine_if_remix_plugin/blob/f96c5ab98aef9103bf234745c48b8b3089760e2e/docs/evidence/release-readiness.md#integrated-g6-package-rehearsal"
+      "source_report": "https://github.com/dhar174/zmachine_if_remix_plugin/blob/c911d9b5f35a461e7ccc8a4c3090b4da4ff55e2c/docs/evidence/release-readiness.md#integrated-g6-package-rehearsal"
     },
     {
       "tested_revision": "a92d59bf4db86c1dbc09da3a4d7500465898dc99",
@@ -5471,7 +5471,7 @@
       "service_archive_sha256": "876bcc47b1fb1aa5d41c9afd2bd160cacefd7cd0f7f8743ea4b7a6eb96f77381",
       "id": "issue32-integrated-g6-backup-rollback",
       "disposition": "passed",
-      "artifact_revision": "f96c5ab98aef9103bf234745c48b8b3089760e2e",
+      "artifact_revision": "c911d9b5f35a461e7ccc8a4c3090b4da4ff55e2c",
       "observed_on": "2026-12-05",
       "environment": {
         "platform": "win32",
@@ -5485,11 +5485,12 @@
       "prior_checkpoint_reopened": true,
       "prior_combined_save_restored_in_composition": true,
       "fresh_generation": true,
+      "restored_clock_policy_world_and_native_checkpoint_matched": true,
       "character_output_and_snapshot_matched": true,
       "rollback_on_backup_matched": true,
       "untouched_backup_digest_preserved": true,
       "sqlite_integrity_checks_passed": true,
-      "source_report": "https://github.com/dhar174/zmachine_if_remix_plugin/blob/f96c5ab98aef9103bf234745c48b8b3089760e2e/docs/evidence/release-readiness.md#restore-an-earlier-packaged-backup"
+      "source_report": "https://github.com/dhar174/zmachine_if_remix_plugin/blob/c911d9b5f35a461e7ccc8a4c3090b4da4ff55e2c/docs/evidence/release-readiness.md#restore-an-earlier-packaged-backup"
     },
     {
       "id": "issue32-confined-linux-clean-restore",
