@@ -11,7 +11,38 @@ This is an initial local packaging rehearsal for [issue #32](https://github.com/
 
 Two archives of the pinned plugin tree were byte-identical. Each contained the manifest, the v1 fixture MCP reference, and the four instruction-only skill files. The engine build and `engine/tests/fixture-package.test.ts` passed on this checkout. The package test verified the four skills and their references to the actual eight-tool fixture catalog. Both temporary archives were removed.
 
-The independent `npm ci` reported eight audit findings, including one classified critical. Dependency scope, remediation, and notices remain to be reviewed for the candidate. The archive above contains the plugin tree. Service packaging, dependency licenses, the fixture's redistribution terms, and the final artifact's content and privacy audit remain open.
+The independent `npm ci` reported eight audit findings, including one classified critical. Dependency scope, remediation, and notices remain to be reviewed for the candidate. The archive above contains the plugin tree. The final service artifact, dependency notices, and content and privacy audit remain open.
+
+## Service staging rehearsal
+
+An isolated Windows rehearsal used merged source revision `3ae02a65f78f39df515330b66bc6343904e8b18b` and the Node, npm, Git, and bsdtar versions above. The stage includes the engine source and lockfile, the pinned interpreter and checkpoint sources, the seeded fixture, and the files needed for one focused regression. Two 75-file source archives were byte-identical with SHA-256 `90e67f93055a307c691dc0716b8f70fadcb05886c3efb1b9541e71b9b255c591`. Archive entries matched the listed paths from the commit. These archives are internal validation inputs and include test files.
+
+The extracted stage passed `npm ci --no-audit --no-fund` and the engine build. The compiled fixture entry point started on a newly chosen loopback port, returned OAuth metadata, rejected an anonymous MCP request, and returned the eight-tool catalog to an ephemeral locally signed test token. The listener then closed. The compiled adapter opened the seeded story and verified a fresh-worker checkpoint recapture. Its story digest was `96c80b804d4400ed1cf4f9e383727c4d7a0f2925e1eac4e6bbe15bd455190c2b`, its adapter build was `90ec55a92dd8e0761e7b00cb2238b473e35e1319b01623010368e104ac20ca7b`, and its native clock was 1.
+
+Separately, the staged source-level authenticated MCP regression for native combined line and character saves passed 1/1. It checks restore and continuation against the pinned native VM through the test harness. The compiled-process check covered startup and catalog discovery, and the compiled-adapter check covered native checkpoint recapture. A combined save and restore through the compiled entry point remains unverified by this rehearsal.
+
+The first stage omitted a test helper and failed before the restore regression ran. Its temporary directory was removed. After adding the helper to the explicit stage inventory, the complete rehearsal passed and removed its stage. A separate test deliberately failed the clean install and verified that no service-stage directory remained. The install emitted an ESLint deprecation warning and Node reported its experimental SQLite warning.
+
+Reproduce the local rehearsal from a checkout containing the checker. The source revision and the checker's own revision or working diff are separate inputs.
+
+```text
+node engine/scripts/verify-service-stage.mjs 3ae02a65f78f39df515330b66bc6343904e8b18b
+node --test engine/scripts/verify-service-stage.test.mjs
+```
+
+The first command requires Git, Node, npm, tar, and package-registry access. It builds in a fresh temporary directory and uses synthetic loopback authentication. It removes the archives, database, configuration, and installed dependencies after the run. Repeat the checks on the final hardened candidate and separately review the resulting service artifact and dependency set.
+
+## Rights and privacy inventory
+
+| Component | Current evidence | Remaining work |
+| --- | --- | --- |
+| Engine, plugin, and project-authored support code | The inspected root has no project license file. The engine package is marked private. | The owner must select the project license. Review the actual release package and notices. |
+| Seeded diagnostic fixture | The fixture documentation grants redistribution and modification of its source and compiled story. It identifies Inform 6 Library 6.12.8 and its traditional Inform and Artistic 2.0 license texts. [Fixture rights](../../tests/fixtures/zmachine/README.md#redistribution-rights) | Review the applicable library obligations for the exact distributed fixture and include required notices. |
+| Vendored ifvms interpreter | The staged files include the vendored MIT license. [Interpreter notice](../../experiments/vm-io/vendor/ifvms/LICENSE) | Confirm the notice accompanies the final artifact. |
+| Runtime dependencies | The pinned lockfile identifies `@modelcontextprotocol/core` and `@modelcontextprotocol/server` 2.4.0 as Apache-2.0, and `jose` 6.2.13 and `zod` 4.6.7 as MIT. | Verify the installed production closure, license files, attribution requirements, and security findings against the final lockfile. |
+| Heidi trial story | Its authors permit redistribution under the notice preserved with that separately gated fixture. [Heidi notice](../../tests/fixtures/zmachine/heidi/LICENSE) | The service rehearsal above does not include Heidi. Review its notice if a later package includes it. |
+
+The private transfer contract states that uploads and combined saves reside in the private engine store or the owner's downloads. The model can receive authorized context, native output, facts, and directive text. Combined downloads can contain story text, spoilers, and user content. Local database deletion, downloaded copies, backups, and ChatGPT retention have separate boundaries. [Private transfer contract](../contracts/issue-22-private-transfers.md)
 
 ## Reproduce the archive check
 
@@ -43,12 +74,14 @@ Record the steps reached, actual player-visible result, tool or receipt evidence
 
 | Host | Available evidence | Candidate qualification |
 | --- | --- | --- |
-| ChatGPT web in Chrome on Windows | A one-owner private transfer trial used engine revision `6e8e430af98be8a11547182c763517736e6fd3fb` and a private app and tunnel. Its precise host and model details and observed failures are recorded in [private transfer evidence](g3-private-transfers.md#private-chatgpt-web-trial-on-november-22-2026). | Pending on the final package. Issue #27 is conducting a separate integrated live run. |
+| ChatGPT web in Chrome on Windows | The #27 final batch completed three independent loops with engine `704aa150fa2f9c951a5bedd7538935465b2a798f`, plugin tree `aee7adc443ddcb9b5602161d600d4e2b4687a23e`, private app 1.0.1, Chrome 158.0.8127.108, Windows build 10.0.26340, and displayed model 6.2 Sol with High effort. The eight fixture tools were invoked in each attempt. Two earlier attempts stopped at authentication. [Integrated evidence](g4-integrated-demo.md#live-host-preflight-and-attempts) | Observed only for that signed-in installation and pinned trial. Final package qualification remains pending. |
 | ChatGPT desktop | No candidate trial recorded here. | Unverified. |
 | ChatGPT on a physical Android device | No candidate trial recorded here. | Unverified. |
+
+The final #27 batch had no observed authentication, privacy, or state-integrity failures. Its report records host-level refusals, a partial A36 observation, unavailable host telemetry, and the separate #26 waiver of both live A41 spoiler trials. The signed-in catalog's complete visual enumeration remains unverified. The trial removed the disposable adventures, saves, route, and raw evidence, while an empty local directory remained. [Integrated results and cleanup](g4-integrated-demo.md#disposable-data-and-route-cleanup) · [A41 disposition](g4-grounded-context-and-narration.md#a41-acceptance-disposition)
 
 An emulator result records the emulator's behavior. A host claim requires observations on that host and device. Record A39–A42 results in the issue #31 evidence intake with their actual revisions and trial denominators.
 
 ## Release decision
 
-The review needs completed evidence from [#27](https://github.com/dhar174/zmachine_if_remix_plugin/issues/27), [#29](https://github.com/dhar174/zmachine_if_remix_plugin/issues/29), [#30](https://github.com/dhar174/zmachine_if_remix_plugin/issues/30), and [#31](https://github.com/dhar174/zmachine_if_remix_plugin/issues/31), plus the package, rights, privacy, and host checks above. Qualification must use the packaged hardened candidate. The project owner must explicitly authorize a tag, publication, hosting, or deployment after reviewing the final report.
+The integrated #27 evidence is available above. The review still needs completed evidence from [#29](https://github.com/dhar174/zmachine_if_remix_plugin/issues/29), [#30](https://github.com/dhar174/zmachine_if_remix_plugin/issues/30), and [#31](https://github.com/dhar174/zmachine_if_remix_plugin/issues/31), plus the package, rights, privacy, and host checks above. Qualification must use the packaged hardened candidate. The project owner must explicitly authorize a tag, publication, hosting, or deployment after reviewing the final report.
