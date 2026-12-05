@@ -2337,7 +2337,7 @@
           "artifact": "docs/evidence/acceptance-report.md#separated-worker-release-gaps",
           "source_artifact": "https://github.com/dhar174/zmachine_if_remix_plugin/blob/b3ec43f00de4ca7466e7a7fc00b386c75cd65d9e/docs/evidence/issue-101-worker-termination-rehearsal.md#takeover-after-a-recovery-claimant-exits",
           "source_artifact_revision": "b3ec43f00de4ca7466e7a7fc00b386c75cd65d9e",
-          "procedure": "Run the exact package through the test harness and observe the claimant child exit. Pass the successor the journal path and observed process ID, verify that the former journal identity cannot complete cleanup, and replay both original receipts.",
+          "procedure": "Run the exact package through the test harness and observe the claimant child exit. Pass the successor the journal path and observed process ID. Verify that a deliberate SQLite cleanup update using the former claim changes zero rows, then replay both original receipts.",
           "execution_ids": [
             "issue101-integrated-recovery-claim-takeover"
           ],
@@ -2775,7 +2775,7 @@
           "artifact": "docs/evidence/acceptance-report.md#separated-worker-release-gaps",
           "source_artifact": "https://github.com/dhar174/zmachine_if_remix_plugin/blob/b3ec43f00de4ca7466e7a7fc00b386c75cd65d9e/docs/evidence/issue-101-worker-termination-rehearsal.md#takeover-after-a-recovery-claimant-exits",
           "source_artifact_revision": "b3ec43f00de4ca7466e7a7fc00b386c75cd65d9e",
-          "procedure": "Run the exact package through the test harness and observe the claimant child exit. Pass the successor the journal path and observed process ID, verify that the former journal identity cannot complete cleanup, and replay both original receipts.",
+          "procedure": "Run the exact package through the test harness and observe the claimant child exit. Pass the successor the journal path and observed process ID. Verify that a deliberate SQLite cleanup update using the former claim changes zero rows, then replay both original receipts.",
           "execution_ids": [
             "issue101-integrated-recovery-claim-takeover"
           ],
