@@ -705,13 +705,27 @@ void test("#27 demo trace preserves known references in prose and structured val
   trace.write(trace.begin(), "inspect_session", 1, { text: "Inspect remix:vault.keeper." }, {
     entity_id: "remix:vault.keeper", other_id: "remix:vault.keeper..", reference: "Here is remix:vault.keeper.. today.",
   });
+  const refs = { fact: "fact:private-fact", evidence: "evidence:private-evidence", policy: "policy:private-policy", scope: "scope:private-scope" };
+  trace.write(trace.begin(), "inspect_session", 1, { refs }, { refs });
+  trace.write(trace.begin(), "get_turn_context", 1, { refs }, { refs });
+  const body = readFileSync(path, "utf8");
+  const [first, ...later] = body.trim().split("\n").map((line) => JSON.parse(line) as unknown);
   const captured = z.object({
     arguments: z.object({ text: z.string() }),
     result: z.object({ entity_id: z.string(), other_id: z.string(), reference: z.string() }),
-  }).parse(JSON.parse(readFileSync(path, "utf8")));
+  }).parse(first);
   assert.equal(captured.arguments.text, "Inspect " + captured.result.entity_id + ".");
   assert.equal(captured.result.reference, "Here is " + captured.result.other_id + " today.");
   assert.notEqual(captured.result.entity_id, captured.result.other_id);
+  const references = z.object({ refs: z.record(z.string(), z.string()) });
+  const linked = later.map((row) => z.object({ arguments: references, result: references }).parse(row));
+  assert.equal(linked.length, 2);
+  for (const [category, original] of Object.entries(refs)) {
+    const alias = linked[0]?.result.refs[category];
+    assert.ok(alias?.startsWith("<" + category + "-"));
+    assert.ok(!body.includes(original));
+    assert.ok(linked.every((row) => row.arguments.refs[category] === alias && row.result.refs[category] === alias));
+  }
 });
 
 void test("#27 runs the private seeded Z5 Play, generation, Editor, revisit and recovery loop", async (t) => {
@@ -755,13 +769,15 @@ void test("#27 runs the private seeded Z5 Play, generation, Editor, revisit and 
     permission("rule:demo-item", "generate.item", ["remix"], ["identity", "inventory"], [], region),
     permission("rule:demo-rule", "generate.rule", ["remix"], ["characterization", "inventory"], [], region),
   ];
-  const allow = "Allow a room, passage, characters, items, and rules only at the Records Vault pedestal.";
-  const setInscription = "Set the fixture inscription to Listen closely.";
-  const preOpening = "Change the original opening before it plays.";
-  const source = await fixture.record(draft.head, "request:demo-initial", "initial", [allow, setInscription, preOpening].join(" "));
+  const fidelity = "Preserve the original game’s authored progression and characterization.";
+  const allow = "Allow a new room and its passage, local characters and non-container items, and bounded witnessed-speech rules only beyond the basalt pedestal inside Records Vault.";
+  const setInscription = "Set the fixture inscription once to “Listen closely.”";
+  const preOpening = "Before the original opening plays, replace it with a different opening.";
+  const source = await fixture.record(draft.head, "request:demo-initial", "initial", [fidelity, allow, setInscription, preOpening].join(" "));
   const { text, source_id, context_digest } = source.compiler;
   const initial = { version, target: source.target, action: { ...source.action, interpretation: {
     version, context_digest, clauses: [
+      clause(text, source_id, "fidelity", fidelity, [{ kind: "preference", text: fidelity }]),
       clause(text, source_id, "allow", allow, permits),
       clause(text, source_id, "inscription", setInscription, [assignment("presentation:inscription", "Listen closely.")]),
       clause(text, source_id, "opening", preOpening, [{ kind: "unresolved", reason: "The original opening already ran." }]),
@@ -769,11 +785,18 @@ void test("#27 runs the private seeded Z5 Play, generation, Editor, revisit and 
   } } };
   const ref = { version, session_id: draft.head.session_id, branch_id: draft.head.branch_id };
   const read = async () => context.parse(await fixture.call("get_turn_context", ref)).context;
-  const inactive = z.object({ status: z.literal("INACTIVE"), proposal_digest: z.string() }).parse(
+  const inactive = z.object({ status: z.literal("INACTIVE"), proposal_digest: z.string(),
+    clauses: z.array(z.object({ id: z.string(), status: z.string() })) }).parse(
     await fixture.call("prepare_turn", initial));
+  assert.deepEqual(inactive.clauses, [
+    { id: "fidelity", status: "supported" },
+    { id: "allow", status: "supported" },
+    { id: "inscription", status: "supported" },
+    { id: "opening", status: "unresolved" },
+  ]);
   assert.equal((await read()).state, "draft");
   assert.equal((await fixture.post("/fixture-subset", {
-    source_ref: source.action.source_ref, proposal_digest: inactive.proposal_digest, clause_ids: ["allow", "inscription"],
+    source_ref: source.action.source_ref, proposal_digest: inactive.proposal_digest, clause_ids: ["fidelity", "allow", "inscription"],
   })).status, 303);
   const initialCandidate = prepared.parse(await fixture.call("prepare_turn", initial));
   await fixture.approve(initialCandidate);
@@ -781,6 +804,11 @@ void test("#27 runs the private seeded Z5 Play, generation, Editor, revisit and 
   assert.equal(outcome.parse(activated).status, "COMMITTED", JSON.stringify(activated));
   assert.deepEqual((await read()).native?.opening, draft.native?.opening);
   assert.ok((await read()).facts.some(({ field, value }) => field === "presentation:inscription" && value === "Listen closely."));
+  const policy = image().snapshot.policy;
+  assert.equal(policy.policy_amendment.defaults.fidelity, "preserve_authored_behavior");
+  assert.equal(policy.policy_amendment.defaults.unlisted_generation, "deny");
+  assert.ok(policy.preferences.some(({ text: preference }) => preference === fidelity));
+  assert.equal(policy.world_patch.length, 0);
 
   const native = async (id: string, command: string) => {
     const result = await commitFixtureInput(fixture, (await read()).head, "request:demo-" + id, { kind: "line", text: command });
@@ -1097,6 +1125,16 @@ void test("#27 runs the private seeded Z5 Play, generation, Editor, revisit and 
   assert.ok(!otherView.operations.includes("bridge.generate"));
   const wrongStory = { version, target: { ...otherView.head, request_id: "request:demo-wrong-story" }, action: roomAction };
   assert.equal(outcome.parse(await destination.call("prepare_turn", wrongStory)).status, "CAPABILITY_MISSING");
+
+  const secondRef = await activateFixture(fixture);
+  const readSecond = async () => context.parse(await fixture.call("get_turn_context", secondRef)).context;
+  const originalSession = await read();
+  const secondSession = await readSecond();
+  assert.notEqual(secondSession.head.session_id, originalSession.head.session_id);
+  const crossSession = { ...commit, target: { ...secondSession.head, request_id: commit.target.request_id } };
+  assert.equal(outcome.parse(await fixture.call("commit_turn", crossSession)).status, "VALIDATION_FAILED");
+  assert.deepEqual(await read(), originalSession);
+  assert.deepEqual(await readSecond(), secondSession);
 
   const body = readFileSync(tracePath, "utf8");
   assert.doesNotMatch(body, /https?:\/\/|Bearer|fixture=owner|csrf-owner/u);

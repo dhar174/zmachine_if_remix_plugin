@@ -1,6 +1,6 @@
 # Issue #27 integrated demo evidence
 
-Issue #27 requires an actual ChatGPT playthrough and three independent live attempts on a pinned configuration. **Live attempts started across two stopped batches: 2. Complete live loops: 0.** The first attempt stopped at the ChatGPT connector. The second opened the seeded adventure and stopped at browser authentication during initial directive review. The seeded engineering regression uses the actual VM and test-authenticated MCP and browser endpoints. It supplies deterministic and adapter evidence for the approved scenario.
+Issue #27 requires an actual ChatGPT playthrough and three independent live attempts on a pinned configuration. **Live attempts started across three batches: 3. Complete live loops: 0.** The first attempt stopped at the ChatGPT connector. The second opened the seeded adventure and stopped at browser authentication during initial directive review. The third reached the Records Vault and is in progress. The authenticated engineering regression supplies separate deterministic and adapter evidence.
 
 ## Tested configuration
 
@@ -9,7 +9,7 @@ Issue #27 requires an actual ChatGPT playthrough and three independent live atte
 | Approved base | `c8c6c799497952e67048707d3b656e654f6e37e4` |
 | Scripted trace revision | `bda27e02b279f3ed09a77c757f5d4bedd7dd56dd` |
 | Regression correction | `d12afda442e168af6cef80d3516c15fcfe5e0c85` preserves the earlier Editor-authored room's rule action advertisement. |
-| Live attempt engines | Attempt 1 used `25ca9534fa9d46bd94384530701021a153fd7c3e`. Attempt 2 used `1275913be4c910a1a9068f62752d1633e7eb05a6`. |
+| Live attempt engines | Attempt 1 used `25ca9534fa9d46bd94384530701021a153fd7c3e`. Attempt 2 used `1275913be4c910a1a9068f62752d1633e7eb05a6`. Attempt 3 uses `704aa150fa2f9c951a5bedd7538935465b2a798f`. |
 | Plugin package Git tree | `aee7adc443ddcb9b5602161d600d4e2b4687a23e` |
 | Seeded story SHA-256 | `96c80b804d4400ed1cf4f9e383727c4d7a0f2925e1eac4e6bbe15bd455190c2b` |
 | Runtime build | `d225d898a0c93b7efc020549d16bda391561632c3cc5b06dc62119d498863454` |
@@ -19,7 +19,7 @@ Issue #27 requires an actual ChatGPT playthrough and three independent live atte
 | Local toolchain | Node `24.13.0`, npm `11.12.1` |
 | Operator host | Windows build `10.0.26340`, Chrome `158.0.8127.108` |
 | Signed-in ChatGPT web installation | Existing private **ZIRP Issue 19 Fixture** OAuth connection, development. The private release was updated from `1.0.0` to `1.0.1` with the four Issue #27 skills and their pinned reference. The App binding and audience were preserved. |
-| Pinned demo package and write tools in ChatGPT | All four skills displayed in Chrome. The settings refresh control returned to idle. Attempt 2 reached the authenticated read and staging paths. Catalog enumeration and a committed game turn remain unverified in ChatGPT. |
+| Pinned demo package and write tools in ChatGPT | All four skills displayed in Chrome. The settings refresh control returned to idle. Attempt 2 reached the authenticated read and staging paths. Attempt 3 reached the browser-approved commit and native Play commit paths. Full catalog enumeration in ChatGPT remains unverified. |
 | Displayed live model and effort | **6.2 Sol · High** |
 
 ## Live host preflight and attempts
@@ -33,9 +33,9 @@ The separate Auth0 browser session completed sign-in. The owner approved the upl
 | Initial Chrome plugin settings preflight | Unavailable | 0 fixture calls | None | Authentication update required |
 | Attempt 1 | 6.2 Sol · High | Host displayed a fixture connection error. 0 fixture handler calls, 0 trace rows. | Owner authorized staged upload. ChatGPT launch and initial directive were blocked. | Stopped at the live authentication gate. Final response was observed within 43 seconds of submission. |
 | Attempt 2, fresh batch | 6.2 Sol · High | 4 authenticated fixture calls. | Verified private upload digest, opening, draft, supported and unresolved clauses. | Browser returned `BROWSER_AUTH_REQUIRED` at subset preview. No candidate or active head. |
-| Remaining attempts | Pinned setting reserved | None | None | Unstarted after the authentication stops. |
+| Attempt 3, fresh batch | 6.2 Sol · High | Authenticated reads, prepare, commit, and replay | Private Z5 import, original opening, independently approved directive, native gate | In progress. Pedestal reached by the authored route. |
 
-Token counts, exact host latency, and live policy digests were unavailable. The fixture's structured audit and trace contained zero calls. The disposable SQLite store held one staged upload and zero adventures, drafts, active heads, requests, or saves. Both launcher-owned listeners closed. The staged upload database, trial configuration, trace, and logs were removed. The encrypted Windows credential enrollment was retained for the owner.
+For attempt 1, token counts, exact host latency, and the live policy digest were unavailable. The fixture's structured audit and trace contained zero calls. The disposable SQLite store held one staged upload and zero adventures, drafts, active heads, requests, or saves. Both launcher-owned listeners closed. The staged upload database, trial configuration, trace, and logs were removed. The encrypted Windows credential enrollment was retained for the owner.
 
 The Auth0 dashboard confirmed a 900-second maximum access-token lifetime for the private fixture API. The saved ChatGPT client setup lists the authorization-code grant and four fixture scopes. The token's actual expiry and any refresh behavior during the failed call remain unverified. [OpenAI OAuth refresh guidance](https://help.openai.com/en/articles/12584461-connecting-custom-mcp-servers-in-chatgpt)
 
@@ -50,7 +50,26 @@ For attempt 2 the owner completed the separate browser login and delegated uploa
 | 3 | `get_turn_context` | `CONTEXT` for the draft | 9 |
 | 4 | `prepare_turn` | `INACTIVE` directive with subset review | 15 |
 
-The owner's browser showed `BROWSER_AUTH_REQUIRED` on the subset POST. The service rejected that request before reading the form or issuing any candidate. The fixture database contained one draft and one private story, with zero active heads, requests, uploads, or saves. The live batch stopped, both launcher-owned listeners closed, and the disposable database, configuration, trace, and logs were removed. The captured attempt contained no active policy digest. At the tested revision, the fixture had a separate 900-second browser-session limit and a 900-second local age limit on bearer tokens. Both paths can now use an explicit longer limit for the seeded private loopback demo. Signed expiry and exact Editor approvals still apply. The longer local configuration requires a new live batch.
+The owner's browser showed `BROWSER_AUTH_REQUIRED` on the subset POST. The service rejected that request before reading the form or issuing any candidate. The fixture database contained one draft and one private story, with zero active heads, requests, uploads, or saves. The live batch stopped, both launcher-owned listeners closed, and the disposable database, configuration, trace, and logs were removed. The captured attempt contained no active policy digest. At the tested revision, the fixture had a separate 900-second browser-session limit and a 900-second local age limit on bearer tokens.
+
+### Attempt 3 progress
+
+The fresh one-owner loopback route uses `28800` seconds for both local authentication limits. The Auth0 API displays the same access-token maximum, and the separate browser client displays a `36000`-second maximum ID-token lifetime. Actual signed expiration can cap either credential. Fresh sign-in, verified private upload, and the exact subset POST all succeeded.
+
+The model first compiled an incomplete directive. Its attempt to replace the interpretation under the same source reference was refused. Recording the identical source text again let the model stage all four clauses. The owner independently approved the three supported clauses. The committed policy SHA-256 was `82ed5b34d013aacf25707048a32d4c5fc4fe6370e5a26091d4af6c96166fbd99`. The persisted policy uses `preserve_authored_behavior` and denies unlisted generation. It records the authored-progression and characterization preference, the seven exact pedestal permissions including the native endpoint reads, and the unresolved pre-opening request. The opening matched the launch record. The inscription changed to “Listen closely.” and its one-time assignment was consumed.
+
+| Seq. | Live commit | Revision | Native cost | Result | Service ms |
+| ---: | --- | ---: | ---: | --- | ---: |
+| 10 | Initial directive | 1 | 0 | Approved subset committed | 67 |
+| 16 | Take brass key | 2 | 1 | Taken | 916 |
+| 21 | Take fixed panel | 3 | 1 | Authored refusal and scheduled chime | 883 |
+| 24 | Exact panel replay | 3 | 1 on original receipt | Identical receipt. Clock stayed 3. | 10 |
+| 28 | Enter gallery | 4 | 1 | Arrived in Token Gallery | 853 |
+| 32 | Attempt locked vault door | 5 | 1 | Authored refusal | 792 |
+| 36 | Unlock with brass key | 6 | 1 | Door unlocked | 855 |
+| 40 | Open vault door | 7 | 1 | Door opened | 796 |
+| 44 | Traverse open door | 8 | 1 | Records Vault at native 8, overlay 0, line input | 802 |
+| 48 | Generate The Hush Between | 9 | 0 | Room exists. Player remains by the native pedestal. | 59 |
 
 This finding applies to the existing installation on the checked account. Workspace eligibility and configurable write tools are described by [OpenAI's connection requirements](https://help.openai.com/en/articles/12584461-connecting-custom-mcp-servers-in-chatgpt). The Issue #22 trial is historical evidence for the private route. Both live A41 spoiler trials retain their recorded #26 waiver. [Prior transfer trial](g3-private-transfers.md) · [A41 disposition](g4-grounded-context-and-narration.md#a41-acceptance-disposition)
 
@@ -92,4 +111,6 @@ The focused run passed in 21.1 seconds and captured 201 calls on the primary tes
 
 ## Review and disposition
 
-The live authentication gate prevents acceptance. After the owner waived the Issue #27 tool-admission restriction, two independent reviewers examined supplied source excerpts. One found that trace capture could write into a sibling worktree. Commit `25ca953` checks all destination ancestors for Git checkout markers, and a focused regression exercises the rejection. The other identified a prose punctuation case for trace aliases. The follow-up indexes structured references before rendering prose and tests an identifier with both internal periods and trailing sentence punctuation. Both focused tests passed on the follow-up source, including an integrated run with 201 audited calls. An earlier concurrent run returned `ABORTED` at the native character-prompt restore. The isolated rerun restored the prompt, and the cause of that earlier abort remains unverified. The scope of the two reviews leaves complete independent acceptance review outstanding. Issue #27 and the G4 tracker remain open. The [runbook](../contracts/issue-27-integrated-demo-runbook.md) records the approved prompts, browser approvals, evidence, and cleanup for resumption.
+Live acceptance remains pending. Independent review identified a sibling-worktree trace path bypass and a prose punctuation case for aliases. Commit `25ca953` checks destination ancestors for Git checkout markers. Commit `1275913` indexes structured references before rendering prose. An isolated integrated rerun produced 201 audited calls. An earlier concurrent run returned `ABORTED` at the native character-prompt restore. The isolated rerun restored the prompt. The cause of the earlier abort remains unverified.
+
+Independent review of `704aa15` identified two regression coverage gaps and missing aliases for structured fact and evidence IDs. The follow-up tests compile the exact four-clause directive and assert the persisted fidelity and generation defaults. They also attempt the first session's room candidate in a second active session under the same owner and verify both contexts are unchanged. Trace coverage now verifies consistent aliases for fact, evidence, policy, and scope references across calls. The two focused tests passed, with 211 audited calls in the integrated scenario. Build changes to trace alias coverage apply to subsequent launch revisions. The live engine for attempt 3 remains `704aa15`, and only its selected, checked excerpts appear here. Exact final review and live acceptance remain open. [Runbook](../contracts/issue-27-integrated-demo-runbook.md)

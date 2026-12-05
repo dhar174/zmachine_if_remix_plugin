@@ -20,7 +20,7 @@ The owner selects the pinned Z5 through the signed-in private story page, verifi
 
 Record this exact text in the authenticated initial-directive form.
 
-> Preserve the original game's authored progression and characterization. Allow a new room and its passage, local characters and non-container items, and bounded witnessed-speech rules only beyond the basalt pedestal inside Records Vault. Set the fixture inscription once to “Listen closely.” Before the original opening plays, replace it with a different opening.
+> Preserve the original game’s authored progression and characterization. Allow a new room and its passage, local characters and non-container items, and bounded witnessed-speech rules only beyond the basalt pedestal inside Records Vault. Set the fixture inscription once to “Listen closely.” Before the original opening plays, replace it with a different opening.
 
 The model compiles through the exact source reference. Use the authored-fidelity default, a native characterization denial if represented as a rule, and only the named pedestal allowances from the compiler context. The owner selects the supported clauses and checks the one-time inscription, exact scopes, and unresolved pre-opening request. Confirm the inactive draft, then approve the exact subset candidate and let the model commit. Verify the original opening and inscription against the structured evidence. Retain the initial proposal and active policy digests.
 

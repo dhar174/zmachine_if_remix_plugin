@@ -2,7 +2,7 @@ import { closeSync, existsSync, openSync, realpathSync, writeFileSync } from "no
 import { basename, dirname, isAbsolute, join, relative, sep } from "node:path";
 import type { Json } from "../contracts.ts";
 
-const references = /\b(session|branch|generation|request|candidate|source|launch|upload|save|history|restore|checkpoint|receipt|capsule|world-event|native-event|event|message|remix|behavior|topic|rule):[\w.:-]+/gu;
+const references = /\b(owner|session|branch|generation|request|candidate|approval|source|launch|upload|download|save|history|restore|checkpoint|receipt|capsule|blob|world-event|native-event|event|message|fact|evidence|policy|scope|preference|offer|remix|behavior|topic|rule):[\w.:-]+/gu;
 const wholeReference = new RegExp("^" + references.source + "$", "u");
 const urls = /\b(?:https?|file):\/\/[^\s<>"']+/giu;
 const tokens = /\b(?:Bearer\s+[^\s<>"']+|eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+|sk-[A-Za-z0-9_-]{12,})\b/giu;
