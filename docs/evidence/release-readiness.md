@@ -170,6 +170,8 @@ The separately staged licensed service used composition `0a8d28734b133fd683c7895
 
 The first chat request produced a link to the independent private upload page, and the page requested owner sign-in. The service had zero authenticated tool audit entries at that checkpoint. The disposable store contained zero uploads, stories, and active session heads. Private selection, the first authenticated tool call, directive approval, gameplay, Editor changes, retry, and restore remain unexercised at this checkpoint.
 
+The 45-minute route expired at 19:25 UTC. No completed owner sign-in or upload was observed. The launcher recorded both fixture and tunnel listeners closed, and all three trial processes had exited. A final read-only database check counted zero private uploads, private stories, session heads, and requests. Local execution policy rejected the cleanup command before it ran. The ten disposable trial files remain on disk. The latest attempt records Chrome discovery through the sign-in gate. Android and ChatGPT desktop remain unverified.
+
 ## Release decision
 
 **No-go for release.** The accepted #29 native relocation is recorded in [PR #100](https://github.com/dhar174/zmachine_if_remix_plugin/pull/100). Release still requires #30 hardening, #31 qualification evidence, final rights review, and completed actual-host trials on the packaged hardened candidate. The project owner must explicitly authorize a tag, publication, hosting, or deployment after reviewing the final report. [Issue #30](https://github.com/dhar174/zmachine_if_remix_plugin/issues/30) · [Issue #31](https://github.com/dhar174/zmachine_if_remix_plugin/issues/31)
