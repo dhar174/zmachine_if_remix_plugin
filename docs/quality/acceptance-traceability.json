@@ -2267,7 +2267,7 @@
           "execution_ids": [
             "issue101-confined-native-retry"
           ],
-          "result": "Retry after a resource-killed worker published exactly one checkpoint and one receipt. Reopening the SQLite coordinator and repeating the same commit returned the same durable receipt.",
+          "result": "Retry after a worker exited on SIGKILL under a verified CPU limit published exactly one checkpoint and one receipt. Reopening the SQLite coordinator and repeating the same commit returned the same durable receipt.",
           "limitations": [
             "Fault injection used a synthetic CPU workload in one test-only worker launch. Production supervisor integration remains open."
           ]
@@ -2465,7 +2465,7 @@
           "execution_ids": [
             "issue101-confined-native-retry"
           ],
-          "result": "A worker killed by the operating-system CPU limit returned ABORTED with same_request. The published head, checkpoint digests, claims, request receipts, and event count stayed unchanged through coordinator reopen.",
+          "result": "A worker exited on SIGKILL under a verified one-second CPU limit before the coordinator deadline. The coordinator returned ABORTED with same_request, issued no kill request, and observed no cgroup OOM kill. The published head, checkpoint digests, claims, request receipts, and event count stayed unchanged through coordinator reopen.",
           "limitations": [
             "Fault injection used a synthetic CPU workload in one test-only worker launch. Production supervisor integration remains open."
           ]
@@ -5202,6 +5202,11 @@
         "container_image": "sha256:6bf06de8117fff9f34ff54aa84eac04906fef1af102cf31f1f685697afca887d"
       },
       "service_archive_sha256": "ed84120f58bf0d79c8f3d234f458cb89c0a2fa967f895f7e021e4ab3e2d3abdd",
+      "worker_signal": "SIGKILL",
+      "worker_cpu_limit_seconds": 1,
+      "abort_milliseconds": 2011,
+      "coordinator_kill_requests": 0,
+      "cgroup_oom_kill_delta": 0,
       "coordinator_reopened_before_retry": true,
       "coordinator_reopened_before_replay": true,
       "published_on_retry": 1,
