@@ -79,4 +79,6 @@ For a rollback, stop the current coordinator and preserve its current database s
 
 The checker runs the actual compiled entry point against a disposable loopback HTTPS identity provider. The child trusts the generated test certificate through `NODE_EXTRA_CA_CERTS`. The test verifies the login callback, PKCE and nonce, browser approval, combined save and restore, restored character continuation, denial of an unauthenticated review and invalid CSRF, and stale-head rejection. It checks that both listeners close. The package stage and keys are then removed.
 
+For a source revision that includes the seeded native relocation capability, pass `--native-relocation` after the full commit ID to add an approved Editor move, parser inventory checks, and a combined restore of the pre-edit state. The [recorded #29 preview](../evidence/release-readiness.md#native-edit-preview-in-the-compiled-service) identifies the exact rehearsal input; it does not establish acceptance of that capability.
+
 Repeat the check on the final packaged hardened revision and record its source, artifact, runtime, and adapter identities. The test identity is local to the rehearsal. Actual client qualification follows the host procedure in the [release readiness report](../evidence/release-readiness.md#host-qualification-procedure).

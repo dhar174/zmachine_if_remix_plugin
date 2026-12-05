@@ -56,6 +56,21 @@ node --test engine/scripts/compiled-restore-rehearsal.test.mjs engine/scripts/ve
 
 The direct test command uses the current checkout's compiled `engine/dist`. Build that checkout first and record its revision. The service-stage command builds its own copy from the supplied commit.
 
+## Native edit preview in the compiled service
+
+On Windows with Node 24.13.0, npm 11.12.1, and OpenSSL 3.2.4, the checker at `15db00222efcf74a95512cecff113ef74fcbb3fb` staged #29 preview source `f3e91bd5b4a420d0c5b3c50ed4eaafdd9deaac2a` without merging it into this branch. Two 78-file source archives were identical, SHA-256 `0a75dabca999616273f2585bcb36881a83bbc3fa21c137c67ce835a45e5266fd`. The extracted stage passed the clean install and build, compiled authenticated startup and catalog, compiled native checkpoint recapture, and the separate source-level combined restore test. The temporary stage was removed. The install emitted the existing ESLint deprecation warning and Node emitted its experimental SQLite warning.
+
+The opt-in compiled test took the seeded brass key in Play and saved the combined state. A Play request for `native.relocate` required approval. In Editor, an unapproved commit remained inactive; a separate authenticated browser preview showed the candidate, item, destination, and digest before approval. The commit moved the key from the player to the current room, returned a successful zero-cost receipt with the native checkpoint identities, and replayed identically. The clocks, policy, and remix world were unchanged by the edit. Refreshed projection and the native parser inventory both showed the key absent from inventory. After a separately browser-approved combined restore, the saved native state, clocks, and policy matched, and native inventory again showed the key. The later character-prompt save, restore, and repeated continuation also passed.
+
+The staged story SHA-256 was `96c80b804d4400ed1cf4f9e383727c4d7a0f2925e1eac4e6bbe15bd455190c2b` and compiled adapter build was `75d2baa691cd6c50c706bb5ff3453f3216838926b0513a8b4a06f6da17f329bf`. The six focused checker tests passed, including unknown-option rejection and cleanup after an injected install failure. Reproduce the preview with the checker revision above:
+
+```text
+node engine/scripts/verify-service-stage.mjs f3e91bd5b4a420d0c5b3c50ed4eaafdd9deaac2a --native-relocation
+node --test engine/scripts/compiled-restore-rehearsal.test.mjs engine/scripts/verify-service-stage.test.mjs engine/scripts/inventory-runtime-notices.test.mjs
+```
+
+This is a disposable loopback rehearsal, not acceptance of #29. The preview remains subject to its own review and checks. Repeat the native edit, combined restore, rights and security checks on the composed hardened candidate and its actual package. This rehearsal did not exercise a ChatGPT host or a physical mobile device.
+
 ## Rights and privacy inventory
 
 | Component | Current evidence | Remaining work |
@@ -67,6 +82,8 @@ The direct test command uses the current checkout's compiled `engine/dist`. Buil
 | Heidi trial story | Its authors permit redistribution under the notice preserved with that separately gated fixture. [Heidi notice](../../tests/fixtures/zmachine/heidi/LICENSE) | The service rehearsal above does not include Heidi. Review its notice if a later package includes it. |
 
 The private transfer contract states that uploads and combined saves reside in the private engine store or the owner's downloads. The model can receive authorized context, native output, facts, and directive text. Combined downloads can contain story text, spoilers, and user content. Local database deletion, downloaded copies, backups, and ChatGPT retention have separate boundaries. [Private transfer contract](../contracts/issue-22-private-transfers.md)
+
+The [package qualification procedure](../contracts/issue-32-package-qualification.md) records a production-only installation and actual notice hashes from preview revision `f3e91bd5b4a420d0c5b3c50ed4eaafdd9deaac2a`. Its four-package dependency closure includes MCP license files that describe Apache-2.0, retained MIT contributions, and CC-BY-4.0 documentation. The procedure preserves the fixture grant, the separate Inform and Heidi terms, and the historical GPLv3-or-later GNU Make build record. The preview is an input to the final artifact review.
 
 ## Reproduce the archive check
 
