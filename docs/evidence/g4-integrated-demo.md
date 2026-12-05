@@ -1,6 +1,6 @@
 # Issue #27 integrated demo evidence
 
-Issue #27 requires an actual ChatGPT playthrough and three independent live attempts on a pinned configuration. **Live attempts started across three batches: 3. Complete live loops: 0.** The first attempt stopped at the ChatGPT connector. The second opened the seeded adventure and stopped at browser authentication during initial directive review. The third reached the Records Vault and is in progress. The authenticated engineering regression supplies separate deterministic and adapter evidence.
+Issue #27 requires an actual ChatGPT playthrough and three independent live attempts on a pinned configuration. **Live attempts started across three batches: 3. Complete live loops: 0.** The first attempt stopped at the ChatGPT connector. The second opened the seeded adventure and stopped at browser authentication during initial directive review. The third reached the exact Editor transfer review. The authenticated engineering regression supplies separate deterministic and adapter evidence.
 
 ## Tested configuration
 
@@ -33,7 +33,7 @@ The separate Auth0 browser session completed sign-in. The owner approved the upl
 | Initial Chrome plugin settings preflight | Unavailable | 0 fixture calls | None | Authentication update required |
 | Attempt 1 | 6.2 Sol · High | Host displayed a fixture connection error. 0 fixture handler calls, 0 trace rows. | Owner authorized staged upload. ChatGPT launch and initial directive were blocked. | Stopped at the live authentication gate. Final response was observed within 43 seconds of submission. |
 | Attempt 2, fresh batch | 6.2 Sol · High | 4 authenticated fixture calls. | Verified private upload digest, opening, draft, supported and unresolved clauses. | Browser returned `BROWSER_AUTH_REQUIRED` at subset preview. No candidate or active head. |
-| Attempt 3, fresh batch | 6.2 Sol · High | 108 calls through the renewed Editor grant | Private Z5 import, approved directive, native gate, generated room and rule, witnessed offer, and combined save | In progress at the independent approval for the one-time Editor transfer. |
+| Attempt 3, fresh batch | 6.2 Sol · High | 108 calls through renewed grant preparation | Private Z5 import, approved directive, native gate, generated room and rule, witnessed offer, and combined save | Both transfer previews expired unapproved. Resumption requires a fresh candidate and independent approval. |
 
 For attempt 1, token counts, exact host latency, and the live policy digest were unavailable. The fixture's structured audit and trace contained zero calls. The disposable SQLite store held one staged upload and zero adventures, drafts, active heads, requests, or saves. Both launcher-owned listeners closed. The staged upload database, trial configuration, trace, and logs were removed. The encrypted Windows credential enrollment was retained for the owner.
 
@@ -89,11 +89,12 @@ The combined save at sequence 96 was `<save-107>` and took 63 ms at the service.
 
 At sequence 99 the Play drop committed in 60 ms. The room held the Penny and the clocks were native 8 and overlay 6 at revision 17. After the authenticated Editor mode switch, sequence 105 staged the exact transfer back to the player in 22 ms. The preview contained a single `inventory.transfer`, no policy amendment, and zero time cost. The approval was still pending at this checkpoint. The persisted holder and both clocks remained unchanged after preparation.
 
-The first transfer preview expired without owner approval or a commit. After the owner resumed, the model requested a fresh candidate at sequence 108 against the same revision. The independent browser loaded the replacement exact diff, and the earlier save remained present. Both preview operations followed the same authenticated route. No state moved during the handoff.
+The transfer previews prepared at sequences 105 and 108 both expired without owner approval or a commit. The model requested the second candidate after the owner resumed, and the independent browser loaded its exact diff. The service still recorded revision 17, native clock 8, overlay clock 6, the Penny held by the room, and the earlier combined save. Another preview and independent approval are needed before the transfer can commit.
 
 | Acceptance case | Attempt 3 host evidence at the transfer checkpoint |
 | --- | --- |
-| A01, A36 | Observed. The exact speech, Iona's witnessed belief, the offer, and the separate acceptance were grounded. The objective relationship stayed unresolved, and the late courier had no witnessed knowledge. |
+| A01 | Observed. The exact speech produced an attributed belief and offer without assigning a relationship or past history. |
+| A36 | Partial. Iona's belief was grounded in the actual speech event, and the late courier had no witnessed knowledge. The objective relationship stayed unresolved, so the matrix's false-statement setup remains unverified. |
 | A09 | Observed. The draft stayed inactive before the owner approved the three supported clauses, and the service committed that subset. The unsupported pre-opening clause stayed unresolved. |
 | A14, A25 | Observed. The native refusal fired the chime at one native tick. The exact retry returned the original receipt and left the clock at 3. |
 | A02 | Partial. Play dropped the keepsake and Editor staged its exact one-time transfer. Owner approval, the grant commit, and the second drop remain pending. |
