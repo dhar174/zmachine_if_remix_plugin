@@ -250,7 +250,8 @@ test("qualification reporting keeps candidate, host and waiver evidence distinct
       } : {}),
       node_version: "26.0.0",
       ...(suite ? {
-        node_version: matrix[index][1], platform: matrix[index][0], commands: ["npm test"],
+        node_version: matrix[index][1], platform: matrix[index][0],
+        commands: engineSuite ? ["npm ci", "npm run build", "npm run typecheck", "npm run lint", "npm run test:schema", "npm test"] : ["npm test"],
         check_totals: { passed: 1, failed: 0, skipped: 0 },
         check_steps: { build: "passed", typecheck: "passed", lint: "passed", schema: "passed", test: "passed" },
         verified_cases: [...entry.cases],
@@ -266,11 +267,12 @@ test("qualification reporting keeps candidate, host and waiver evidence distinct
         physical: true,
       } } : {}),
       ...(hostTrial ? {
-        trace_id: "synthetic-trace", trace_session: "<session-" + (index + 1) + ">", tool_calls: 3,
+        trace_id: "synthetic-trace", trace_session: "<session-" + (index + 1) + ">", tool_calls: 4,
         host_checkpoints: {
-          private_import: { sequence: index * 3 + 1, launch_alias: "<launch-" + (index + 1) + ">" },
-          editor_commit: { sequence: index * 3 + 2, request_alias: "<request-" + (index + 1) + ">" },
-          restore: { sequence: index * 3 + 3, generation_alias: "<generation-" + (index + 4) + ">" },
+          private_import: { sequence: index * 4 + 1, launch_alias: "<launch-" + (index + 1) + ">" },
+          editor_commit: { sequence: index * 4 + 2, request_alias: "<request-" + (index + 1) + ">" },
+          save: { sequence: index * 4 + 3 },
+          restore: { sequence: index * 4 + 4, generation_alias: "<generation-" + (index + 4) + ">" },
         },
       } : {}),
       ...(live ? {
@@ -298,17 +300,38 @@ test("qualification reporting keeps candidate, host and waiver evidence distinct
       preparedInventory.traces = preparedInventory.traces.filter((item) => item.id !== id);
       preparedInventory.traces.push(trace);
     };
+    const writeBrowserUpload = (attempt, changes = {}) => {
+      const opened = attempt.host_checkpoints.private_import;
+      const event = {
+        kind: "private_upload_approved", authenticated_role: "owner", launch_alias: opened.launch_alias,
+        story_sha256: attempt.fixture_sha256, tested_revision: attempt.tested_revision,
+        service_archive_sha256: attempt.service_archive_sha256, ...changes,
+      };
+      const bytes = JSON.stringify(event) + "\n";
+      const artifact = "docs/evidence/upload-" + attempt.id + ".json";
+      writeFileSync(join(isolated, artifact), bytes);
+      opened.browser_artifact = { artifact, sha256: createHash("sha256").update(bytes).digest("hex") };
+    };
     const rows = hostTrial ? attempts.flatMap((attempt) => {
-      const { private_import: opened, editor_commit: edit, restore } = attempt.host_checkpoints;
+      const { private_import: opened, editor_commit: edit, save, restore } = attempt.host_checkpoints;
       const session_id = attempt.trace_session;
+      const initial = { session_id, branch_id: "<branch-1>", generation_id: "<generation-1>",
+        expected_revision: 1, expected_policy_revision: 1 };
+      const edited = { ...initial, expected_revision: 2 };
+      writeBrowserUpload(attempt);
       return [
         { sequence: opened.sequence, tool: "open_story_session", arguments: { launch_handle: opened.launch_alias },
-          result: { status: "CONTEXT", context: { head: { session_id }, story_sha256: attempt.fixture_sha256 } } },
-        { sequence: edit.sequence, tool: "commit_turn", arguments: { target: { session_id }, action: { kind: "native.relocate" } },
-          result: { status: "COMMITTED", receipt: { session_id, request_id: edit.request_alias } } },
-        { sequence: restore.sequence, tool: "restore_session", arguments: { target: { session_id }, save_id: "<save-1>" },
-          result: { status: "RESTORED", save_id: "<save-1>", previous_head: { generation_id: "<generation-1>" },
-            head: { session_id, generation_id: restore.generation_alias } } },
+          result: { status: "CONTEXT", context: { head: initial, story_sha256: attempt.fixture_sha256 } } },
+        { sequence: edit.sequence, tool: "commit_turn",
+          arguments: { target: { ...initial, request_id: edit.request_alias }, action: { kind: "native.relocate" } },
+          result: { status: "COMMITTED", receipt: { session_id, branch_id: initial.branch_id,
+            generation_id: initial.generation_id, request_id: edit.request_alias } } },
+        { sequence: save.sequence, tool: "save_session", arguments: { target: edited },
+          result: { status: "SAVED", save_id: "<save-1>", head: edited } },
+        { sequence: restore.sequence, tool: "restore_session",
+          arguments: { target: { ...edited, request_id: "<request-80>" }, save_id: "<save-1>" },
+          result: { status: "RESTORED", save_id: "<save-1>", request_id: "<request-80>", previous_head: edited,
+            restored_from: edited, head: { ...edited, generation_id: restore.generation_alias } } },
       ];
     }) : [];
     if (rows.length > 0) writeTrace("synthetic-trace", rows);
@@ -320,7 +343,7 @@ test("qualification reporting keeps candidate, host and waiver evidence distinct
       }
     }
     preparedInventory.executions.push(...attempts);
-    change(attempts, entry, preparedInventory, { rows, writeTrace });
+    change(attempts, entry, preparedInventory, { rows, writeTrace, writeBrowserUpload });
   });
 
   for (const id of ["candidate-engine-suite", "native-relocation", "hardening-and-resource-controls",
@@ -339,6 +362,10 @@ test("qualification reporting keeps candidate, host and waiver evidence distinct
     ["missing engine matrix cell", "candidate-engine-suite", (attempts) => { attempts.at(-1).platform = "windows"; },
       /requires Node 24 and 26 on Windows and Ubuntu/],
     ["missing engine schema run", "candidate-engine-suite", ([run]) => { delete run.check_steps.schema; }, /requires the full engine check sequence/],
+    ["missing engine command", "candidate-engine-suite", ([run]) => { run.commands = ["npm test"]; }, /requires the full engine check sequence/],
+    ["skipped engine test", "candidate-engine-suite", ([run]) => { run.check_totals.skipped = 1; }, /requires the full engine check sequence with zero skips/],
+    ["partially covered engine cell", "candidate-engine-suite", ([run]) => { run.verified_cases.pop(); },
+      /requires the complete acceptance case set in each engine matrix execution/],
     ["another archive", "compiled-service-restore", ([run]) => { run.service_archive_sha256 = "9".repeat(64); }, /does not match candidate service_sha256/],
     ["another Node version", "compiled-service-restore", ([run]) => { run.node_version = "24.13.0"; }, /does not match the selected service Node version/],
     ["another npm version", "package-and-install", ([run]) => { run.npm_version = "10.9.2"; }, /does not match the selected package checker revision and npm version/],
@@ -346,14 +373,37 @@ test("qualification reporting keeps candidate, host and waiver evidence distinct
     ["partial discovery", "web-host-candidate", ([run]) => { run.disposition = "partial"; }, /execution without the claimed outcome/],
     ["unrecorded client", "web-host-candidate", ([run]) => { delete run.host.client_version; }, /requires an exact chatgpt_web client observation/],
     ["mocked host client", "web-host-candidate", ([run]) => { run.actual_host = false; }, /client observation from the actual host/],
-    ["absent host restore evidence", "web-host-candidate", ([run]) => { delete run.host_checkpoints.restore; }, /requires redacted private import, Editor commit and restore observations/],
+    ["absent host restore evidence", "web-host-candidate", ([run]) => { delete run.host_checkpoints.restore; }, /requires redacted private import, Editor commit, save and restore observations/],
+    ["bundled launch called a private upload", "web-host-candidate", ([run]) => {
+      delete run.host_checkpoints.private_import.browser_artifact;
+    }, /requires a separate authenticated private-upload observation matching the exact launch/],
+    ["another private upload launch", "web-host-candidate", ([run], entry, manifest, { writeBrowserUpload }) => {
+      writeBrowserUpload(run, { launch_alias: "<launch-99>" });
+    }, /requires a separate authenticated private-upload observation matching the exact launch/],
+    ["cross-session Editor receipt", "web-host-candidate", (attempts, entry, manifest, { rows, writeTrace }) => {
+      rows[1].result.receipt.session_id = "<session-99>";
+      writeTrace("synthetic-trace", rows);
+    }, /requires redacted private import, Editor commit, save and restore observations/],
+    ["mismatched Editor request", "web-host-candidate", (attempts, entry, manifest, { rows, writeTrace }) => {
+      rows[1].arguments.target = { ...rows[1].arguments.target, request_id: "<request-99>" };
+      writeTrace("synthetic-trace", rows);
+    }, /requires redacted private import, Editor commit, save and restore observations/],
+    ["cross-session restored head", "web-host-candidate", (attempts, entry, manifest, { rows, writeTrace }) => {
+      rows[3].result.head.session_id = "<session-99>";
+      writeTrace("synthetic-trace", rows);
+    }, /requires redacted private import, Editor commit, save and restore observations/],
+    ["restoring an earlier unobserved save", "web-host-candidate", (attempts, entry, manifest, { rows, writeTrace }) => {
+      rows[3].arguments.save_id = "<save-9>";
+      rows[3].result.save_id = "<save-9>";
+      writeTrace("synthetic-trace", rows);
+    }, /requires redacted private import, Editor commit, save and restore observations/],
     ["unmatched host import evidence", "web-host-candidate", ([run]) => {
       run.host_checkpoints.private_import.launch_alias = "<launch-99>";
-    }, /requires redacted private import, Editor commit and restore observations/],
+    }, /requires redacted private import, Editor commit, save and restore observations/],
     ["a Play commit labeled as an Editor change", "web-host-candidate", (attempts, entry, manifest, { rows, writeTrace }) => {
       rows[1].arguments.action.kind = "play";
       writeTrace("synthetic-trace", rows);
-    }, /requires redacted private import, Editor commit and restore observations/],
+    }, /requires redacted private import, Editor commit, save and restore observations/],
     ["emulated Android", "android-host-candidate", ([run]) => { run.host.physical = false; }, /requires a physical Android observation/],
     ["contradictory Android label", "android-host-candidate", ([run]) => { run.host.device = "Android SDK built for x86"; }, /requires a physical Android observation/],
     ["emulator OS description", "android-host-candidate", ([run]) => { run.host.os = "Android Emulator"; }, /requires a physical Android observation/],
@@ -362,7 +412,7 @@ test("qualification reporting keeps candidate, host and waiver evidence distinct
     ["invalid observation date", "web-host-candidate", ([run]) => { run.observed_on = "2026-02-30"; }, /requires a dated observation/],
     ["same live session in separate traces", "live-model-candidate", ([first, second], entry, manifest, { rows, writeTrace }) => {
       second.trace_id = "second-trace";
-      const duplicate = rows.slice(3, 6).map((row) => JSON.parse(JSON.stringify(row).replaceAll(second.trace_session, first.trace_session)));
+      const duplicate = rows.slice(4, 8).map((row) => JSON.parse(JSON.stringify(row).replaceAll(second.trace_session, first.trace_session)));
       second.trace_session = first.trace_session;
       writeTrace(second.trace_id, duplicate);
     }, /three independent completed loops/],

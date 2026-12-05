@@ -81,17 +81,21 @@ function canonicalJson(value) {
 const sha256 = (value) => createHash("sha256").update(value).digest("hex");
 const sessionFor = (row) => row.arguments?.session_id ?? row.arguments?.target?.session_id ??
   row.result?.context?.head?.session_id ?? row.result?.receipt?.session_id ?? row.result?.head?.session_id;
+function readEvidenceArtifact(reference) {
+  if (!nonempty(reference?.artifact) || !exactDigest(reference.sha256)) return;
+  const evidenceRoot = resolve(root, "docs", "evidence") + sep;
+  const location = resolve(root, reference.artifact);
+  if (!location.startsWith(evidenceRoot) || !existsSync(location) || !realpathSync(location).startsWith(evidenceRoot)) return;
+  const bytes = readFileSync(location);
+  if (sha256(bytes) === reference.sha256) return bytes.toString("utf8");
+}
+
 const parsedTraces = new Map();
 function loadTrace(id) {
   if (parsedTraces.has(id)) return parsedTraces.get(id);
-  const trace = traces.get(id);
-  if (!nonempty(trace?.artifact) || !exactDigest(trace.sha256)) return [];
-  const evidenceRoot = resolve(root, "docs", "evidence") + sep;
-  const location = resolve(root, trace.artifact);
-  if (!location.startsWith(evidenceRoot) || !existsSync(location) || !realpathSync(location).startsWith(evidenceRoot)) return [];
-  const bytes = readFileSync(location);
-  if (sha256(bytes) !== trace.sha256) return [];
-  const rows = bytes.toString("utf8").trim().split(/\r?\n/).map((line) => JSON.parse(line));
+  const text = readEvidenceArtifact(traces.get(id));
+  if (!text) return [];
+  const rows = text.trim().split(/\r?\n/).map((line) => JSON.parse(line));
   if (!rows.every((row, index) => Number.isInteger(row.sequence) && (!index || row.sequence === rows[index - 1].sequence + 1))) return [];
   parsedTraces.set(id, rows);
   return rows;
@@ -137,13 +141,39 @@ function checkHost(execution, expectedSurface, label) {
   }
 }
 
+function sameHead(actual, expected) {
+  return ["session_id", "branch_id", "generation_id"].every((field) => nonempty(expected?.[field]) &&
+    actual?.[field] === expected[field]) &&
+    ["expected_revision", "expected_policy_revision"].every((field) => Number.isInteger(expected?.[field]) &&
+      actual?.[field] === expected[field]);
+}
+
+function checkBrowserUpload(execution, imported, label) {
+  const proof = readEvidenceArtifact(imported?.browser_artifact);
+  const event = proof ? JSON.parse(proof) : undefined;
+  const expected = {
+    kind: "private_upload_approved",
+    authenticated_role: "owner",
+    launch_alias: imported?.launch_alias,
+    story_sha256: execution.fixture_sha256,
+    tested_revision: execution.tested_revision,
+    service_archive_sha256: execution.service_archive_sha256,
+  };
+  check(event && JSON.stringify(canonicalJson(event)) === JSON.stringify(canonicalJson(expected)),
+    label + " requires a separate authenticated private-upload observation matching the exact launch");
+}
+
 function checkHostCommitEvidence(execution, label) {
   const checkpoints = execution.host_checkpoints;
+  checkBrowserUpload(execution, checkpoints?.private_import, label);
   const rows = traceRowsByExecution.get(execution.id) ?? [];
   const imported = rows.find((row) => row.sequence === checkpoints?.private_import?.sequence);
   const edit = rows.find((row) => row.sequence === checkpoints?.editor_commit?.sequence);
+  const saved = rows.find((row) => row.sequence === checkpoints?.save?.sequence);
   const restore = rows.find((row) => row.sequence === checkpoints?.restore?.sequence);
   const editKind = edit?.arguments?.action?.kind;
+  const editTarget = edit?.arguments?.target;
+  const restoreTarget = restore?.arguments?.target;
   const intentionalEdit = ["native.relocate", "bridge.author"].includes(editKind) ||
     (editKind === "directive" && edit?.arguments?.target?.expected_revision > 0);
   check(imported?.tool === "open_story_session" && imported.result?.status === "CONTEXT" &&
@@ -152,15 +182,28 @@ function checkHostCommitEvidence(execution, label) {
     imported.arguments?.launch_handle === checkpoints.private_import.launch_alias &&
     edit?.tool === "commit_turn" && edit.result?.status === "COMMITTED" && intentionalEdit &&
     matchesAlias(checkpoints.editor_commit.request_alias, /^<request-[1-9]\d*>$/) &&
+    editTarget?.request_id === checkpoints.editor_commit.request_alias &&
     edit.result.receipt?.request_id === checkpoints.editor_commit.request_alias &&
+    edit.result.receipt.session_id === execution.trace_session &&
+    nonempty(editTarget.branch_id) && edit.result.receipt.branch_id === editTarget.branch_id &&
+    nonempty(editTarget.generation_id) && edit.result.receipt.generation_id === editTarget.generation_id &&
+    saved?.tool === "save_session" && saved.result?.status === "SAVED" &&
+    sameHead(saved.result.head, saved.arguments?.target) &&
     restore?.tool === "restore_session" && restore.result?.status === "RESTORED" &&
     matchesAlias(checkpoints.restore.generation_alias, /^<generation-[1-9]\d*>$/) &&
-    matchesAlias(restore.arguments?.save_id, /^<save-[1-9]\d*>$/) && restore.result.save_id === restore.arguments.save_id &&
+    matchesAlias(saved.result.save_id, /^<save-[1-9]\d*>$/) && restore.arguments?.save_id === saved.result.save_id &&
+    restore.result.save_id === saved.result.save_id &&
+    matchesAlias(restoreTarget?.request_id, /^<request-[1-9]\d*>$/) && restore.result.request_id === restoreTarget.request_id &&
+    sameHead(restore.result.previous_head, restoreTarget) &&
+    sameHead(restore.result.restored_from, saved.result.head) &&
+    restore.result.head?.session_id === execution.trace_session &&
+    restore.result.head?.branch_id === restoreTarget.branch_id &&
     restore.result.head?.generation_id === checkpoints.restore.generation_alias &&
     matchesAlias(restore.result.previous_head?.generation_id, /^<generation-[1-9]\d*>$/) &&
     restore.result.previous_head?.generation_id !== checkpoints.restore.generation_alias &&
-    imported.sequence < edit.sequence && edit.sequence < restore.sequence,
-  label + " requires redacted private import, Editor commit and restore observations");
+    imported.sequence < edit.sequence && edit.sequence < restore.sequence &&
+    imported.sequence < saved.sequence && saved.sequence < restore.sequence,
+  label + " requires redacted private import, Editor commit, save and restore observations");
 }
 
 function checkDatedExecution(target, execution) {
@@ -288,8 +331,13 @@ function checkSuiteEvidence(target) {
     if (target.status === "passed") {
       check(totals.passed > 0 && totals.failed === 0, label + " requires a zero-failure suite result");
       if (target.id === "candidate-engine-suite") {
-        check(["build", "typecheck", "lint", "schema", "test"].every((step) => execution.check_steps?.[step] === "passed"),
-          label + " requires the full engine check sequence");
+        const engineCommands = ["npm ci", "npm run build", "npm run typecheck", "npm run lint", "npm run test:schema", "npm test"];
+        check(totals.skipped === 0 &&
+          engineCommands.every((command) => Array.isArray(execution.commands) && execution.commands.includes(command)) &&
+          ["build", "typecheck", "lint", "schema", "test"].every((step) => execution.check_steps?.[step] === "passed"),
+        label + " requires the full engine check sequence with zero skips");
+        check(Array.isArray(covered) && target.cases.every((id) => covered.includes(id)),
+          label + " requires the complete acceptance case set in each engine matrix execution");
         matrix.add(execution.platform + ":" + execution.node_version?.split(".")[0]);
       }
     } else {
