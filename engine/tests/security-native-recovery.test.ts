@@ -1,5 +1,8 @@
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
+import { once } from "node:events";
+import { connect, createServer } from "node:net";
+import type { Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -23,6 +26,77 @@ void test("native worker launch grants fixture reads and omits broader process p
   assert.equal(probe.status, 0, probe.stderr);
   assert.equal(probe.stderr, "");
   assert.deepEqual(JSON.parse(probe.stdout), { worker: true, fixture: true, unlisted: false, write: false, child: false });
+});
+
+void test("native worker network permissions on an owned loopback listener", { timeout: 20_000 }, async () => {
+  let accepted = 0;
+  const sockets = new Set<Socket>();
+  const server = createServer((socket) => {
+    accepted++;
+    sockets.add(socket);
+    socket.on("close", () => sockets.delete(socket));
+    socket.resume();
+  });
+  try {
+    server.listen(0, "127.0.0.1");
+    await once(server, "listening", { signal: AbortSignal.timeout(5_000) });
+    const address = server.address();
+    assert.ok(address && typeof address === "object");
+    const port = address.port;
+    const major = Number(process.versions.node.split(".")[0]);
+    assert.ok(major === 24 || major === 26);
+
+    const script = `const net = require("node:net");
+      const report = (result) => console.log(JSON.stringify(result));
+      const timeout = setTimeout(() => { report({ outcome: "timeout" }); process.exit(1); }, 5000);
+      const failed = (error) => { clearTimeout(timeout); report({ outcome: "error", code: error.code }); };
+      try {
+        const socket = net.connect({ host: "127.0.0.1", port: Number(process.argv[1]) });
+        socket.once("connect", () => { clearTimeout(timeout); report({ outcome: "connected" }); socket.end(); });
+        socket.once("error", failed);
+      } catch (error) { failed(error); }`;
+    async function attempt(options: readonly string[]) {
+      const child = spawn(process.execPath, [...options, "--eval", script, String(port)], {
+        stdio: ["ignore", "pipe", "pipe"], env: {}, windowsHide: true,
+      });
+      let output = "";
+      let errors = "";
+      child.stdout.setEncoding("utf8").on("data", (part: string) => { output += part; });
+      child.stderr.setEncoding("utf8").on("data", (part: string) => { errors += part; });
+      const timeout = setTimeout(() => child.kill(), 7_000);
+      try {
+        const [status, signal] = await once(child, "close") as [number | null, NodeJS.Signals | null];
+        assert.equal(signal, null);
+        assert.equal(status, 0, errors);
+        assert.equal(errors, "");
+        return JSON.parse(output) as { outcome: string; code?: string };
+      } finally { clearTimeout(timeout); }
+    }
+
+    const [control] = await Promise.all([attempt([]), once(server, "connection", { signal: AbortSignal.timeout(5_000) })]);
+    assert.deepEqual(control, { outcome: "connected" });
+    assert.equal(accepted, 1);
+
+    const guarded = major === 24
+      ? (await Promise.all([attempt(nativeWorkerOptions), once(server, "connection", { signal: AbortSignal.timeout(5_000) })]))[0]
+      : await attempt(nativeWorkerOptions);
+    if (major === 24) {
+      assert.deepEqual(guarded, { outcome: "connected" });
+      assert.equal(accepted, 2);
+    } else {
+      assert.deepEqual(guarded, { outcome: "error", code: "ERR_ACCESS_DENIED" });
+      assert.equal(accepted, 1);
+      // An ordinary later connection lets the listener drain any earlier pending connection.
+      const sentinelAccepted = once(server, "connection", { signal: AbortSignal.timeout(5_000) });
+      const sentinel = connect({ host: "127.0.0.1", port });
+      await Promise.all([once(sentinel, "connect", { signal: AbortSignal.timeout(5_000) }), sentinelAccepted]);
+      sentinel.end();
+      assert.equal(accepted, 2);
+    }
+  } finally {
+    for (const socket of sockets) socket.destroy();
+    if (server.listening) await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
+  }
 });
 
 void test("aborted native recreation leaves its image unchanged and a fresh recreation succeeds", async () => {
