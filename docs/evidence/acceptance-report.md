@@ -56,6 +56,19 @@ The inspector and hardening supplement records exact-story read-only checks and 
 
 All 42 cases now have partial evidence. Their remaining case-specific gaps stay open in the inventory, including A20's native NPC dialogue conflict.
 
+## Qualification procedure audit
+
+The [qualification inventory](../quality/acceptance-qualification.json) lists the current procedure state, exact local or revision-pinned source references, required inputs, and disposition for each remaining target. Run `node validation/check-acceptance-qualification.mjs` from the repository root for a current summary, or add `--json` for machine-readable output. This check validates the inventory and its references. It does not execute the qualification trials.
+
+| Target | Procedure available now | Current disposition |
+| --- | --- | --- |
+| Candidate engine and hardening | The engine suite and selected hardening commands exist. Coverage must be reconciled with the integrated #29 and #30 code. | Blocked on the final candidate, remaining resource and isolation checks, and disposition of the earlier unstable native setup failure. |
+| Native relocation | Issue #29 specifies the required native effects, rollback, recovery and negative cases. | The committed candidate and its exact focused commands are pending. |
+| Package and compiled restore | The #32 draft provides archive and service-stage commands and describes a compiled-entry restore scenario. | Candidate artifacts and an executable browser-auth restore harness are pending. |
+| Live model and web host | The #27 runbook supplies the natural-language sequence and browser review checkpoints. The #32 host checklist covers additional host behavior. | Candidate-specific trials are pending. The A36 false-statement setup and directional narration claim remain unresolved. |
+| Desktop and physical Android | The #32 checklist describes the observations to collect. | Client-specific procedures and actual-device results are not yet recorded. |
+| A41 spoiler trials | The issue #26 evidence contains an optional trial protocol. | Both disclosure trials remain waived under #26 and unverified. |
+
 ## Remaining qualification
 
 Complete component, fault and concurrency, live-model, packaged-candidate, and host/device evidence is still required for the applicable release claims. Final issue #31 results depend on issues #29, #30, and #32 and the relevant component evidence. [Issue #29](https://github.com/dhar174/zmachine_if_remix_plugin/issues/29) · [Issue #30](https://github.com/dhar174/zmachine_if_remix_plugin/issues/30) · [Issue #32](https://github.com/dhar174/zmachine_if_remix_plugin/issues/32)
