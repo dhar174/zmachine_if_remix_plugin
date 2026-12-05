@@ -2299,6 +2299,30 @@
           ]
         },
         {
+          "evidence_id": "A25-issue101-explicit-worker-cancellation",
+          "layer": "fault_concurrency",
+          "disposition": "partial",
+          "tested_revision": "4dac9185af67c6f800fb7ceed430bc10a8ecd225",
+          "artifact_revision": null,
+          "artifact": "docs/evidence/acceptance-report.md#separated-worker-release-gaps",
+          "source_artifact": "https://github.com/dhar174/zmachine_if_remix_plugin/blob/c1b82692898ed4c3ca84b27298d2bdde4fb9ea3e/docs/evidence/issue-101-worker-termination-rehearsal.md#cancel-a-running-turn",
+          "source_artifact_revision": "c1b82692898ed4c3ca84b27298d2bdde4fb9ea3e",
+          "procedure": "Run the pinned controlled cancellation with the checked replacement coordinator file. Verify the relayed child exit, unchanged inspected game-state fields, durable cancellation, fresh native commit and exact receipt replay.",
+          "fixture_sha256": "96c80b804d4400ed1cf4f9e383727c4d7a0f2925e1eac4e6bbe15bd455190c2b",
+          "policy_sha256": null,
+          "runtime_revision": "6ac63e6b61144d4353a168df16c4ad5c22526f88",
+          "adapter_revision": "dcd0848a105798679f43c542a8402ea4df28cd1b7ced4aea843f2251430b4e49",
+          "model": null,
+          "skill_release": null,
+          "execution_ids": [
+            "issue101-separated-worker-explicit-cancellation"
+          ],
+          "result": "Explicit cancellation returned ABORTED with none during execution and after SQLite reopen. The child reported SIGTERM, the original request stayed cancelled without a receipt, and a fresh request committed once and replayed its exact receipt.",
+          "limitations": [
+            "The isolated test image used the licensed service archive and one replacement compiled coordinator file. This is a local direct service invocation with observed worker cleanup and no actual host qualification."
+          ]
+        },
+        {
           "evidence_id": "A25-issue101-typed-worker-termination",
           "layer": "fault_concurrency",
           "disposition": "partial",
@@ -5395,6 +5419,53 @@
       "shutdown_store_counts": { "private_uploads": 0, "private_stories": 0, "session_heads": 0, "requests": 0 },
       "cleanup": { "route_closed": true, "files_removed": false, "retained_files": 10 },
       "source_report": "https://github.com/dhar174/zmachine_if_remix_plugin/blob/3b2addba44d2fe14d9d7cabe1277f2eaf3675b26/docs/evidence/release-readiness.md#december-5-licensed-package-discovery"
+    },
+    {
+      "id": "issue101-separated-worker-explicit-cancellation",
+      "disposition": "passed",
+      "tested_revision": "4dac9185af67c6f800fb7ceed430bc10a8ecd225",
+      "artifact_revision": "c1b82692898ed4c3ca84b27298d2bdde4fb9ea3e",
+      "fixture_sha256": "96c80b804d4400ed1cf4f9e383727c4d7a0f2925e1eac4e6bbe15bd455190c2b",
+      "policy_sha256": null,
+      "runtime_revision": "6ac63e6b61144d4353a168df16c4ad5c22526f88",
+      "adapter_revision": "dcd0848a105798679f43c542a8402ea4df28cd1b7ced4aea843f2251430b4e49",
+      "model": null,
+      "skill_release": null,
+      "baseline_archive_composition_revision": "0a8d28734b133fd683c789532b565c2fe904dd0c",
+      "baseline_archive_sha256": "ed84120f58bf0d79c8f3d234f458cb89c0a2fa967f895f7e021e4ab3e2d3abdd",
+      "replacement_coordinator_sha256": "edaabf7ff22638cbbe430eadcc086e07f843f444df69a82d480c55a4ba6f1e8a",
+      "environment": {
+        "broker_node": "24.13.0",
+        "coordinator_node": "24.23.0",
+        "worker_node": "24.23.0",
+        "platform": "linux",
+        "docker_engine": "29.8.0",
+        "corrected_image": "sha256:c49103bc0215768c079a12bdfdafecd69279e95d7dd0de1f3a853958b06537e0",
+        "reproduction_image": "sha256:b66c1bbec743b798c0ff70e61ed7f277f39a55a19a96f01c2e557722e39e4686"
+      },
+      "worker_close": {
+        "code": null,
+        "signal": "SIGTERM"
+      },
+      "in_flight_cancel": {
+        "status": "ABORTED",
+        "retry_hint": "none"
+      },
+      "reopened_cancel": {
+        "status": "ABORTED",
+        "retry_hint": "none"
+      },
+      "broker_close_relay_ms": 187,
+      "reproduction_close_relay_ms": 189,
+      "inspected_persisted_fields_unchanged": [
+        "head checkpoint reference",
+        "checkpoint IDs, digests, and publication flags",
+        "event count"
+      ],
+      "cancelled_request_stage_claim_and_receipt_cleared": true,
+      "fresh_native_commit_and_exact_replay": "passed",
+      "all_disposable_containers_and_test_images_removed": true,
+      "source_report": "https://github.com/dhar174/zmachine_if_remix_plugin/blob/c1b82692898ed4c3ca84b27298d2bdde4fb9ea3e/docs/evidence/issue-101-worker-termination-rehearsal.md#cancel-a-running-turn"
     },
     {
       "id": "issue101-separated-worker-typed-termination",
