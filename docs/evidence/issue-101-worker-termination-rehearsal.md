@@ -330,3 +330,18 @@ A test broker routed native launches to separate disposable worker containers. E
 In both runs, the healthy turn committed while the other session's SQLite claim was still active. At the deadline both failed turns returned `ABORTED` with the retry hint `same_request`. After that response, the failed session's inspected head reference, checkpoint rows, request row, and event rows matched their pre-attempt values. An identical retry committed one native turn. The healthy session's inspected state stayed fixed during the retry. Reopening SQLite returned both exact durable receipts without another worker launch. Nine workers ran per trial, with at most two active at once. The native actions produced no persisted event rows in this exercise. Removal of the labeled test containers and images was verified.
 
 Run the local `g6-concurrent-worker-recovery.mjs` driver, SHA-256 `51272a6f768b7078a8776ab585adbe96e46edfba3ca6ec2dc571df96ef6c8978`, with the exact integrated service archive and the directory of five public npm tarballs. The driver uses the local pinned base image and synthetic fixtures. It exercises the compiled coordinator through a test-only broker. Selection and integration of a production supervisor remain open under #101.
+
+## Worker memory-limit recovery across two sessions
+
+Two additional runs reused the exact integrated archive, source, story, adapter, platform, runtime, pinned image, package inventory, and npm inputs listed above. The two owner sessions submitted the same request ID for their own brass-key take. Each worker container used the same 192 MiB cgroup memory bound with zero swap and a two CPU-second process limit. The fault worker's test-only startup code waited 2,350 ms, then attempted to hold up to 48 filled 4 MiB buffers. The wait gave the healthy session time to complete its ordinary turn while both requests were active.
+
+The reporting parent stayed alive. It read `memory.events.local` before launching its child and again at child exit. The fault worker closed with `code: null` and `signal: SIGKILL`, and its cgroup reported one new OOM event and one new OOM kill in each run. The eight other workers in each run reported no new OOM kills. The test broker forwarded the typed child outcome before the five-second deadline. The coordinator did not send a cancellation or receive a partial worker result.
+
+| Run | Healthy commit | Failed turn returned `ABORTED` | Cgroup delta `max / oom / oom_kill` | Disposable image |
+| --- | ---: | ---: | --- | --- |
+| First | 1,670 ms | 3,035 ms | `19 / 1 / 1` | `sha256:7d768f351b56cdd16c3057debadea8a08b4e641872670da0090f75d116a165c1` |
+| Repeat | 1,736 ms | 3,015 ms | `36 / 1 / 1` | `sha256:2a8f3bc9aa48630f5b02babe9dac03000126274f0577e574e7f6754d0834c87d` |
+
+Both failures returned retry hint `same_request` and preserved the affected session's head reference, checkpoint rows, request row including its receipt and claim fields, and event rows. The healthy session committed at one native turn while the other session's SQLite claim was still active. The identical retry committed one turn and left the healthy session's inspected state unchanged. Reopening SQLite returned both exact receipts without another worker launch. Both disposable images and all labeled coordinator and worker containers were removed and the stock base image was retained.
+
+The local `g6-worker-memory-recovery.mjs` driver has SHA-256 `b6dff183d476c4dc4cabe7202dfaa6fb4367bbeda0028d913c10edbfe17ff93`. It takes the same archive and verified public tarball directory as the preceding local driver. These observations verify recovery from a measured cgroup memory kill under the test broker. The integrated production supervisor and launch-binding checks remain open.
