@@ -361,3 +361,18 @@ Two runs used the same integrated archive, pinned base image, Linux Node 24.23.0
 The initial probe used an incorrect expectation after a fresh turn advanced the cancelled session. It observed `STALE_REVISION` with `refresh` where the probe expected `ABORTED` with `none`. The [commit path](../../engine/src/turn/service.ts) resolves a published receipt first and checks the current head before the cancellation disposition for an unpublished request. The corrected probe checked the original cancellation both before and after the fresh turn. All three rehearsals removed their disposable containers and images. The two completed runs kept the exact runtime package and worker settings.
 
 The local `g6-worker-cancellation-order.mjs` driver has SHA-256 `49bc978f01f5311d25614ece991dbaad666ffe2e835b0a218f6d0623aa206b17` and accepts the exact service archive and public npm tarball directory. It calls the compiled coordinator through the test broker. The production supervisor's own cancellation, launch binding, and cleanup still require qualification.
+
+## Orphan cleanup after a launcher exits
+
+Two runs used the exact integrated service archive, pinned base image, Linux Node 24.23.0 worker and coordinator, and Windows Node 24.13.0 host broker from the concurrent recovery rehearsal. The host broker routed one launch to a separate test process. That process started a detached worker with the same confinement flags as the ordinary workers and the same launch-specific limits. A test-only startup hook limited how long the detached worker could remain alive. The launcher wrote the exact container ID to the still-running harness and exited with code 86 before forwarding any worker result.
+
+An inspection process confirmed the container was still running after the launcher had exited. A replacement process received the ID from the harness. It verified the exact ID and name, image, current run label, launch label, worker role and containment settings before requesting termination. It found no remaining container with that launch label and confirmed the compiled coordinator was still running. The harness kept the affected transport pending until the coordinator's five-second deadline. The separate healthy session committed while that request's SQLite claim was active.
+
+| Run | Launch through confirmed cleanup | Healthy turn committed | Failed turn returned `ABORTED` | Disposable image |
+| --- | ---: | ---: | ---: | --- |
+| First | 1,687 ms | 1,908 ms | 5,002 ms | `sha256:876926b0ddd46e148bc8c25cac97ccf9e3370a6dd2346c457e07dec3a9d560d7` |
+| Repeat | 1,648 ms | 1,919 ms | 5,002 ms | `sha256:5a3eb0cbb4c8d0c47d8be8ae9078f9936f0624e590eae414988bc68a080ba126` |
+
+Both affected requests returned `ABORTED` with `same_request` and left the inspected head, checkpoint, request, and event rows unchanged. An identical retry committed one native turn. Reopening SQLite recovered both exact receipts without a worker launch. All launched test containers and trial images were removed, and the pinned stock base was retained.
+
+The local `g6-worker-orphan-recovery.mjs` driver has SHA-256 `3b2aee9432e6370d3f081c001526f2e702306032c778ada3c37e392e26c9b886`. It takes the exact service archive and verified public npm tarball directory. The still-running harness provided the lost launch's ID and invoked the replacement process. Automatic restart, recovery from a durable launch registry when the harness also disappears, and production supervisor qualification remain open.
