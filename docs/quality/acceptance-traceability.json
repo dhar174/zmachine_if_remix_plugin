@@ -2869,6 +2869,30 @@
       "status": "partial",
       "evidence": [
         {
+          "evidence_id": "A31-issue32-integrated-g6-backup-rollback",
+          "layer": "native_adapter",
+          "disposition": "partial",
+          "tested_revision": "a92d59bf4db86c1dbc09da3a4d7500465898dc99",
+          "fixture_sha256": "96c80b804d4400ed1cf4f9e383727c4d7a0f2925e1eac4e6bbe15bd455190c2b",
+          "policy_sha256": null,
+          "runtime_revision": null,
+          "adapter_revision": "dcd0848a105798679f43c542a8402ea4df28cd1b7ced4aea843f2251430b4e49",
+          "model": null,
+          "skill_release": null,
+          "artifact_revision": null,
+          "artifact": "docs/evidence/acceptance-report.md#component-and-earlier-host-intake",
+          "source_artifact": "https://github.com/dhar174/zmachine_if_remix_plugin/blob/f96c5ab98aef9103bf234745c48b8b3089760e2e/docs/evidence/release-readiness.md#restore-an-earlier-packaged-backup",
+          "source_artifact_revision": "f96c5ab98aef9103bf234745c48b8b3089760e2e",
+          "procedure": "Run the pinned backup and rollback drill with the earlier and integrated archives on Windows Node 24. Verify saved state and the fresh generation at the restored character prompt.",
+          "execution_ids": [
+            "issue32-integrated-g6-backup-rollback"
+          ],
+          "result": "The integrated package reopened an earlier SQLite backup and restored the prior combined save at the native character prompt. Input continuation matched the earlier control in native output and checkpoint. A separate rollback from the pre-upgrade backup matched too.",
+          "limitations": [
+            "Local compiled service or coordinator on the seeded fixture. Candidate selection and actual ChatGPT host qualification remain open."
+          ]
+        },
+        {
           "evidence_id": "A31-issue32-confined-linux-clean-restore",
           "layer": "native_adapter",
           "disposition": "partial",
@@ -3184,6 +3208,30 @@
       },
       "status": "partial",
       "evidence": [
+        {
+          "evidence_id": "A33-issue32-integrated-g6-backup-rollback",
+          "layer": "native_adapter",
+          "disposition": "partial",
+          "tested_revision": "a92d59bf4db86c1dbc09da3a4d7500465898dc99",
+          "fixture_sha256": "96c80b804d4400ed1cf4f9e383727c4d7a0f2925e1eac4e6bbe15bd455190c2b",
+          "policy_sha256": null,
+          "runtime_revision": null,
+          "adapter_revision": "dcd0848a105798679f43c542a8402ea4df28cd1b7ced4aea843f2251430b4e49",
+          "model": null,
+          "skill_release": null,
+          "artifact_revision": null,
+          "artifact": "docs/evidence/acceptance-report.md#component-and-earlier-host-intake",
+          "source_artifact": "https://github.com/dhar174/zmachine_if_remix_plugin/blob/f96c5ab98aef9103bf234745c48b8b3089760e2e/docs/evidence/release-readiness.md#restore-an-earlier-packaged-backup",
+          "source_artifact_revision": "f96c5ab98aef9103bf234745c48b8b3089760e2e",
+          "procedure": "Run the pinned backup and rollback drill with the earlier and integrated archives on Windows Node 24. Verify saved state and the fresh generation at the restored character prompt.",
+          "execution_ids": [
+            "issue32-integrated-g6-backup-rollback"
+          ],
+          "result": "Restoring the earlier package's combined save under the integrated coordinator created a fresh generation and restored the saved clocks, policy, remix world, and native checkpoint.",
+          "limitations": [
+            "Local compiled service or coordinator on the seeded fixture. Candidate selection and actual ChatGPT host qualification remain open."
+          ]
+        },
         {
           "evidence_id": "A33-issue32-confined-linux-clean-restore",
           "layer": "native_adapter",
@@ -4131,6 +4179,30 @@
       },
       "status": "partial",
       "evidence": [
+        {
+          "evidence_id": "A39-issue32-integrated-g6-package",
+          "layer": "native_adapter",
+          "disposition": "partial",
+          "tested_revision": "a92d59bf4db86c1dbc09da3a4d7500465898dc99",
+          "fixture_sha256": "96c80b804d4400ed1cf4f9e383727c4d7a0f2925e1eac4e6bbe15bd455190c2b",
+          "policy_sha256": null,
+          "runtime_revision": null,
+          "adapter_revision": "dcd0848a105798679f43c542a8402ea4df28cd1b7ced4aea843f2251430b4e49",
+          "model": null,
+          "skill_release": null,
+          "artifact_revision": null,
+          "artifact": "docs/evidence/acceptance-report.md#component-and-earlier-host-intake",
+          "source_artifact": "https://github.com/dhar174/zmachine_if_remix_plugin/blob/f96c5ab98aef9103bf234745c48b8b3089760e2e/docs/evidence/release-readiness.md#integrated-g6-package-rehearsal",
+          "source_artifact_revision": "f96c5ab98aef9103bf234745c48b8b3089760e2e",
+          "procedure": "Build and clean-install the pinned integrated G6 service archive under both recorded Windows Node versions and exercise the compiled local authenticated restore rehearsal.",
+          "execution_ids": [
+            "issue32-integrated-g6-package"
+          ],
+          "result": "The integrated Windows package ran authenticated local MCP discovery, exact browser approval, native relocation, combined restore, and character replay on Node 24 and 26.",
+          "limitations": [
+            "Local compiled service or coordinator on the seeded fixture. Candidate selection and actual ChatGPT host qualification remain open."
+          ]
+        },
         {
           "evidence_id": "A39-issue32-confined-linux-clean-restore",
           "layer": "native_adapter",
@@ -5352,6 +5424,72 @@
       "lockfile_sha256": "8f1b4412f263522b80c7ca390518c29b037fae2e73ff72ad83d7880353420ec0",
       "checker_tests_passed": 7,
       "source_report": "https://github.com/dhar174/zmachine_if_remix_plugin/blob/11f278694a53c13088c5637aa29ba608047553b3/docs/evidence/release-readiness.md"
+    },
+    {
+      "tested_revision": "a92d59bf4db86c1dbc09da3a4d7500465898dc99",
+      "fixture_sha256": "96c80b804d4400ed1cf4f9e383727c4d7a0f2925e1eac4e6bbe15bd455190c2b",
+      "policy_sha256": null,
+      "runtime_revision": null,
+      "adapter_revision": "dcd0848a105798679f43c542a8402ea4df28cd1b7ced4aea843f2251430b4e49",
+      "model": null,
+      "skill_release": null,
+      "source_tree": "667da21b36dcd45def4f8166e2c8faa07f41592a",
+      "checker_revision": "a92d59bf4db86c1dbc09da3a4d7500465898dc99",
+      "service_archive_sha256": "876bcc47b1fb1aa5d41c9afd2bd160cacefd7cd0f7f8743ea4b7a6eb96f77381",
+      "id": "issue32-integrated-g6-package",
+      "disposition": "passed",
+      "artifact_revision": "f96c5ab98aef9103bf234745c48b8b3089760e2e",
+      "observed_on": "2026-12-05",
+      "environment": {
+        "platform": "win32",
+        "arch": "x64",
+        "node_versions": [
+          "24.13.0",
+          "26.0.0"
+        ],
+        "npm": "11.12.1",
+        "openssl": "3.2.4"
+      },
+      "plugin_archive_sha256": "2c6cad8d20dbf36be05932e5cf6b32919c6e6e9ebfde70e0642e2d9300fbc6ce",
+      "service_archive_files": 83,
+      "production_dependencies": 4,
+      "offline_install_relocation_restore_and_character_replay": "passed",
+      "stale_head_denied": true,
+      "exact_service_archive_identical_per_node_version_and_across_versions": true,
+      "source_report": "https://github.com/dhar174/zmachine_if_remix_plugin/blob/f96c5ab98aef9103bf234745c48b8b3089760e2e/docs/evidence/release-readiness.md#integrated-g6-package-rehearsal"
+    },
+    {
+      "tested_revision": "a92d59bf4db86c1dbc09da3a4d7500465898dc99",
+      "fixture_sha256": "96c80b804d4400ed1cf4f9e383727c4d7a0f2925e1eac4e6bbe15bd455190c2b",
+      "policy_sha256": null,
+      "runtime_revision": null,
+      "adapter_revision": "dcd0848a105798679f43c542a8402ea4df28cd1b7ced4aea843f2251430b4e49",
+      "model": null,
+      "skill_release": null,
+      "source_tree": "667da21b36dcd45def4f8166e2c8faa07f41592a",
+      "checker_revision": "a92d59bf4db86c1dbc09da3a4d7500465898dc99",
+      "service_archive_sha256": "876bcc47b1fb1aa5d41c9afd2bd160cacefd7cd0f7f8743ea4b7a6eb96f77381",
+      "id": "issue32-integrated-g6-backup-rollback",
+      "disposition": "passed",
+      "artifact_revision": "f96c5ab98aef9103bf234745c48b8b3089760e2e",
+      "observed_on": "2026-12-05",
+      "environment": {
+        "platform": "win32",
+        "arch": "x64",
+        "node": "24.13.0",
+        "npm": "11.12.1"
+      },
+      "prior_service_revision": "0a8d28734b133fd683c789532b565c2fe904dd0c",
+      "prior_service_archive_sha256": "ed84120f58bf0d79c8f3d234f458cb89c0a2fa967f895f7e021e4ab3e2d3abdd",
+      "backup_driver_sha256": "fa3011c2f64b0c1fd5112e5cd73d3daf9dabc82b819503418a4f3b197cef6460",
+      "prior_checkpoint_reopened": true,
+      "prior_combined_save_restored_in_composition": true,
+      "fresh_generation": true,
+      "character_output_and_snapshot_matched": true,
+      "rollback_on_backup_matched": true,
+      "untouched_backup_digest_preserved": true,
+      "sqlite_integrity_checks_passed": true,
+      "source_report": "https://github.com/dhar174/zmachine_if_remix_plugin/blob/f96c5ab98aef9103bf234745c48b8b3089760e2e/docs/evidence/release-readiness.md#restore-an-earlier-packaged-backup"
     },
     {
       "id": "issue32-confined-linux-clean-restore",
