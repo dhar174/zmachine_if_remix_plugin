@@ -9,6 +9,15 @@ import { test } from "node:test";
 const root = fileURLToPath(new URL("../../", import.meta.url));
 const script = fileURLToPath(new URL("./verify-service-stage.mjs", import.meta.url));
 
+test("the service stage rejects unknown options before starting a rehearsal", () => {
+  const child = spawnSync(process.execPath, [script, "0".repeat(40), "--not-an-option"], {
+    cwd: root, encoding: "utf8", timeout: 10_000,
+  });
+  assert.ifError(child.error);
+  assert.equal(child.status, 1);
+  assert.match(child.stderr, /optional --native-relocation/u);
+});
+
 test("a failed clean install removes the disposable service stage", () => {
   const head = spawnSync("git", ["rev-parse", "HEAD"], { cwd: root, encoding: "utf8" });
   assert.equal(head.status, 0, head.stderr);

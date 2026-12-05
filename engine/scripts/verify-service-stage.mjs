@@ -9,6 +9,7 @@ import { runCompiledRestore } from "./compiled-restore-rehearsal.mjs";
 
 const root = fileURLToPath(new URL("../../", import.meta.url));
 const revision = process.argv[2];
+const nativeRelocation = process.argv[3] === "--native-relocation";
 const paths = [
   "engine/package.json", "engine/package-lock.json", "engine/tsconfig.json", "engine/tsconfig.build.json",
   "engine/src", "engine/tests/fixture-mcp.test.ts", "engine/tests/turn-fixture.ts", "engine/tests/fixture.ts",
@@ -35,8 +36,9 @@ function command(program, args, cwd = root, foreground = false) {
 }
 
 async function main() {
-  if (process.argv.length !== 3 || !/^[a-f0-9]{40}$/u.test(revision ?? "")) {
-    throw new Error("Provide one full, lowercase Git commit ID.");
+  if ((process.argv.length !== 3 && process.argv.length !== 4) ||
+      (process.argv.length === 4 && !nativeRelocation) || !/^[a-f0-9]{40}$/u.test(revision ?? "")) {
+    throw new Error("Provide one full, lowercase Git commit ID and optional --native-relocation.");
   }
   assert.equal(command("git", ["rev-parse", "--verify", `${revision}^{commit}`]).trim(), revision);
   const expected = command("git", ["ls-tree", "-r", "-z", "--full-tree", revision, "--", ...paths])
@@ -72,7 +74,7 @@ async function main() {
     const npmArgs = (args) => process.platform === "win32" ? ["/d", "/c", "npm.cmd", ...args] : args;
     command(npm, npmArgs(["ci", "--no-audit", "--no-fund"]), engine, true);
     command(npm, npmArgs(["run", "build"]), engine, true);
-    const compiledRestore = await runCompiledRestore(stage, scratch);
+    const compiledRestore = await runCompiledRestore(stage, scratch, undefined, { nativeRelocation });
     const nativeCheck = `
       import assert from "node:assert/strict";
       import { createNativeFixtureExecutor, openNativeFixture } from "./dist/native/executor.js";

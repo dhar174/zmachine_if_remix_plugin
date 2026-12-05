@@ -27,6 +27,7 @@ test("compiled fixture uses separate browser approval and restores a character p
     assert.equal(result.browser_approval, "passed");
     assert.equal(result.character_replay, "passed");
     assert.equal(result.stale_head_denied, true);
+    assert.equal(Object.hasOwn(result, "native_relocation"), false);
   });
 });
 

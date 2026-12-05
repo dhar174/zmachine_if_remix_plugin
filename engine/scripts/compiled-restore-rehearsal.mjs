@@ -107,7 +107,7 @@ function publishedImage(database) {
   }
 }
 
-export async function runCompiledRestore(stage, scratch, afterReady = () => {}) {
+export async function runCompiledRestore(stage, scratch, afterReady = () => {}, options = {}) {
   const { certificate, key, ca } = makeCertificate(scratch);
   const { publicKey, privateKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
   const jwk = { ...publicKey.export({ format: "jwk" }), kid: "local-signing-key", alg: "RS256", use: "sig" };
@@ -319,9 +319,102 @@ export async function runCompiledRestore(stage, scratch, afterReady = () => {}) 
       assert.equal(result.status, "COMMITTED");
       return { request, commit, receipt: result.receipt };
     }
-    const activated = await read();
+    async function restoreCombined(restoreArgs, saved, later, priorImage) {
+      const review = await call("restore_session", restoreArgs);
+      assert.equal(review.status, "NEEDS_BROWSER_CONTROL");
+      const reviewUrl = new URL(review.control_url);
+      assert.equal(reviewUrl.origin, origin);
+      assert.equal((await get(reviewUrl.pathname + reviewUrl.search, { authorization: "Bearer " + token })).status, 401);
+      const page = await get(reviewUrl.pathname + reviewUrl.search, { cookie: sessionCookie });
+      assert.equal(page.status, 200);
+      const html = await page.text();
+      assert.ok(html.includes(saved.pending_input));
+      assert.ok(html.includes(`from world revision ${saved.head.expected_revision} and policy revision ${saved.head.expected_policy_revision}`));
+      assert.ok(html.includes(`Current world revision ${later.head.expected_revision}, policy revision ${later.head.expected_policy_revision}`));
+      const digest = /name="digest" value="([0-9a-f]{64})"/u.exec(html)?.[1];
+      const restoreId = reviewUrl.searchParams.get("id");
+      assert.ok(digest && restoreId);
+      assert.equal((await post("/fixture-restore", { csrf: "invalid", id: restoreId, digest }, sessionCookie)).status, 403);
+      assert.deepEqual(publishedImage(database), priorImage);
+      const confirm = await post("/fixture-restore", { csrf, id: restoreId, digest }, sessionCookie);
+      assert.equal(confirm.status, 200);
+      assert.equal((await confirm.json()).approved, true);
+      const restored = await call("restore_session", restoreArgs);
+      assert.equal(restored.status, "RESTORED");
+      assert.deepEqual(await call("restore_session", restoreArgs), restored);
+      assert.notEqual(restored.head.generation_id, later.head.generation_id);
+      assert.deepEqual(restored.restored_from, saved.head);
+      return restored;
+    }
+    let activated = await read();
     assert.equal(activated.state, "active");
     assert.ok(activated.facts.some((fact) => fact.field === "presentation:label" && fact.value === "Lantern Room"));
+    if (options.nativeRelocation) {
+      const taken = await play(activated, "request:compiled-take-key", { kind: "line", text: "take brass key" });
+      assert.equal(taken.receipt.in_fiction_result, "success");
+      const holding = await read();
+      assert.ok(holding.native.projection.inventory.some(({ name }) => name === "brass key"));
+      const before = publishedImage(database);
+      const saveArgs = { version, target: { ...holding.head, request_id: "request:compiled-key-save" } };
+      const keySave = await call("save_session", saveArgs);
+      assert.equal(keySave.status, "SAVED");
+      const action = { kind: "native.relocate", item_id: `native:${expectedStory}:30`,
+        destination_id: `native:${expectedStory}:27` };
+      const request = { version, target: { ...holding.head, request_id: "request:compiled-relocation" }, action };
+      assert.equal((await call("prepare_turn", request)).status, "NEEDS_APPROVAL");
+      const mode = await post("/fixture-mode", { ...holding.head, request_id: "request:compiled-editor",
+        command: "/edit", csrf }, sessionCookie);
+      assert.equal(mode.status, 200);
+      const editor = await read();
+      assert.equal(editor.mode, "EDITOR");
+      assert.ok(editor.operations.includes("native.relocate"));
+      const prepared = await call("prepare_turn", request);
+      assert.equal(prepared.status, "PREPARED");
+      const commit = { ...request, candidate_id: prepared.candidate_id, diff_digest: prepared.diff_digest };
+      assert.equal((await call("commit_turn", commit)).status, "NEEDS_APPROVAL");
+      assert.deepEqual(publishedImage(database), before);
+      const preview = await get("/candidate?id=" + encodeURIComponent(prepared.candidate_id), { cookie: sessionCookie });
+      assert.equal(preview.status, 200);
+      const previewHtml = await preview.text();
+      assert.ok(previewHtml.includes(prepared.diff_digest) && previewHtml.includes(action.item_id) &&
+        previewHtml.includes(action.destination_id));
+      const approval = await post("/approve", { csrf, candidate: prepared.candidate_id, digest: prepared.diff_digest }, sessionCookie);
+      assert.equal(approval.status, 200);
+      assert.equal((await approval.json()).approved, true);
+      const moved = await call("commit_turn", commit);
+      assert.equal(moved.status, "COMMITTED");
+      assert.equal(moved.receipt.in_fiction_result, "success");
+      assert.equal(moved.receipt.time_cost, 0);
+      assert.deepEqual(moved.receipt.native_output, []);
+      assert.equal(moved.receipt.native_relocation.item_id, action.item_id);
+      assert.equal(moved.receipt.native_relocation.from_id, `native:${expectedStory}:21`);
+      assert.equal(moved.receipt.native_relocation.to_id, action.destination_id);
+      const after = publishedImage(database);
+      assert.equal(moved.receipt.native_relocation.pre_checkpoint, before.checkpoint.checkpoint_id);
+      assert.equal(moved.receipt.native_relocation.post_checkpoint, after.checkpoint.checkpoint_id);
+      assert.deepEqual(after.checkpoint.clocks, before.checkpoint.clocks);
+      assert.deepEqual(after.snapshot.policy, before.snapshot.policy);
+      assert.deepEqual(after.snapshot.world, before.snapshot.world);
+      assert.deepEqual(await call("commit_turn", commit), moved);
+      const movedContext = await read();
+      assert.equal(movedContext.native.projection.inventory.some(({ name }) => name === "brass key"), false);
+      const playMode = await post("/fixture-mode", { ...movedContext.head, request_id: "request:compiled-play",
+        command: "/play", csrf }, sessionCookie);
+      assert.equal(playMode.status, 200);
+      const floorInventory = await play(await read(), "request:compiled-floor-inventory", { kind: "line", text: "inventory" });
+      assert.doesNotMatch(floorInventory.receipt.native_output.join(""), /brass key/iu);
+      const later = await read();
+      const priorImage = publishedImage(database);
+      const restoreArgs = { version, target: { ...later.head, request_id: "request:compiled-key-restore" }, save_id: keySave.save_id };
+      await restoreCombined(restoreArgs, holding, later, priorImage);
+      const restored = publishedImage(database);
+      assert.deepEqual(restored.native, before.native);
+      assert.deepEqual(restored.checkpoint.clocks, before.checkpoint.clocks);
+      assert.deepEqual(restored.snapshot.policy, before.snapshot.policy);
+      const restoredInventory = await play(await read(), "request:compiled-restored-inventory", { kind: "line", text: "inventory" });
+      assert.match(restoredInventory.receipt.native_output.join(""), /brass key/iu);
+      activated = await read();
+    }
     await play(activated, "request:compiled-menu", { kind: "line", text: "menu" });
     const saved = await read();
     assert.equal(saved.pending_input, "character");
@@ -335,30 +428,7 @@ export async function runCompiledRestore(stage, scratch, afterReady = () => {}) 
     const chosenImage = publishedImage(database);
     const later = await read();
     const restoreArgs = { version, target: { ...later.head, request_id: "request:compiled-restore" }, save_id: save.save_id };
-    const review = await call("restore_session", restoreArgs);
-    assert.equal(review.status, "NEEDS_BROWSER_CONTROL");
-    const reviewUrl = new URL(review.control_url);
-    assert.equal(reviewUrl.origin, origin);
-    assert.equal((await get(reviewUrl.pathname + reviewUrl.search, { authorization: "Bearer " + token })).status, 401);
-    const page = await get(reviewUrl.pathname + reviewUrl.search, { cookie: sessionCookie });
-    assert.equal(page.status, 200);
-    const html = await page.text();
-    assert.ok(html.includes("character"));
-    assert.ok(html.includes(`from world revision ${saved.head.expected_revision} and policy revision ${saved.head.expected_policy_revision}`));
-    assert.ok(html.includes(`Current world revision ${later.head.expected_revision}, policy revision ${later.head.expected_policy_revision}`));
-    const digest = /name="digest" value="([0-9a-f]{64})"/u.exec(html)?.[1];
-    const restoreId = reviewUrl.searchParams.get("id");
-    assert.ok(digest && restoreId);
-    assert.equal((await post("/fixture-restore", { csrf: "invalid", id: restoreId, digest }, sessionCookie)).status, 403);
-    assert.deepEqual(publishedImage(database), chosenImage);
-    const confirm = await post("/fixture-restore", { csrf, id: restoreId, digest }, sessionCookie);
-    assert.equal(confirm.status, 200);
-    assert.equal((await confirm.json()).approved, true);
-    const restored = await call("restore_session", restoreArgs);
-    assert.equal(restored.status, "RESTORED");
-    assert.deepEqual(await call("restore_session", restoreArgs), restored);
-    assert.notEqual(restored.head.generation_id, later.head.generation_id);
-    assert.deepEqual(restored.restored_from, saved.head);
+    await restoreCombined(restoreArgs, saved, later, chosenImage);
     const restoredContext = await read();
     assert.equal(restoredContext.mode, "PLAY");
     assert.equal(restoredContext.pending_input, "character");
@@ -376,7 +446,8 @@ export async function runCompiledRestore(stage, scratch, afterReady = () => {}) 
     assert.deepEqual(publishedImage(database).native, chosenImage.native);
     if (stderr.trim()) throw new Error("Compiled fixture wrote to stderr.");
     return { story_sha256: expectedStory, adapter_build: savedImage.checkpoint.adapter_build,
-      save_and_restore: "passed", browser_approval: "passed", character_replay: "passed", stale_head_denied: true };
+      save_and_restore: "passed", browser_approval: "passed", character_replay: "passed", stale_head_denied: true,
+      ...(options.nativeRelocation ? { native_relocation: "passed" } : {}) };
   } finally {
     const cleanupFailures = [];
     if (child && childClosed) {
