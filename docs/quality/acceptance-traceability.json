@@ -2323,6 +2323,30 @@
           ]
         },
         {
+          "evidence_id": "A25-issue101-integrated-durable-launch-recovery",
+          "layer": "fault_concurrency",
+          "disposition": "partial",
+          "tested_revision": "a92d59bf4db86c1dbc09da3a4d7500465898dc99",
+          "fixture_sha256": "96c80b804d4400ed1cf4f9e383727c4d7a0f2925e1eac4e6bbe15bd455190c2b",
+          "policy_sha256": null,
+          "runtime_revision": null,
+          "adapter_revision": "dcd0848a105798679f43c542a8402ea4df28cd1b7ced4aea843f2251430b4e49",
+          "model": null,
+          "skill_release": null,
+          "artifact_revision": null,
+          "artifact": "docs/evidence/acceptance-report.md#separated-worker-release-gaps",
+          "source_artifact": "https://github.com/dhar174/zmachine_if_remix_plugin/blob/4ab71e3109d7b21bf765ece6b597a8caa349d4ed/docs/evidence/issue-101-worker-termination-rehearsal.md#recovery-before-the-launcher-records-the-container-id",
+          "source_artifact_revision": "4ab71e3109d7b21bf765ece6b597a8caa349d4ed",
+          "procedure": "Run the exact integrated package through the local broker. Exit after launching the worker and before recording its container ID, then recover using only the SQLite launch journal.",
+          "execution_ids": [
+            "issue101-integrated-durable-launch-recovery"
+          ],
+          "result": "After the broker recovered the worker from the launch intent, the identical failed request committed once and both owners' exact receipts replayed after reopening SQLite. Reopening the separate launch journal also replayed cleanup without another worker termination.",
+          "limitations": [
+            "The surviving harness invoked recovery with the journal path. Automatic supervisor restart, concurrent recovery, and interruption after worker removal and before journal update remain open."
+          ]
+        },
+        {
           "evidence_id": "A25-issue101-integrated-orphan-worker-recovery",
           "layer": "fault_concurrency",
           "disposition": "partial",
@@ -2663,6 +2687,30 @@
             "Issue #30 remains open and final qualification includes issue #29."
           ],
           "source_artifact_revision": "2800d726144a57945f3f078b13730181431ccb8e"
+        },
+        {
+          "evidence_id": "A28-issue101-integrated-durable-launch-recovery",
+          "layer": "fault_concurrency",
+          "disposition": "partial",
+          "tested_revision": "a92d59bf4db86c1dbc09da3a4d7500465898dc99",
+          "fixture_sha256": "96c80b804d4400ed1cf4f9e383727c4d7a0f2925e1eac4e6bbe15bd455190c2b",
+          "policy_sha256": null,
+          "runtime_revision": null,
+          "adapter_revision": "dcd0848a105798679f43c542a8402ea4df28cd1b7ced4aea843f2251430b4e49",
+          "model": null,
+          "skill_release": null,
+          "artifact_revision": null,
+          "artifact": "docs/evidence/acceptance-report.md#separated-worker-release-gaps",
+          "source_artifact": "https://github.com/dhar174/zmachine_if_remix_plugin/blob/4ab71e3109d7b21bf765ece6b597a8caa349d4ed/docs/evidence/issue-101-worker-termination-rehearsal.md#recovery-before-the-launcher-records-the-container-id",
+          "source_artifact_revision": "4ab71e3109d7b21bf765ece6b597a8caa349d4ed",
+          "procedure": "Run the exact integrated package through the local broker. Exit after launching the worker and before recording its container ID, then recover using only the SQLite launch journal.",
+          "execution_ids": [
+            "issue101-integrated-durable-launch-recovery"
+          ],
+          "result": "The launcher exited without recording or handing off the container ID. A replacement found the worker from the SQLite launch intent and verified and removed it. The healthy owner progressed while the affected request's inspected game-state rows stayed fixed.",
+          "limitations": [
+            "The surviving harness invoked recovery with the journal path. Automatic supervisor restart, concurrent recovery, and interruption after worker removal and before journal update remain open."
+          ]
         },
         {
           "evidence_id": "A28-issue101-integrated-orphan-worker-recovery",
@@ -6076,6 +6124,62 @@
       "test_stores_and_container_removed": true,
       "synthetic_payloads_retained": false,
       "source_report": "https://github.com/dhar174/zmachine_if_remix_plugin/blob/1c89e456b5fa686ccf5660918a6d925890956f0c/docs/evidence/release-readiness.md#signed-combined-save-runtime-boundary"
+    },
+    {
+      "id": "issue101-integrated-durable-launch-recovery",
+      "disposition": "passed",
+      "tested_revision": "a92d59bf4db86c1dbc09da3a4d7500465898dc99",
+      "fixture_sha256": "96c80b804d4400ed1cf4f9e383727c4d7a0f2925e1eac4e6bbe15bd455190c2b",
+      "policy_sha256": null,
+      "runtime_revision": null,
+      "adapter_revision": "dcd0848a105798679f43c542a8402ea4df28cd1b7ced4aea843f2251430b4e49",
+      "model": null,
+      "skill_release": null,
+      "artifact_revision": "4ab71e3109d7b21bf765ece6b597a8caa349d4ed",
+      "observed_on": "2026-12-05",
+      "service_archive_sha256": "876bcc47b1fb1aa5d41c9afd2bd160cacefd7cd0f7f8743ea4b7a6eb96f77381",
+      "local_driver_sha256": "86ca1b4a669149d86bc9a5f613ebba95520cd3413344fd354d0df53ac3e3aa22",
+      "environment": {
+        "platform": "linux",
+        "node": "24.23.0",
+        "broker_node": "24.13.0",
+        "docker_engine": "29.8.0",
+        "image_base": "sha256:6bf06de8117fff9f34ff54aa84eac04906fef1af102cf31f1f685697afca887d"
+      },
+      "fault": {
+        "launcher_exit": 86,
+        "container_id_recorded_by_launcher": false,
+        "container_id_received_from_launcher": false,
+        "recovered_worker_from_journaled_lease": true,
+        "second_recovery_verified_absence": true,
+        "status": "ABORTED",
+        "retry_hint": "same_request"
+      },
+      "trials": [
+        {
+          "launch_through_cleanup_and_journal_replay_ms": 1522,
+          "healthy_commit_ms": 1905,
+          "fault_deadline_ms": 5002,
+          "test_image": "sha256:eca763b8a1a1f0e84475b4c04e4ecb41c9ff5f86fd18f870f02bccb8a18b05b5"
+        },
+        {
+          "launch_through_cleanup_and_journal_replay_ms": 1530,
+          "healthy_commit_ms": 1801,
+          "fault_deadline_ms": 5000,
+          "test_image": "sha256:a084a413645f6d7d4510dfca2af871fce2047d0f1850c1ea069b39360c565126"
+        }
+      ],
+      "failed_request_fields_unchanged": [
+        "head",
+        "checkpoint_rows",
+        "request_row",
+        "event_rows"
+      ],
+      "healthy_committed_while_fault_claim_active": true,
+      "identical_retry_published_once": true,
+      "both_exact_receipts_replayed_after_sqlite_reopen": true,
+      "disposable_containers_images_and_launch_journals_removed": true,
+      "source_report": "https://github.com/dhar174/zmachine_if_remix_plugin/blob/4ab71e3109d7b21bf765ece6b597a8caa349d4ed/docs/evidence/issue-101-worker-termination-rehearsal.md#recovery-before-the-launcher-records-the-container-id"
     },
     {
       "id": "issue101-integrated-orphan-worker-recovery",
