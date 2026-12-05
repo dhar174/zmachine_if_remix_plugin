@@ -64,6 +64,7 @@ test("qualification reporting keeps candidate, host and waiver evidence distinct
 
   await t.test("accepts an older plan without optional candidate intake fields", () => {
     const copy = structuredClone(plan);
+    copy.version = "1.0.0";
     for (const field of ["hardening_revision", "packaging_checker_revision", "package_report_revision", "fixture_sha256", "node_version", "npm_version"]) delete copy.candidate[field];
     const result = run(copy);
     assert.equal(result.status, 0, result.stderr);
@@ -150,7 +151,7 @@ test("qualification reporting keeps candidate, host and waiver evidence distinct
   });
 
   // Model superficially valid source-only rows: no cited execution binds package or device facts.
-  const runUnboundPromotion = (id, mutateInventory = () => {}) => {
+  const runPromotion = (id, mutateInventory = () => {}, prepare = () => {}) => {
     const isolated = join(directory, "promotion-" + id);
     mkdirSync(join(isolated, "validation"), { recursive: true });
     mkdirSync(join(isolated, "docs", "quality"), { recursive: true });
@@ -160,6 +161,7 @@ test("qualification reporting keeps candidate, host and waiver evidence distinct
     const syntheticInventory = structuredClone(inventory);
     mutateInventory(syntheticInventory);
     const syntheticPlan = structuredClone(plan);
+    syntheticPlan.version = "1.0.0";
     syntheticPlan.candidate.source_revision = "f".repeat(40);
     for (const field of ["plugin_sha256", "service_sha256", "runtime_build", "adapter_build"]) syntheticPlan.candidate[field] = "a".repeat(64);
     for (const entry of syntheticPlan.targets) {
@@ -177,6 +179,7 @@ test("qualification reporting keeps candidate, host and waiver evidence distinct
       return evidenceId;
     });
     if (claimed.layer === "host_device") claimed.host_observation = { client: "ChatGPT", os: "Android", device: "claimed phone", physical: true };
+    prepare(syntheticPlan, syntheticInventory, claimed);
     const inventoryPath = join(isolated, "docs", "quality", "acceptance-traceability.json");
     const planPath = join(isolated, "plan.json");
     writeFileSync(inventoryPath, JSON.stringify(syntheticInventory));
@@ -186,7 +189,7 @@ test("qualification reporting keeps candidate, host and waiver evidence distinct
     return spawnSync(process.execPath, [isolatedChecker, planPath], { encoding: "utf8" });
   };
   await t.test("qualification reporting rejects a case-level pass in its input inventory", () => {
-    const result = runUnboundPromotion("package-and-install", (copy) => {
+    const result = runPromotion("package-and-install", (copy) => {
       copy.cases.find((entry) => entry.id === "A41").status = "passed";
     });
     assert.equal(result.status, 1, result.stderr);
@@ -205,9 +208,99 @@ test("qualification reporting keeps candidate, host and waiver evidence distinct
 
   for (const id of ["android-host-candidate", "package-and-install", "compiled-service-restore", "live-model-candidate"]) {
     await t.test("rejects unbound source-only or physically labeled evidence for " + id, () => {
-      const result = runUnboundPromotion(id);
+      const result = runPromotion(id);
       assert.equal(result.status, 1, result.stderr);
       assert.equal(result.stderr.trim(), id + " cannot claim a pass in qualification v1 without execution-bound package and host evidence");
+    });
+  }
+
+  // Synthetic records exercise the structural gate only. They are never evidence in the checked-in inventory.
+  const withBoundEvidence = (claim, change = () => {}) => runPromotion(claim, undefined, (preparedPlan, preparedInventory, entry) => {
+    preparedPlan.version = "2.0.0";
+    const selected = preparedPlan.candidate;
+    selected.fixture_sha256 = "1".repeat(64);
+    selected.packaging_checker_revision = "2".repeat(40);
+    delete entry.host_observation;
+    const live = claim === "live-model-candidate";
+    const android = claim === "android-host-candidate";
+    const webHost = claim === "web-host-candidate" || live;
+    const reportRevision = "3".repeat(40);
+    const attempts = Array.from({ length: live ? 3 : 1 }, (_, index) => ({
+      id: "synthetic-qualification-" + index,
+      qualification_target: claim,
+      disposition: "passed",
+      tested_revision: selected.source_revision,
+      artifact_revision: reportRevision,
+      observed_on: "2026-12-05",
+      source_report: "https://github.com/dhar174/zmachine_if_remix_plugin/blob/" + reportRevision + "/docs/evidence/example.md#case",
+      fixture_sha256: selected.fixture_sha256,
+      runtime_build: selected.runtime_build,
+      adapter_revision: selected.adapter_build,
+      service_archive_sha256: selected.service_sha256,
+      ...(claim !== "compiled-service-restore" ? { plugin_archive_sha256: selected.plugin_sha256 } : {}),
+      ...(claim === "package-and-install" ? {
+        checker_revision: selected.packaging_checker_revision, npm_version: "11.12.1",
+      } : {}),
+      node_version: "26.0.0",
+      ...(android || webHost ? { host: {
+        surface: android ? "chatgpt_android" : "chatgpt_web",
+        client: android ? "ChatGPT" : "Chrome",
+        client_version: "1.2.3",
+        os: android ? "Android" : "Windows",
+        os_version: "15",
+        device: "test device",
+        physical: true,
+      } } : {}),
+      ...(live ? {
+        cohort_id: "synthetic-cohort", model: "test model", model_setting: "test setting", skill_release: "test-skill",
+        prompt_sha256: "4".repeat(64), policy_intent_sha256: "5".repeat(64), policy_sha256: "6".repeat(64),
+        trace_id: "synthetic-trace", trace_session: "<session-" + (index + 1) + ">", tool_calls: 8,
+        actual_model: true, full_loop: true, hard_failures: 0,
+      } : {}),
+    }));
+    if (live) {
+      entry.cohort_id = "synthetic-cohort";
+      entry.attempt_ids = attempts.map(({ id }) => id);
+      preparedInventory.traces.push({ id: "synthetic-trace", sha256: "7".repeat(64) });
+    }
+    for (const testCase of preparedInventory.cases) {
+      for (const evidence of testCase.evidence) {
+        if (entry.evidence_ids.includes(evidence.evidence_id)) evidence.execution_ids = [attempts[0].id];
+      }
+    }
+    preparedInventory.executions.push(...attempts);
+    change(attempts, entry, preparedInventory);
+  });
+
+  for (const id of ["package-and-install", "compiled-service-restore", "web-host-candidate",
+    "android-host-candidate", "live-model-candidate"]) {
+    await t.test("accepts structurally bound v2 evidence for " + id, () => {
+      const result = withBoundEvidence(id);
+      assert.equal(result.status, 0, result.stderr);
+    });
+  }
+
+  const invalidBindings = [
+    ["another archive", "compiled-service-restore", ([run]) => { run.service_archive_sha256 = "9".repeat(64); }, /does not match candidate service_sha256/],
+    ["unbound execution", "package-and-install", ([run]) => { run.qualification_target = "web-host-candidate"; }, /assigned to a different qualification target/],
+    ["partial discovery", "web-host-candidate", ([run]) => { run.disposition = "partial"; }, /execution without the claimed outcome/],
+    ["unrecorded client", "web-host-candidate", ([run]) => { delete run.host.client_version; }, /requires an exact chatgpt_web client observation/],
+    ["emulated Android", "android-host-candidate", ([run]) => { run.host.physical = false; }, /requires a physical Android observation/],
+    ["unversioned report", "android-host-candidate", ([run]) => { run.source_report = run.source_report.replace(run.artifact_revision, "main"); }, /revision-pinned public evidence report/],
+    ["invalid observation date", "web-host-candidate", ([run]) => { run.observed_on = "2026-02-30"; }, /requires a dated observation/],
+    ["same live session", "live-model-candidate", ([first, second]) => { second.trace_session = first.trace_session; }, /three independent completed loops/],
+    ["mocked model", "live-model-candidate", ([run]) => { run.actual_model = false; }, /completed actual-model loop/],
+    ["changed model setting", "live-model-candidate", ([run]) => { run.model_setting = "another setting"; }, /cohort must pin the same model_setting/],
+    ["changed cohort browser version", "live-model-candidate", ([run]) => { run.host.client_version = "2.3.4"; }, /cohort must pin the same client and device configuration/],
+    ["omitted failed trial", "live-model-candidate", ([run], entry, manifest) => {
+      manifest.executions.push({ ...run, id: "synthetic-omitted", disposition: "failed", hard_failures: 1 });
+    }, /account for every recorded cohort attempt/],
+  ];
+  for (const [name, id, change, expected] of invalidBindings) {
+    await t.test("rejects v2 " + name, () => {
+      const result = withBoundEvidence(id, change);
+      assert.equal(result.status, 1, result.stderr);
+      assert.match(result.stderr, expected);
     });
   }
 
@@ -268,6 +361,7 @@ test("qualification reporting keeps candidate, host and waiver evidence distinct
       trial.evidence_ids = ["A39-issue27-completed-batch"];
     }, /no candidate pass evidence for A01/],
     ["an emulated Android host reported as a physical device", (copy) => {
+      copy.version = "1.0.0";
       copy.candidate.source_revision = "704aa150fa2f9c951a5bedd7538935465b2a798f";
       copy.candidate.plugin_sha256 = "a".repeat(64);
       copy.candidate.service_sha256 = "b".repeat(64);

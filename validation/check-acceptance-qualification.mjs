@@ -12,7 +12,7 @@ const evidence = new Map(inventory.cases.flatMap((item) => item.evidence.map((en
 const statuses = new Set(["not_run", "blocked", "failed", "passed", "waived"]);
 const procedureStates = new Set(["available", "partial", "missing"]);
 const inputStates = new Set(["available", "needed", "missing", "unknown", "optional"]);
-// Version 1.0.0 fixes each target to its evidence layer and entire acceptance-case set.
+// Both plan versions retain every target's evidence layer and complete case set.
 const targetContracts = new Map([
   ["candidate-engine-suite", { layer: "deterministic_engine", cases: ["A11", "A15", "A21", "A25", "A26", "A27", "A28", "A29", "A30", "A34", "A37", "A38", "A42"] }],
   ["native-relocation", { layer: "native_adapter", cases: ["A07", "A17", "A18", "A19", "A20", "A30", "A31", "A32", "A33", "A34"] }],
@@ -26,15 +26,29 @@ const targetContracts = new Map([
   ["spoiler-trials-issue26", { layer: "live_model", cases: ["A41"] }],
 ]);
 const issue26Waivers = ["A41-hidden-state-live-waiver-issue26", "A41-prior-knowledge-live-waiver-issue26"];
-// V1 cannot bind a candidate package and actual host/device to each cited execution.
-const unpromotableV1 = new Set(["package-and-install", "compiled-service-restore", "live-model-candidate",
+const packagedTargets = new Set(["package-and-install", "compiled-service-restore", "live-model-candidate",
   "web-host-candidate", "desktop-host-candidate", "android-host-candidate"]);
+const hostSurfaces = new Map([
+  ["web-host-candidate", "chatgpt_web"],
+  ["desktop-host-candidate", "chatgpt_desktop"],
+  ["android-host-candidate", "chatgpt_android"],
+]);
+const hostFields = ["client", "client_version", "os", "os_version", "device"];
 const layers = new Set(["deterministic_engine", "native_adapter", "fault_concurrency", "static", "live_model", "host_device"]);
 const errors = [];
 const check = (condition, message) => { if (!condition) errors.push(message); };
 const exactRevision = (value) => typeof value === "string" && /^[0-9a-f]{40}$/.test(value);
+const exactDigest = (value) => typeof value === "string" && /^[0-9a-f]{64}$/.test(value);
+const nonempty = (value) => typeof value === "string" && value.trim().length > 0;
+const exactToolVersion = (value) => typeof value === "string" && /^\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?$/.test(value);
+function exactDate(value) {
+  if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+  const date = new Date(value + "T00:00:00Z");
+  return !Number.isNaN(date.getTime()) && date.toISOString().startsWith(value + "T");
+}
+const bindsExecutions = qualification.version === "2.0.0";
 
-check(qualification.version === "1.0.0", "Unsupported qualification version");
+check(qualification.version === "1.0.0" || bindsExecutions, "Unsupported qualification version");
 check(inventory.version === "1.0.0" && inventory.cases.every((item) => item.status !== "passed"),
   "Traceability v1 cannot report case-level passes");
 check(qualification.candidate && typeof qualification.candidate === "object", "Candidate metadata is missing");
@@ -50,8 +64,127 @@ check(candidate.fixture_sha256 == null || (typeof candidate.fixture_sha256 === "
 for (const field of ["plugin_sha256", "service_sha256", "runtime_build", "adapter_build"]) {
   check(candidate[field] === null || (typeof candidate[field] === "string" && /^[0-9a-f]{64}$/.test(candidate[field])), `Invalid candidate ${field}`);
 }
+const executions = new Map();
+if (bindsExecutions) {
+  for (const execution of inventory.executions ?? []) {
+    check(nonempty(execution.id) && !executions.has(execution.id), "Execution IDs must be unique nonempty strings");
+    executions.set(execution.id, execution);
+  }
+}
+const traces = new Map((inventory.traces ?? []).map((trace) => [trace.id, trace]));
+
+function hasPinnedReport(execution) {
+  if (!exactRevision(execution.artifact_revision) || !nonempty(execution.source_report)) return false;
+  const base = "https://github.com/dhar174/zmachine_if_remix_plugin/blob/" + execution.artifact_revision + "/";
+  if (!execution.source_report.startsWith(base)) return false;
+  const path = execution.source_report.slice(base.length);
+  return /^docs\/evidence\/[A-Za-z0-9_./-]+\.md(?:#[a-z0-9-]+)?$/.test(path) && !path.split("/").includes("..");
+}
+
+function checkHost(execution, expectedSurface, label) {
+  const host = execution.host;
+  const observedClient = host && host.surface === expectedSurface &&
+    hostFields.every((field) => nonempty(host[field]));
+  check(observedClient, label + " requires an exact " + expectedSurface + " client observation");
+  if (expectedSurface === "chatgpt_android") {
+    check(host?.physical === true && /^android(?:\s|$)/i.test(host.os), label + " requires a physical Android observation");
+  }
+}
+
+function checkPackagedExecution(target, execution, attemptIds) {
+  const label = target.id + " execution " + execution.id;
+  check(execution.qualification_target === target.id, label + " is assigned to a different qualification target");
+  check(execution.tested_revision === candidate.source_revision && hasPinnedReport(execution),
+    label + " requires the selected source and a revision-pinned public evidence report");
+  check(exactDate(execution.observed_on), label + " requires a dated observation");
+  const identities = [
+    ["fixture_sha256", "fixture_sha256"],
+    ["runtime_build", "runtime_build"],
+    ["adapter_revision", "adapter_build"],
+    ["service_archive_sha256", "service_sha256"],
+  ];
+  if (target.id !== "compiled-service-restore") identities.push(["plugin_archive_sha256", "plugin_sha256"]);
+  for (const [observed, selected] of identities) {
+    check(exactDigest(candidate[selected]) && execution[observed] === candidate[selected],
+      label + " does not match candidate " + selected);
+  }
+  check(exactToolVersion(execution.node_version), label + " requires the service Node version");
+  if (target.id === "package-and-install") {
+    check(exactToolVersion(execution.npm_version) && exactRevision(candidate.packaging_checker_revision) &&
+      execution.checker_revision === candidate.packaging_checker_revision,
+    label + " requires the package checker revision and observed npm version");
+  }
+  const surface = hostSurfaces.get(target.id);
+  if (surface) checkHost(execution, surface, label);
+
+  if (target.id === "live-model-candidate") {
+    check(execution.cohort_id === target.cohort_id && attemptIds.includes(execution.id),
+      label + " is outside the selected cohort");
+    check(nonempty(execution.model) && nonempty(execution.model_setting) && nonempty(execution.skill_release),
+      label + " requires the displayed model, setting and skill release");
+    const observedSurface = execution.host?.surface;
+    check([...hostSurfaces.values()].includes(observedSurface), label + " requires an actual ChatGPT surface");
+    checkHost(execution, observedSurface, label);
+    if (execution.disposition === "passed") {
+      const trace = traces.get(execution.trace_id);
+      check(execution.actual_model === true && execution.full_loop === true && exactDigest(execution.policy_sha256) &&
+        Number.isInteger(execution.tool_calls) && execution.tool_calls > 0 &&
+        exactDigest(trace?.sha256) && nonempty(execution.trace_session),
+      label + " requires a completed actual-model loop and tool and policy evidence in a redacted trace");
+    }
+  }
+}
+
+function checkPackagedEvidence(target) {
+  const cohort = target.id === "live-model-candidate"
+    ? [...executions.values()].filter((entry) => entry.qualification_target === target.id && entry.cohort_id === target.cohort_id)
+    : [];
+  const attemptIds = Array.isArray(target.attempt_ids) ? target.attempt_ids : [];
+  if (target.id === "live-model-candidate") {
+    check(nonempty(target.cohort_id) && attemptIds.length === cohort.length &&
+      cohort.length > 0 && new Set(attemptIds).size === cohort.length && cohort.every((entry) => attemptIds.includes(entry.id)),
+    target.id + " must account for every recorded cohort attempt");
+    for (const entry of cohort) {
+      check(["partial", "passed", "blocked", "failed"].includes(entry.disposition),
+        target.id + " cohort includes an unattempted trial");
+      checkPackagedExecution(target, entry, attemptIds);
+    }
+    const cohortFields = ["model", "model_setting", "skill_release", "prompt_sha256", "policy_intent_sha256"];
+    for (const field of cohortFields) {
+      const expected = cohort[0]?.[field];
+      check((field.endsWith("sha256") ? exactDigest(expected) : nonempty(expected)) &&
+        cohort.every((entry) => entry[field] === expected), target.id + " cohort must pin the same " + field);
+    }
+    const firstHost = cohort[0]?.host;
+    check(firstHost && cohort.every((entry) => ["surface", ...hostFields]
+      .every((field) => entry.host?.[field] === firstHost[field])),
+    target.id + " cohort must pin the same client and device configuration");
+    if (target.status === "passed") {
+      const completed = cohort.filter((entry) => entry.disposition === "passed");
+      check(completed.length >= 3 &&
+        new Set(completed.map((entry) => JSON.stringify([entry.trace_id, entry.trace_session]))).size === completed.length &&
+        cohort.every((entry) => entry.hard_failures === 0),
+      target.id + " requires three independent completed loops and zero recorded hard failures");
+    }
+  }
+  const checked = new Set(cohort.map((entry) => entry.id));
+  for (const id of target.evidence_ids ?? []) {
+    const executionIds = evidence.get(id)?.execution_ids;
+    check(Array.isArray(executionIds) && executionIds.length > 0 && new Set(executionIds).size === executionIds.length,
+      target.id + " evidence " + id + " requires distinct execution references");
+    for (const executionId of Array.isArray(executionIds) ? executionIds : []) {
+      const execution = executions.get(executionId);
+      check(execution?.disposition === target.status, target.id + " evidence " + id + " cites an execution without the claimed outcome");
+      if (execution && !checked.has(executionId)) {
+        checkPackagedExecution(target, execution, attemptIds);
+        checked.add(executionId);
+      }
+    }
+  }
+}
+
 check(Array.isArray(qualification.targets) && qualification.targets.length === targetContracts.size,
-  "Version 1.0.0 requires exactly ten qualification targets");
+  "The qualification plan requires exactly ten targets");
 const ids = new Set();
 for (const target of qualification.targets ?? []) {
   check(typeof target.id === "string" && !ids.has(target.id), "Target IDs must be unique strings");
@@ -64,7 +197,7 @@ for (const target of qualification.targets ?? []) {
       new Set(target.cases).size === contract.cases.length && target.cases.every((id) => contract.cases.includes(id)),
     target.id + " must retain its complete case set");
   }
-  check(target.status !== "passed" || !unpromotableV1.has(target.id),
+  check(bindsExecutions || target.status !== "passed" || !packagedTargets.has(target.id),
     target.id + " cannot claim a pass in qualification v1 without execution-bound package and host evidence");
   check(layers.has(target.layer), `${target.id} has an invalid evidence layer`);
   check(statuses.has(target.status), `${target.id} has an invalid disposition`);
@@ -108,6 +241,9 @@ for (const target of qualification.targets ?? []) {
         `${target.id} evidence does not prove the selected candidate`);
     }
   }
+  if (bindsExecutions && packagedTargets.has(target.id) && ["passed", "failed"].includes(target.status)) {
+    checkPackagedEvidence(target);
+  }
   if (target.status === "passed") {
     check(target.procedure_state === "available" && target.inputs?.every((input) => ["available", "optional"].includes(input.state)),
       `${target.id} cannot pass with an incomplete procedure or missing inputs`);
@@ -117,7 +253,7 @@ for (const target of qualification.targets ?? []) {
         record.disposition === "passed" && record.layer === target.layer && record.tested_revision === candidate.source_revision),
       `${target.id} has no candidate pass evidence for ${caseId}`);
     }
-    if (target.layer === "host_device") {
+    if (!bindsExecutions && target.layer === "host_device") {
       const host = target.host_observation;
       check(typeof host?.client === "string" && typeof host?.os === "string" && typeof host?.device === "string",
         `${target.id} requires an actual host observation`);
