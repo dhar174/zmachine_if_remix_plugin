@@ -172,6 +172,33 @@ void test("inspection and clarification keep head and clocks unchanged, and canc
   } finally { release(); service.close(); }
 });
 
+void test("durable cancellation keeps its terminal result after the coordinator closes", async (t) => {
+  const path = temp(t);
+  let release = () => {};
+  const gate = new Promise<void>((resolve) => { release = resolve; });
+  const fixture = makeFixture(undefined, () => gate);
+  let service: TurnService | undefined = new TurnService(path, fixture);
+  try {
+    const input = play();
+    take(service.initialize(input.state));
+    const stage = prepared(service, input);
+    const committing = service.commitTurn(input.access, input.envelope, stage.handle.candidate_id);
+    await Promise.resolve();
+    assert.equal(fixture.executions, 1);
+    take(service.cancelTurn(input.access, input.envelope, stage.handle.candidate_id));
+    service.close();
+    service = undefined;
+    release();
+    const cancelled = await committing;
+    assert.ok(!cancelled.ok);
+    assert.equal(cancelled.error.status, "ABORTED");
+    assert.equal(cancelled.error.retry, "none");
+    service = new TurnService(path, fixture);
+    assert.deepEqual(await service.commitTurn(input.access, input.envelope, stage.handle.candidate_id), cancelled);
+    assert.deepEqual(database(path).head, input.state);
+  } finally { release(); service?.close(); }
+});
+
 void test("A38 wrong scope, changed proposal, and revoked or expired authority fail before publication", async (t) => {
   const path = temp(t);
   let now = 1000;

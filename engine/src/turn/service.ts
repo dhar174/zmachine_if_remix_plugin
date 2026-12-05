@@ -105,7 +105,10 @@ export class TurnService {
   private readonly store: TurnStore;
   private readonly authority: Authority;
   private readonly contextIndex = new FixtureContextIndex();
-  private readonly inFlight = new Map<string, { digest: string; candidate: string; diff: string; promise: Promise<Commit>; abort: AbortController }>();
+  private readonly inFlight = new Map<string, {
+    digest: string; candidate: string; diff: string; promise: Promise<Commit>;
+    abort: AbortController; cancelled: boolean;
+  }>();
   private inTransaction = false;
   readonly browser: BrowserOperations;
 readonly fixtureProfile: FixtureProfile;
@@ -1079,6 +1082,7 @@ readonly fixtureProfile: FixtureProfile;
     const scope = { ...access };
     const promise = Promise.resolve().then(() => this.execute(scope, envelope, work, boundPermit, abort, budget))
       .then((result) => {
+        if (!result.ok && result.error.status === "ABORTED" && this.inFlight.get(id)?.cancelled) return cancelled();
         const settled = this.atomic<Commit>(() => {
           const request = this.store.request(id);
           if (!result.ok && result.error.status === "ABORTED" && request?.disposition === "cancelled") {
@@ -1094,7 +1098,7 @@ readonly fixtureProfile: FixtureProfile;
         });
         return settled.ok ? settled.value : result;
       }).finally(() => this.inFlight.delete(id));
-    this.inFlight.set(id, { digest: hash, candidate: candidateId, diff: work.stage.diff_digest, promise, abort });
+    this.inFlight.set(id, { digest: hash, candidate: candidateId, diff: work.stage.diff_digest, promise, abort, cancelled: false });
     return promise;
   }
 
@@ -1194,18 +1198,24 @@ readonly fixtureProfile: FixtureProfile;
     const envelope = validateAccess(access, rawEnvelope);
     if (!envelope) return invalid();
     const id = requestKey(envelope);
-    const stopped = this.atomic(() => {
+    const stopped = this.atomic<boolean>(() => {
       const request = this.store.request(id);
       if (!request || request.envelope !== canonicalDigest(envelope)) return invalid();
-      if (request.receipt || request.cancelled) return ok(undefined);
+      if (request.receipt) return ok(false);
+      if (request.cancelled) return ok(request.disposition === "cancelled");
       if (request.stage?.handle.candidate_id !== candidateId) return invalid();
       if (request.stage.editor) this.authority.revokeCandidate(access.owner_id, candidateId);
       this.authority.finish(expected(envelope), envelope.request_id);
       this.store.cancel(id);
-      return ok(undefined);
+      return ok(true);
     });
-    if (stopped.ok) this.inFlight.get(id)?.abort.abort();
-    return stopped;
+    if (!stopped.ok) return stopped;
+    const active = this.inFlight.get(id);
+    if (stopped.value && active) {
+      active.cancelled = true;
+      active.abort.abort();
+    }
+    return ok(undefined);
   }
 
   collectAbandoned(): Result<number> { return this.atomic(() => ok(this.store.collect(this.clock()))); }
