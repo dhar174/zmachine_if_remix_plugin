@@ -12,7 +12,7 @@ import type { Access, TurnExecutor } from "../turn/contracts.ts";
 import { heidiStory, isNativeStory, nativeIdentity, nativePayload, nativeStory, priorFixtureAdapter, priorInspectionAdapter, startupRecord, validateCheckpoint } from "./checkpoint.ts";
 import type { NativeInput } from "./checkpoint.ts";
 import type { NativeRelocation } from "./relocation-contract.ts";
-import { observeRelocation, projectRelocation, relocationCoverage } from "./relocation.ts";
+import { nativeInventoryConsistent, observeRelocation, projectRelocation, relocationCoverage } from "./relocation.ts";
 import { coveredInput, nativeEntities, nativeProjection, nativeView, observeNative } from "./profiles.ts";
 
 const response = z.strictObject({
@@ -226,6 +226,7 @@ export function createNativeFixtureExecutor(storyFor: (scope: Access) => Buffer 
         validateCheckpoint(payload.checkpoint, story);
         const view = nativeView(story, payload.checkpoint);
         return Object.entries(identity).every(([key, value]) => checkpoint[key as keyof typeof identity] === value) &&
+          (story !== nativeStory || nativeInventoryConsistent(payload.checkpoint)) &&
           view.startup === payload.opening.startup_counter && view.output.startsWith(payload.opening.output.join("")) &&
           view.turns === checkpoint.clocks.native && view.pending.kind === checkpoint.native_state.pending_input.kind &&
           canonicalDigest(nativeEntities(story, payload.checkpoint)) === canonicalDigest(snapshot.entities.filter(({ origin }) => origin === "native"))

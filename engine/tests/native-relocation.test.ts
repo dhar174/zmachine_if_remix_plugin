@@ -3,7 +3,7 @@ import { test } from "node:test";
 import { OwnerId } from "../src/contracts.ts";
 import { capture, checkpointView, nativeIdentity, nativePayload, openStory, priorInspectionAdapter, send, storyBytes } from "../src/native/checkpoint.ts";
 import { createNativeFixtureExecutor, openNativeFixture } from "../src/native/executor.ts";
-import { applyRelocation, brassKeyRelocation, observeRelocation, relocationCoverage } from "../src/native/relocation.ts";
+import { applyRelocation, brassKeyRelocation, nativeInventoryMatches, nativeInventoryTransitionConsistent, observeRelocation, relocationCoverage } from "../src/native/relocation.ts";
 import { take } from "./turn-fixture.ts";
 
 const heldKey = () => {
@@ -21,6 +21,7 @@ void test("#29 observes runtime relocation and rejects a parser drop with extra 
   send(parser, { kind: "line", text: "drop brass key" });
   const parserDrop = capture(parser);
   assert.equal(checkpointView(parserDrop).holder, 27);
+  assert.equal(nativeInventoryTransitionConsistent(before, parserDrop), true);
   const extra = observeRelocation(before, parserDrop, brassKeyRelocation);
   assert.equal(extra.ok, false);
   if (!extra.ok) assert.equal(extra.error.status, "VALIDATION_FAILED");
@@ -29,6 +30,12 @@ void test("#29 observes runtime relocation and rejects a parser drop with extra 
   const observed = take(observeRelocation(before, after, brassKeyRelocation));
   assert.equal(observed.time_cost, 0);
   assert.deepEqual(checkpointView(after), { ...checkpointView(before), holder: 27 });
+});
+
+void test("#29 requires agreement between a key parent and both container lists", () => {
+  assert.equal(nativeInventoryMatches(21, new Map([[21, [30]], [27, [21, 31]]])), true);
+  assert.equal(nativeInventoryMatches(21, new Map([[21, []], [27, [21, 31]]])), false);
+  assert.equal(nativeInventoryMatches(21, new Map([[21, [30]], [27, [21, 30, 31]]])), false);
 });
 
 void test("#29 fails closed at mismatched builds and character input", async () => {

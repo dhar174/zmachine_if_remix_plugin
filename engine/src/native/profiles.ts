@@ -1,11 +1,12 @@
 import { canonicalJson } from "../contracts.ts";
 import type { Json } from "../contracts.ts";
+import { failure } from "../turn/contracts.ts";
 import type { DurableReceipt, TurnImage } from "../turn/contracts.ts";
 import { checkpointView, heidiStory, isNativeStory, nativePayload, nativeStory } from "./checkpoint.ts";
 import type { NativeInput } from "./checkpoint.ts";
 import { nativeEffects, observe, observeFixtureReceipt, projectEntities, publicProjection, resolveInput } from "./fixture-rules.ts";
 import { hasRelocationEvent, NativeRelocationEvent, relocationCapability } from "./relocation-contract.ts";
-import { observeRelocation, relocationCoverage } from "./relocation.ts";
+import { nativeInventoryTransitionConsistent, observeRelocation, relocationCoverage } from "./relocation.ts";
 import { heidiEffects, heidiEntities, heidiProjection, heidiView, observeHeidi, observeHeidiReceipt } from "./heidi-rules.ts";
 
 export const nativeView = (story: string, checkpoint: Json) =>
@@ -17,9 +18,15 @@ export const nativeEntities = (story: string, checkpoint: Json) =>
 export const coveredInput = (story: string, checkpoint: Json, input: NativeInput) =>
   story === heidiStory ? heidiEffects(heidiView(checkpoint), input) : nativeEffects(checkpointView(checkpoint), input);
 export const interpreterInput = (story: string, input: NativeInput) => story === heidiStory ? input : resolveInput(input);
-export const observeNative = (story: string, before: Json, after: Json, input: NativeInput) =>
-  story === heidiStory ? observeHeidi(heidiView(before), heidiView(after), input)
-    : observe(checkpointView(before), checkpointView(after), input);
+export function observeNative(story: string, before: Json, after: Json, input: NativeInput) {
+  if (story === heidiStory) return observeHeidi(heidiView(before), heidiView(after), input);
+  const prior = checkpointView(before);
+  const current = checkpointView(after);
+  if (prior.holder !== current.holder && !nativeInventoryTransitionConsistent(before, after)) {
+    return failure("CAPABILITY_MISSING", "The native key and its container memberships do not agree.");
+  }
+  return observe(prior, current, input);
+}
 
 /** The committed native checkpoints retain the original transcript and the state needed by the profile observer. */
 export function nativeReceiptMatches(previous: TurnImage | undefined, image: TurnImage,
@@ -56,6 +63,7 @@ export function nativeReceiptMatches(previous: TurnImage | undefined, image: Tur
         canonicalJson(receipt.narration_facts) === canonicalJson(observed.value.facts) &&
         canonicalJson([...events]) === canonicalJson(observed.value.events);
     }
+    if (story === nativeStory && !nativeInventoryTransitionConsistent(before.data.checkpoint, after.data.checkpoint)) return false;
     const observed = story === heidiStory
       ? observeHeidiReceipt(heidiView(before.data.checkpoint), heidiView(after.data.checkpoint))
       : observeFixtureReceipt(checkpointView(before.data.checkpoint), checkpointView(after.data.checkpoint));

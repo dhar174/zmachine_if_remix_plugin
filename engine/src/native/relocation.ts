@@ -10,6 +10,7 @@ import { relocationCapability } from "./relocation-contract.ts";
 import type { NativeRelocation } from "./relocation-contract.ts";
 
 const { key, player, chamber, door } = objects;
+const inventoryHolders = [player, chamber, objects.gallery, objects.vault];
 const umemChunk = Buffer.from("UMem");
 let pinnedObjectTable: number | undefined;
 const objectId = (number: number) => `native:${nativeStory}:${number}`;
@@ -57,6 +58,41 @@ function children(native: ReturnType<typeof decode>, parent: number): number[] |
   return [...seen];
 }
 
+export function nativeInventoryMatches(holder: number, contents: ReadonlyMap<number, readonly number[]>) {
+  return contents.has(holder) && [...contents].every(([container, entries]) =>
+    entries.includes(key) === (container === holder));
+}
+
+function inventoryMembership(checkpoint: Json, native = decode(checkpoint)) {
+  const contents = new Map<number, number[]>();
+  const { holder } = checkpointView(checkpoint);
+  for (const container of inventoryHolders) {
+    const entries = children(native, container);
+    if (!entries) return;
+    contents.set(container, entries);
+  }
+  if (nativeInventoryMatches(holder, contents)) return { holder, contents };
+}
+
+export function nativeInventoryConsistent(checkpoint: Json): boolean {
+  try { return inventoryMembership(checkpoint) !== undefined; }
+  catch { return false; }
+}
+
+export function nativeInventoryTransitionConsistent(before: Json, after: Json): boolean {
+  try {
+    const prior = inventoryMembership(before);
+    const current = inventoryMembership(after);
+    if (!prior || !current) return false;
+    if (prior.holder === current.holder) return true;
+    return [...prior.contents].every(([holder, entries]) => {
+      const actual = current.contents.get(holder);
+      return actual && canonicalDigest(entries.filter((entry) => entry !== key)) ===
+        canonicalDigest(actual.filter((entry) => entry !== key));
+    });
+  } catch { return false; }
+}
+
 function eligibility(checkpoint: Json, operation: NativeRelocation) {
   if (operation.item_id !== brassKeyRelocation.item_id || operation.destination_id !== brassKeyRelocation.destination_id) return missing();
   try {
@@ -67,7 +103,9 @@ function eligibility(checkpoint: Json, operation: NativeRelocation) {
     if (before.pending.kind !== "line" || before.room !== chamber || before.holder !== player || !before.moved ||
         !before.locked || before.open || value(chamber, "parent") !== 0 || value(player, "child") !== key ||
         value(key, "child") !== 0 || value(key, "sibling") !== 0) return missing();
-    const floor = children(native, chamber);
+    const inventory = inventoryMembership(checkpoint, native);
+    if (!inventory) return invalid();
+    const floor = inventory.contents.get(chamber);
     return floor?.includes(player) ? ok({ floorHead: floor[0]! }) : missing();
   } catch { return invalid(); }
 }
@@ -99,15 +137,15 @@ export const inventoryContentsEffects = (from: number, to: number): EffectRef[] 
 export const relocationEffects = [holderWrite, ...inventoryContentsEffects(player, chamber)];
 
 export function nativeInventoryPlanningEntities(entities: EntityProjection[], checkpoint: Json, effects: EffectRef[]) {
-  const holders = [player, chamber, objects.gallery, objects.vault].filter((holder) =>
+  const holders = inventoryHolders.filter((holder) =>
     effects.some(({ entity_id, field }) => entity_id === entityId(holder) && field === "inventory:contents"));
   if (holders.length === 0) return ok(entities);
   try {
-    const native = decode(checkpoint);
+    const inventory = inventoryMembership(checkpoint);
+    if (!inventory) return invalid();
     const projected = new Map(entities.map((entity) => [entity.id, entity]));
     for (const holder of holders) {
-      const members = children(native, holder);
-      if (!members) return invalid();
+      const members = inventory.contents.get(holder)!;
       const id = entityId(holder);
       const evidence_id = "evidence:z5-fixture";
       const base = projected.get(id) ?? { id, origin: "native" as const, existence: "present" as const,
@@ -115,7 +153,8 @@ export function nativeInventoryPlanningEntities(entities: EntityProjection[], ch
       projected.set(id, { ...base, surfaces: [...base.surfaces, {
         field: "inventory:contents", owner: "native", domain: "inventory", risk: "consequential",
         direct_assignment: false, coverage: "complete", dependencies: [],
-        fact: { state: "present", value: members.map(objectId), evidence_id },
+        fact: { state: "present", value: members.filter((member) => member === key || member === objects.red || member === objects.blue)
+          .map(objectId), evidence_id },
       }] });
     }
     return ok([...projected.values()]);
