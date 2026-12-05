@@ -39,7 +39,7 @@ The native-backed restore case passed. It reached the before-checkpoint interrup
 node --test --test-name-pattern 'combined restore process death at before_checkpoint \(native-z5\)' tests/fixture-mcp.test.ts
 ```
 
-An earlier broad `npm test` run began against an uncommitted working tree based on `440bce18258d5bf788e2aa46e46e4299b5435136`. A type-only source edit and a test assertion were made before the run finished, so it did not test a stable revision. It reported 155 passes and one failure. The `before_checkpoint (native-z5)` case failed while reading a missing receipt from its setup move at `tests/fixture-mcp.test.ts:2096`, before the intended process interruption. The setup result did not include a captured status, so its cause is unverified. The isolated rerun above passed on the committed source. A complete suite on a stable final revision remains to be established.
+An earlier broad `npm test` run began against an uncommitted working tree based on `440bce18258d5bf788e2aa46e46e4299b5435136`. A type-only source edit and a test assertion were made before the run finished. It reported 155 passes and one failure. The `before_checkpoint (native-z5)` case failed while reading a missing receipt from its setup move at `tests/fixture-mcp.test.ts:2096`, before the intended process interruption. The setup result did not include a captured status, so its cause is unverified. The isolated rerun above passed on committed source. The later full-suite result below used the stable composed revision.
 
 After merging main at `9c4906d2f40ee05015234101c1a908ae0a825fc6`, the following focused test ran on Windows with Node 24.13.0 against `c2ea10c82299a3c7dd0f1fbe52edbbc6e95d5539`. All seven cases passed.
 
@@ -88,13 +88,15 @@ No filesystem-write or child-process grant was supplied to the worker. On Node 2
 
 For the `d00acce` composition, the fixture SHA-256 was `96c80b804d4400ed1cf4f9e383727c4d7a0f2925e1eac4e6bbe15bd455190c2b`, the runtime build was `d225d898a0c93b7efc020549d16bda391561632c3cc5b06dc62119d498863454`, the source adapter was `6b80b698c07b7134aecbdb52d1980dba145ace47c08394e4564f1082d99b47bf`, and the compiled adapter was `87d561a6cdc712dd6250b8baef969785ff8b9b5324b9eea18c8779aa546cd5d0`. The compiled worker was built in the checkout. An installed package and other hosts were not exercised.
 
-This is a feasibility check of Node's permission model for the fixed worker, and the runtime has not been changed to use it. The granted directories are recursive and have not been minimized to individual files. Node describes its permission model as a safeguard for trusted code, without a hostile-code security guarantee. The Node 24 documentation does not list network access among its restricted resources. The Node 26 documentation describes a network permission, which this check did not exercise. OS-level filesystem and network isolation and a total-process memory limit remain unverified. [Node 24 permissions](https://nodejs.org/download/release/v24.13.0/docs/api/permissions.html) · [Node 26 permissions](https://nodejs.org/api/permissions.html)
+At that revision, the fixture worker still used its original launch settings. The feasibility check applied Node permissions separately. The allowed directories were recursive. Node describes its permission model as a safeguard for trusted code. The Node 24 documentation does not list network access among its restricted resources. The Node 26 documentation describes a network permission, which this check did not exercise. OS-level filesystem and network isolation and a total-process memory limit remain unverified. [Node 24 permissions](https://nodejs.org/download/release/v24.13.0/docs/api/permissions.html) · [Node 26 permissions](https://nodejs.org/api/permissions.html)
 
-Release qualification still needs evidence for resource isolation, CPU and memory containment, network-edge request controls, malicious story and model content, the full transfer and recovery threat cases, and the complete supported release configuration. Review the native mutation boundary against the version delivered by issue #29. [Issue #29](https://github.com/dhar174/zmachine_if_remix_plugin/issues/29)
+Release qualification still needs deployment evidence for resource isolation, CPU and memory containment, network-edge request controls, and hostile story or model content, transfer, and recovery in the supported host configuration. The accepted #29 composition appears below. [Issue #29](https://github.com/dhar174/zmachine_if_remix_plugin/issues/29)
 
 ## Native worker filesystem permission control
 
 The fixture coordinator starts native workers with the Node permission model, the existing 128 MiB V8 old-space setting, an empty environment, and the existing bounded standard I/O. The read allowlist covers the source or compiled engine directory, its installed dependencies and package metadata, the pinned interpreter and checkpoint support, and the bundled seeded Z5 file. The process is granted no filesystem writes, subprocess creation, native addons, or worker-thread access through this permission model. The exact upload bytes travel over standard input. Keep private service configuration and SQLite state outside the granted code and fixture locations.
+
+The native worker checks the story version and digest before opening or restoring the VM. The coordinator uses the existing 5,000 ms turn budget across execution and verification, with a 1,048,576-byte worker request and response limit. Authoritative native output is capped at 65,536 bytes. These limits measure elapsed time and transported data. An interpreter instruction counter, an OS CPU or memory quota, and isolation for arbitrary stories still require their own verification.
 
 A local production-launch-argument probe observed permitted worker and fixture reads and denied an unlisted read, writes, and subprocess creation through Node's permission API. The compiled coordinator bootstrapped and recreated a seeded checkpoint with the new flags. The local Windows Node 24.13.0 source adapter build was `2f317751bc0e19a4d58cf53ec0e9d1564d273282ce7368341e210d85028c7724` and the compiled build was `dcd0848a105798679f43c542a8402ea4df28cd1b7ced4aea843f2251430b4e49`. The runtime and checkpoint codec remain pinned as above. Security controls are tied to the selected process configuration. OS-level enforcement, Node 24 network isolation, and total-process memory containment remain unverified. The [Node permission documentation](https://nodejs.org/download/release/v24.13.0/docs/api/permissions.html) describes the limits for trusted code, inherited descriptors, and access mechanisms outside the checked filesystem APIs.
 
@@ -123,4 +125,30 @@ The fixed-window counters reset when the service restarts and allow bursts acros
 node --test tests/security-request-budget.test.ts
 ```
 
-The accepted #29 main merge `155f765120d3ec894181ef4b341fc7af50c1a908ae0a825fc6` was then incorporated into the hardened branch. Sixteen selected Windows cases passed together, including the authenticated #27 loop, #28 inspection, #29 relocation and prior-build archive compatibility, incompatible native-save denial, authentication, native cancellation, and both request-window cases. The guarded adapter digests above still apply.
+The accepted #29 main merge `155f765120d3ec894181ef4b341fc7af50c1f5dc` was then incorporated into the hardened branch. Revision `ba01a83ac68486d26eb437fa97be859a346a7ae9` contains the composed runtime and its checks for the authenticated #27 loop, #28 inspection, #29 relocation and prior-build archive compatibility, incompatible native-save denial, authentication, native cancellation, and both request windows. The guarded adapter digests above still apply.
+
+All 171 engine tests passed on that executable revision with Windows Node 24.13.0. From `engine/`, run:
+
+```powershell
+node --disable-warning=ExperimentalWarning --test --test-concurrency=2 'tests/*.test.ts'
+```
+
+All 15 hosted pull-request checks passed on the same revision, including the Node 24 and 26 engine jobs on Windows and Ubuntu. [Engine CI run](https://github.com/dhar174/zmachine_if_remix_plugin/actions/runs/47551244872)
+
+## SQLite write failure during publication
+
+At `e5fb9a46e1b872a87bb16e78e23399211e11803f`, a fixture-owned SQLite trigger forced a receipt write to fail after checkpoint staging and the transaction's head, event and approval writes. The service reported a retryable abort. The test compared the full head, authority and request rows with their previous values and found no committed event or receipt. Collection removed the sole staged checkpoint. After the trigger was removed, the identical request with the original approval committed once, consumed the approval and returned the same durable receipt on replay.
+
+The focused test passed on Windows Node 24.13.0 and 26.0.0. The original A30 assertion and the new database-fault regression also passed together on Node 24.13.0.
+
+```text
+node --disable-warning=ExperimentalWarning --test --test-name-pattern 'A30 a verified|SQLite receipt write failure' tests/turn-service.test.ts
+```
+
+## Node worker network permissions
+
+The loopback check at `e05f6f5adef0653b2d2a8f028702e80e4b02058e` uses the native worker's launch options on a test child. An unguarded control on each runtime connected to the test-owned listener. With the guard, Windows Node 24.13.0 still connected. Windows Node 26.0.0 returned `ERR_ACCESS_DENIED`, and the listener recorded no connection from the guarded child. The native recovery test file passed all three cases on both versions. This measures ordinary loopback TCP under Node's permission model. Deployment egress and operating-system enforcement remain separate checks. [Node 24.13.0 permissions](https://nodejs.org/download/release/v24.13.0/docs/api/permissions.html) · [Node 26.0.0 permissions](https://github.com/nodejs/node/blob/v26.0.0/doc/api/permissions.md)
+
+```text
+node --disable-warning=ExperimentalWarning --test tests/security-native-recovery.test.ts
+```
