@@ -33,7 +33,7 @@ The separate Auth0 browser session completed sign-in. The owner approved the upl
 | Initial Chrome plugin settings preflight | Unavailable | 0 fixture calls | None | Authentication update required |
 | Attempt 1 | 6.2 Sol · High | Host displayed a fixture connection error. 0 fixture handler calls, 0 trace rows. | Owner authorized staged upload. ChatGPT launch and initial directive were blocked. | Stopped at the live authentication gate. Final response was observed within 43 seconds of submission. |
 | Attempt 2, fresh batch | 6.2 Sol · High | 4 authenticated fixture calls. | Verified private upload digest, opening, draft, supported and unresolved clauses. | Browser returned `BROWSER_AUTH_REQUIRED` at subset preview. No candidate or active head. |
-| Attempt 3, fresh batch | 6.2 Sol · High | 105 calls through the staged Editor grant | Private Z5 import, approved directive, native gate, generated room and rule, witnessed offer, and combined save | In progress at the independent approval for the one-time Editor transfer. |
+| Attempt 3, fresh batch | 6.2 Sol · High | 108 calls through the renewed Editor grant | Private Z5 import, approved directive, native gate, generated room and rule, witnessed offer, and combined save | In progress at the independent approval for the one-time Editor transfer. |
 
 For attempt 1, token counts, exact host latency, and the live policy digest were unavailable. The fixture's structured audit and trace contained zero calls. The disposable SQLite store held one staged upload and zero adventures, drafts, active heads, requests, or saves. Both launcher-owned listeners closed. The staged upload database, trial configuration, trace, and logs were removed. The encrypted Windows credential enrollment was retained for the owner.
 
@@ -88,6 +88,18 @@ The speech receipt's three events and the persisted world link Iona's attributed
 The combined save at sequence 96 was `<save-107>` and took 63 ms at the service. Its checkpoint is revision 16, policy revision 1, native clock 8 and overlay clock 5. It preserves the pedestal VM payload, the player holding the Hush Penny, and one witnessed belief. The player was in the generated room when the save was made.
 
 At sequence 99 the Play drop committed in 60 ms. The room held the Penny and the clocks were native 8 and overlay 6 at revision 17. After the authenticated Editor mode switch, sequence 105 staged the exact transfer back to the player in 22 ms. The preview contained a single `inventory.transfer`, no policy amendment, and zero time cost. The approval was still pending at this checkpoint. The persisted holder and both clocks remained unchanged after preparation.
+
+The first transfer preview expired without owner approval or a commit. After the owner resumed, the model requested a fresh candidate at sequence 108 against the same revision. The independent browser loaded the replacement exact diff, and the earlier save remained present. Both preview operations followed the same authenticated route. No state moved during the handoff.
+
+| Acceptance case | Attempt 3 host evidence at the transfer checkpoint |
+| --- | --- |
+| A01, A36 | Observed. The exact speech, Iona's witnessed belief, the offer, and the separate acceptance were grounded. The objective relationship stayed unresolved, and the late courier had no witnessed knowledge. |
+| A09 | Observed. The draft stayed inactive before the owner approved the three supported clauses, and the service committed that subset. The unsupported pre-opening clause stayed unresolved. |
+| A14, A25 | Observed. The native refusal fired the chime at one native tick. The exact retry returned the original receipt and left the clock at 3. |
+| A02 | Partial. Play dropped the keepsake and Editor staged its exact one-time transfer. Owner approval, the grant commit, and the second drop remain pending. |
+| A07, A22 | Partial. Native passage was gated, and the authorized generation and entry kept the native clock and checkpoint frozen. The forbidden generated shortcut, return, and native continuation comparison remain unexercised. |
+| A31, A33, A39 | Partial. The live model ran the native and overlay actions and saved a combined checkpoint inside the extension. The combined restores, stale approval test, and completed live loop remain unexercised. |
+| A03–A06, A35, A37–A38 | The current host run has yet to exercise these requests. The deterministic results below cover service behavior separately. |
 
 This finding applies to the existing installation on the checked account. Workspace eligibility and configurable write tools are described by [OpenAI's connection requirements](https://help.openai.com/en/articles/12584461-connecting-custom-mcp-servers-in-chatgpt). The Issue #22 trial is historical evidence for the private route. Both live A41 spoiler trials retain their recorded #26 waiver. [Prior transfer trial](g3-private-transfers.md) · [A41 disposition](g4-grounded-context-and-narration.md#a41-acceptance-disposition)
 
