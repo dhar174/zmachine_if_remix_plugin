@@ -345,3 +345,19 @@ The reporting parent stayed alive. It read `memory.events.local` before launchin
 Both failures returned retry hint `same_request` and preserved the affected session's head reference, checkpoint rows, request row including its receipt and claim fields, and event rows. The healthy session committed at one native turn while the other session's SQLite claim was still active. The identical retry committed one turn and left the healthy session's inspected state unchanged. Reopening SQLite returned both exact receipts without another worker launch. Both disposable images and all labeled coordinator and worker containers were removed and the stock base image was retained.
 
 The local `g6-worker-memory-recovery.mjs` driver has SHA-256 `b6dff183d476c4dc4cabe7202dfaab6fb4367bbeda0028d913c10edbfe17ff93`. It takes the same archive and verified public tarball directory as the preceding local driver. These observations verify recovery from a measured cgroup memory kill under the test broker. The integrated production supervisor and launch-binding checks remain open.
+
+## Cancellation and publication ordering
+
+Two runs used the same integrated archive, pinned base image, Linux Node 24.23.0 runtime, worker resource limits, and synthetic story as the concurrent recovery rehearsal. Independent owner sessions submitted the same request ID. The test broker observed the first worker's reporting parent exit with code 86 before sending a child outcome. It held that worker's transport open until the coordinator requested cancellation. The other owner completed an ordinary brass-key take while the failed request's SQLite claim was still active.
+
+| Run | Reporter loss observed | Healthy turn committed | Cancelled turn returned | Cancellation to return | Disposable image |
+| --- | ---: | ---: | ---: | ---: | --- |
+| First | 554 ms | 1,736 ms | 1,738 ms | 2 ms | `sha256:cea036b433852df0c2dc1ea77660db04531f801f92b4e7486a521e19bd5cc012` |
+| Repeat | 522 ms | 1,764 ms | 1,767 ms | 3 ms | `sha256:d050580957620e04f8eda8cd29d12b6478361c043d6f3e83e88da4465b0c95a0` |
+
+- **Cancellation recorded before the outcome settled.** The owner-scoped coordinator call durably recorded cancellation before the worker transport drained. It left the head, checkpoint links, and event rows unchanged, cleared the stage and claim, and published no receipt. The pending caller returned `ABORTED` with `none` before the five-second deadline. Reopening SQLite without an intervening turn returned the same denial. A new request then committed one native turn. After that head change, the original request returned `STALE_REVISION` with `refresh`, and its cancellation record stayed intact.
+- **Publication committed before cancellation.** Calling cancel on the other owner's already published request left every inspected row fixed. The exact original commit recovered the same receipt without a worker launch. That receipt and the fresh request's receipt both replayed after SQLite reopened.
+
+The initial probe used an incorrect expectation after a fresh turn advanced the cancelled session. It observed `STALE_REVISION` with `refresh` where the probe expected `ABORTED` with `none`. The [commit path](../../engine/src/turn/service.ts) resolves a published receipt first and checks the current head before the cancellation disposition for an unpublished request. The corrected probe checked the original cancellation both before and after the fresh turn. All three rehearsals removed their disposable containers and images. The two completed runs kept the exact runtime package and worker settings.
+
+The local `g6-worker-cancellation-order.mjs` driver has SHA-256 `49bc978f01f5311d25614ece991dbaad666ffe2e835b0a218f6d0623aa206b17` and accepts the exact service archive and public npm tarball directory. It calls the compiled coordinator through the test broker. The production supervisor's own cancellation, launch binding, and cleanup still require qualification.
