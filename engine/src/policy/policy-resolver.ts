@@ -336,6 +336,10 @@ function evaluate(rawSnapshot: unknown, rawProposal: unknown, preview: boolean, 
         (amendment.operations.length !== 1 || snapshot.mode !== "PLAY" || snapshot.trigger !== "player_attempt")) {
       throw new ResolutionProblem("NEEDS_CLARIFICATION", "native_subturn", "Resolve native input as one ordinary Play subturn.");
     }
+    if (amendment.operations.some(({ kind }) => kind === "native.relocate") &&
+        (amendment.operations.length !== 1 || snapshot.mode !== "EDITOR" || snapshot.trigger !== "player_attempt")) {
+      throw new ResolutionProblem("NEEDS_CLARIFICATION", "native_relocation", "Stage native relocation as a standalone Editor action.");
+    }
     const inspections = amendment.operations.filter((op) => op.kind === "inspect.entity").length;
     if (inspections > 0 && inspections !== amendment.operations.length) {
       throw new ResolutionProblem("NEEDS_CLARIFICATION", "mixed_inspection", "Resolve read-only inspection separately from world changes.");

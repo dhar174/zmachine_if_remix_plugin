@@ -4,6 +4,7 @@ import { canonicalDigest, canonicalJson } from "../contracts.ts";
 import type { CanonicalValue, Json } from "../contracts.ts";
 import type { DurableReceipt, TurnImage } from "../turn/contracts.ts";
 import type { TurnBudget } from "../turn/limits.ts";
+import { hasRelocationEvent, NativeRelocationEvent } from "../native/relocation-contract.ts";
 import { nativeReceiptMatches } from "../native/profiles.ts";
 import { operationTime, proposalOperations } from "../policy/resolver-contracts.ts";
 import type { ResolverProposal } from "../policy/resolver-contracts.ts";
@@ -18,6 +19,7 @@ const prefix = <T extends CanonicalValue>(old: T[], next: T[]) => same(old, next
 // These are the current native and legacy fixture events that can accompany
 // an unchanged world. A world-changing turn uses the overlay route exclusively.
 const legacyEvent = z.discriminatedUnion("kind", [
+  NativeRelocationEvent,
   z.strictObject({ kind: z.literal("assignment"), field: z.string() }),
   z.strictObject({ kind: z.literal("inventory_transfer"), item: z.string() }),
   z.strictObject({ kind: z.literal("native_attempt"), counter: z.int().nonnegative(), draw: z.int().nonnegative() }),
@@ -144,9 +146,9 @@ export function worldTransitionValid(previous: TurnImage | undefined, image: Tur
 export function persistedTransitionValid(previous: TurnImage | undefined, image: TurnImage,
   rows: readonly Json[], record: DurableReceipt | null | undefined, durableDigest?: string): boolean {
   if (!worldTransitionValid(previous, image, rows, record?.receipt.request_id, receiptWorldTurn(record, durableDigest))) return false;
-  if (!record) return !image.checkpoint.bridge || previous !== undefined && sameFrozenNative(previous, image) &&
-    previous.checkpoint.clocks.overlay === image.checkpoint.clocks.overlay;
-  if (!nativeReceiptMatches(previous, image, record.receipt, rows)) return false;
+  if (!record) return !hasRelocationEvent(rows) && (!image.checkpoint.bridge || previous !== undefined && sameFrozenNative(previous, image) &&
+    previous.checkpoint.clocks.overlay === image.checkpoint.clocks.overlay);
+  if (!nativeReceiptMatches(previous, image, record, rows)) return false;
   const first = record.world_proposal?.operations[0];
   const transition = first && isBridgeAction(first) ? first.kind : undefined;
   const expected = bridgeReceipt(previous, image, transition);

@@ -344,6 +344,166 @@ void test("authenticated native object inspection is scoped, revision-bound and 
   }
 });
 
+void test("#29 approved native brass-key relocation changes the original parser and restores exactly", async () => {
+  const directory = mkdtempSync(join(tmpdir(), "zirp-native-relocation-"));
+  let fault: FaultPoint | undefined;
+  const reached: FaultPoint[] = [];
+  const fixture = await harness(directory, true, (point) => {
+    if (fault === point) {
+      reached.push(point);
+      throw new Error("Interrupt the relocation at " + point);
+    }
+  }, "native-z5", Date.now, true);
+  const path = join(directory, "fixture.sqlite");
+  try {
+    const seed = await fixture.upload("/private-story", storyBytes(), "owner", { "x-upload-purpose": "open" });
+    assert.equal(seed.status, 200, await seed.clone().text());
+    const { value: launch } = z.object({ ok: z.literal(true), value: z.string() }).parse(await seed.json());
+    const ref = await activateFixture(fixture, await fixture.open(launch));
+    const read = async () => context.parse(await fixture.call("get_turn_context", ref)).context;
+    const play = async (request: string, text: string) => receipt.parse((await commitFixtureInput(
+      fixture, (await read()).head, "request:relocation-" + request, { kind: "line", text },
+    )).result).receipt;
+    const initial = await read();
+    assert.ok(!initial.operations.includes("native.relocate"));
+    assert.equal((await play("take", "take brass key")).in_fiction_result, "success");
+    const holding = await read();
+    const save_id = await saveCombined(fixture, holding.head, "request:relocation-save");
+    const before = publishedImage(path);
+    const action = { kind: "native.relocate", item_id: `native:${nativeStory}:30`, destination_id: `native:${nativeStory}:27` };
+    const request = { version, target: { ...holding.head, request_id: "request:relocation-edit" }, action };
+    assert.equal(outcome.parse(await fixture.call("prepare_turn", request)).status, "NEEDS_APPROVAL");
+    const mode = await fixture.post("/fixture-mode", { ...request.target, command: "/edit" });
+    assert.equal(mode.status, 200, await mode.text());
+    assert.ok((await read()).operations.includes("native.relocate"));
+    const invalidActions = [
+      { ...action, destination_id: action.item_id },
+      { ...action, destination_id: `native:${nativeStory}:21` },
+      { ...action, destination_id: `native:${nativeStory}:29` },
+      { ...action, item_id: `native:${nativeStory}:31` },
+      { ...action, item_id: `native:${"f".repeat(64)}:30` },
+    ];
+    for (const [index, rejection] of invalidActions.entries()) {
+      const target = { ...holding.head, request_id: "request:relocation-bad-" + index };
+      assert.equal(outcome.parse(await fixture.call("prepare_turn", { version, target, action: rejection })).status, "CAPABILITY_MISSING");
+      assert.deepEqual(publishedImage(path), before);
+    }
+    assert.equal(outcome.parse(await fixture.call("prepare_turn", request, "other")).status, "VALIDATION_FAILED");
+    const pending = { ...request, target: { ...holding.head, request_id: "request:relocation-pending" } };
+    const pendingPreview = prepared.parse(await fixture.call("prepare_turn", pending));
+    await fixture.approve(pendingPreview);
+    const response = await fixture.call("prepare_turn", request);
+    assert.equal(outcome.parse(response).status, "PREPARED", JSON.stringify(response));
+    const staged = prepared.parse(response);
+    const commit = { ...request, ...staged };
+    assert.equal(outcome.parse(await fixture.call("commit_turn", commit)).status, "NEEDS_APPROVAL");
+    assert.deepEqual(publishedImage(path), before);
+    await fixture.approve(staged);
+    const changed = await fixture.call("commit_turn", { ...commit, action: { ...action, destination_id: action.item_id } });
+    assert.equal(outcome.parse(changed).status, "VALIDATION_FAILED");
+    for (const point of ["after_checkpoint", "before_commit"] as const) {
+      fault = point;
+      assert.equal(outcome.parse(await fixture.call("commit_turn", commit)).status, "ABORTED");
+      assert.deepEqual(publishedImage(path), before);
+    }
+    fault = "after_commit";
+    assert.equal(outcome.parse(await fixture.call("commit_turn", commit)).status, "ABORTED");
+    assert.deepEqual(reached, ["after_checkpoint", "before_commit", "after_commit"]);
+    fault = undefined;
+    const [result, duplicate] = await Promise.all([fixture.call("commit_turn", commit), fixture.call("commit_turn", commit)]);
+    assert.deepEqual(result, duplicate);
+    const published = receipt.parse(result).receipt;
+    assert.equal(published.in_fiction_result, "success", JSON.stringify(result));
+    assert.equal(published.time_cost, 0);
+    assert.deepEqual(published.native_output, []);
+    assert.equal(published.native_relocation?.item_id, action.item_id);
+    assert.equal(published.native_relocation?.to_id, action.destination_id);
+    const after = publishedImage(path);
+    assert.equal(after.checkpoint.revision, before.checkpoint.revision + 1);
+    assert.equal(published.native_relocation?.from_id, `native:${nativeStory}:21`);
+    assert.equal(published.native_relocation?.pre_checkpoint, before.checkpoint.checkpoint_id);
+    assert.equal(published.native_relocation?.post_checkpoint, after.checkpoint.checkpoint_id);
+    assert.deepEqual(after.checkpoint.clocks, before.checkpoint.clocks);
+    assert.deepEqual(after.snapshot.policy, before.snapshot.policy);
+    assert.deepEqual(after.snapshot.world, before.snapshot.world);
+    assert.equal((await read()).native?.projection?.inventory.some(({ name }) => name === "brass key"), false);
+    assert.deepEqual(await fixture.call("commit_turn", commit), result);
+    assert.deepEqual(publishedImage(path), after);
+    const afterSave = await saveCombined(fixture, (await read()).head, "request:relocation-post-save");
+    const access = { owner_id: owner, session_id: holding.head.session_id, branch_id: holding.head.branch_id };
+    const grant = take(fixture.service.authorizePrivateDownload(access, afterSave));
+    const bytes = take(fixture.service.exportPrivateSession(access, afterSave, grant));
+    const transferKey = Buffer.alloc(32, 42);
+    const archive = decodePortable(bytes, owner, transferKey);
+    assert.ok(archive);
+    const edited = archive.at(-1);
+    assert.ok(edited?.receipt);
+    const untouchedArchive = structuredClone(archive);
+    edited.events = [{ kind: "native_relocation", item_id: action.item_id, from_id: action.destination_id, to_id: action.destination_id }];
+    const forged = encodePortable(archive, transferKey);
+    assert.ok(forged);
+    assert.equal(decodePortable(forged, owner, transferKey), undefined);
+    assert.deepEqual(decodePortable(bytes, owner, transferKey), untouchedArchive);
+    const destinationDir = mkdtempSync(join(tmpdir(), "zirp-relocation-import-"));
+    const destination = await harness(destinationDir, true, undefined, "native-z5", Date.now, true);
+    try {
+      const upload = await destination.upload("/private-story", storyBytes(), "owner", { "x-upload-purpose": "combined" });
+      assert.equal(upload.status, 200, await upload.clone().text());
+      const { value: handle } = z.object({ ok: z.literal(true), value: z.string() }).parse(await upload.json());
+      const imported = await destination.upload("/private-import", bytes, "owner", {
+        "x-story-handle": handle, "x-import-request": randomUUID(),
+      });
+      assert.equal(imported.status, 200, await imported.clone().text());
+      const { value } = z.object({ ok: z.literal(true), value: importedSession }).parse(await imported.json());
+      const importedRef = { version, session_id: value.head.session_id, branch_id: value.head.branch_id };
+      const importedContext = context.parse(await destination.call("get_turn_context", importedRef)).context;
+      assert.equal(importedContext.native?.projection?.inventory.some(({ name }) => name === "brass key"), false);
+      assert.deepEqual(importedContext.clocks, holding.clocks);
+      assert.deepEqual(publishedImage(join(destinationDir, "fixture.sqlite")).native, after.native);
+    } finally {
+      await destination.close();
+      rmSync(destinationDir, { recursive: true, force: true });
+    }
+    assert.equal((await fixture.post("/fixture-mode", { ...(await read()).head,
+      request_id: "request:relocation-play", command: "/play" })).status, 200);
+    assert.doesNotMatch((await play("inventory", "inventory")).native_output.join(""), /brass key/iu);
+    assert.equal((await play("retake", "take brass key")).in_fiction_result, "success");
+    const restoreArgs = { version, target: { ...(await read()).head, request_id: "request:relocation-restore" }, save_id };
+    await reviewRestore(fixture, restoreArgs);
+    assert.equal(outcome.parse(await fixture.call("restore_session", restoreArgs)).status, "RESTORED");
+    assert.deepEqual(publishedImage(path).native, before.native);
+    assert.deepEqual(publishedImage(path).checkpoint.clocks, before.checkpoint.clocks);
+    assert.equal(outcome.parse(await fixture.call("commit_turn", { ...pending, ...pendingPreview })).status, "STALE_REVISION");
+    assert.match((await play("restored-inventory", "inventory")).native_output.join(""), /brass key/iu);
+    const protectionHead = (await read()).head;
+    const protectedRequest = "request:relocation-protect";
+    assert.equal((await fixture.post("/fixture-mode", { ...protectionHead, request_id: protectedRequest, command: "/edit" })).status, 200);
+    await commitFixtureEdit(fixture, protectionHead, protectedRequest, "amendment", "Keep the native key in its current holder.", {
+      ...protection("rule:protect-native-holder", "inventory:holder"),
+      scope: { origins: ["native"], domains: ["inventory"], entity_ids: ["native:object-30"], region_ids: [] },
+    });
+    const protectedImage = publishedImage(path);
+    const protectedResult = await fixture.call("prepare_turn", {
+      version, action, target: { ...(await read()).head, request_id: "request:relocation-protected" },
+    });
+    assert.equal(outcome.parse(protectedResult).status, "POLICY_CONFLICT", JSON.stringify(protectedResult));
+    assert.deepEqual(publishedImage(path), protectedImage);
+    const restoreAfterProtection = { version, save_id, target: { ...(await read()).head, request_id: "request:relocation-restore-policy" } };
+    await reviewRestore(fixture, restoreAfterProtection);
+    assert.equal(outcome.parse(await fixture.call("restore_session", restoreAfterProtection)).status, "RESTORED");
+    assert.deepEqual(publishedImage(path).snapshot.policy, before.snapshot.policy);
+    assert.equal((await fixture.post("/fixture-mode", { ...(await read()).head,
+      request_id: "request:relocation-for-vault", command: "/play" })).status, 200);
+    assert.equal((await play("gallery", "north")).in_fiction_result, "success");
+    assert.equal((await play("unlock", "unlock vault door with brass key")).in_fiction_result, "success");
+    assert.equal((await play("open", "open vault door")).in_fiction_result, "success");
+    assert.equal((await play("vault", "north")).in_fiction_result, "success");
+  } finally {
+    await fixture.close();
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
 void test("bounded rules through authenticated MCP launch, approve, gossip, offer, accept, and restore", async (t) => {
   const directory = mkdtempSync(join(tmpdir(), "zirp-mcp-rules-"));
   const fixture = await harness(directory, true, undefined, "synthetic-rules");

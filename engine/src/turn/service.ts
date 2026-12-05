@@ -31,6 +31,8 @@ import type { Access, FaultPoint, Stage, TurnExecutor } from "./contracts.ts";
 import { turnBudget } from "./limits.ts";
 import type { TurnBudget } from "./limits.ts";
 import { buildImage, executeBridge, executeWorld, jsonEvent, supported, validateImage } from "./execution.ts";
+import { NativeRelocation, NativeRelocationEvent, relocationCapability } from "../native/relocation-contract.ts";
+import { brassKeyRelocation, observeRelocation, relocationCoverage, relocationEffects, relocationPreconditions } from "../native/relocation.ts";
 import { BridgeAction, isBridgeAction, pedestalAnchor, pedestalCapability } from "./bridge-contracts.ts";
 import { atPedestal, bridgeContext, bridgeReceipt, publicBridge } from "./extension-bridge.ts";
 import { worldInspection } from "../world/projection.ts";
@@ -41,7 +43,7 @@ import { decodePortable, encodePortable, relocatePortable } from "../fixture/por
 import type { UploadPurpose } from "../fixture/portable-session.ts";
 
 const TurnEnvelope = CoreTurnEnvelope.extend({
-  input: z.union([CoreTurnEnvelope.shape.input, OfferAccept, BridgeAction]),
+  input: z.union([CoreTurnEnvelope.shape.input, OfferAccept, BridgeAction, NativeRelocation]),
   fixture_action_digest: z.string().regex(/^[0-9a-f]{64}$/u).optional(),
 });
 type TurnEnvelope = z.infer<typeof TurnEnvelope>;
@@ -405,6 +407,8 @@ readonly fixtureProfile: FixtureProfile;
       (purpose === "native_objects" || validateImage(image, this.executor).ok) &&
       lookupFixtureCapability(checkpoint, "inspect.visible_objects", pending).ok;
     if (inspectionAvailable) capabilities.push(nativeInspectionCapability);
+    const relocationAvailable = editor && inspectionAvailable && relocationCoverage(image, brassKeyRelocation).ok;
+    if (relocationAvailable) capabilities.push(relocationCapability);
     if (anchorReady) capabilities.push(pedestalCapability);
     const recent = draft || purpose ? undefined : this.fixtureHistory(access, checkpoint.checkpoint_id, contextLimits.recent + 1, true);
     const retrieval = buildRetrieval(sources, allRules, capabilities, recent?.records ?? [],
@@ -434,6 +438,7 @@ readonly fixtureProfile: FixtureProfile;
       operations: draft ? ["initial_directive"] : [
         ...(!inside ? ["play"] : []), "editor_assignment", "policy_amendment", "inspect",
         ...(inspectionAvailable ? ["native.inspect"] : []),
+        ...(relocationAvailable ? ["native.relocate"] : []),
         ...(world && (!bridge || inside) ? bridge && world.version === "1.0.0"
           ? ["overlay.speech"] : ["rule.install", "overlay.speech", "offer.accept"] : []),
         ...(inside ? ["bridge.return", "overlay.generate", "overlay.inventory"] : anchorReady && bridge ? ["bridge.enter"] :
@@ -525,7 +530,7 @@ readonly fixtureProfile: FixtureProfile;
 
   private fixtureEnvelope(access: Access, request: z.infer<typeof target>, action: z.infer<typeof requestAction>) {
     const editor = isEditorAction(action);
-    const input = action.kind === "play" ? action.input : action.kind === "offer.accept" || isBridgeAction(action) ? action : { kind: "line",
+    const input = action.kind === "play" ? action.input : action.kind === "offer.accept" || action.kind === "native.relocate" || isBridgeAction(action) ? action : { kind: "line",
       text: action.kind === "directive" ? action.source_ref : action.kind === "overlay.speech" ? action.text :
         action.kind + ":" + canonicalDigest(action) };
     const fixtureAction = action.kind === "play" || action.kind === "directive" ? {} :
@@ -607,7 +612,7 @@ readonly fixtureProfile: FixtureProfile;
       if (action.kind !== "directive") {
         if (prior?.receipt) return ok({ kind: "committed", record: prior.receipt });
         if (base.draft) return failure("NEEDS_APPROVAL", "Approve the initial directive before using overlay behavior.");
-        if (!isBridgeAction(action) && !base.image.snapshot.world) {
+        if (!isBridgeAction(action) && action.kind !== "native.relocate" && !base.image.snapshot.world) {
           return failure("CAPABILITY_MISSING", "The session has no registered remix world.");
         }
         const authoring = isEditorAction(action);
@@ -621,7 +626,9 @@ readonly fixtureProfile: FixtureProfile;
             action.kind === "rule.install" ? { kind: action.kind, rule: action.rule } : action);
         if (!operation.ok) return operation;
         return this.prepareTurn(access, envelope, { ...expected(envelope), version: "1.0.0", request_id: envelope.request_id,
-          mode: authoring ? "EDITOR" : "PLAY", operations: [operation.value], declared_effects: [], amendment: null });
+          mode: authoring ? "EDITOR" : "PLAY", operations: [operation.value],
+          declared_effects: action.kind === "native.relocate" ? [...relocationEffects,
+            ...relocationPreconditions.map(({ entity_id, field }) => ({ entity_id, field, change: "read" as const }))] : [], amendment: null });
       }
       const existing = compilationRecord.safeParse(this.store.fixtureRecord("compilation", action.source_ref));
       if (existing.success && (branchKey(existing.data.proposal.head) !== branchKey(access) ||
@@ -800,9 +807,15 @@ readonly fixtureProfile: FixtureProfile;
     }
     const steps = editor && validTransition.image.snapshot.world?.events
       .flatMap((event) => event.kind === "rule.effect" && event.revision === revision ? [event.step] : []);
+    const relocation = editor && validTransition.previous && record.capability_ids.includes(relocationCapability)
+      ? observeRelocation(nativePayload.parse(validTransition.previous.native).checkpoint,
+        nativePayload.parse(validTransition.image.native).checkpoint, brassKeyRelocation) : undefined;
+    const event = relocation?.ok && NativeRelocationEvent.safeParse(relocation.value.events[0]);
     const rule_ids = editor ? record.rule_ids : record.rule_ids.map((id) => publicReference("rule", id));
     return receiptView.parse({ ...base, native_output, event_ids, narration_facts: facts, warnings,
       rule_ids, capability_ids: record.capability_ids,
+      ...(event && event.success ? { native_relocation: { item_id: event.data.item_id, from_id: event.data.from_id,
+        to_id: event.data.to_id, pre_checkpoint: record.receipt.pre_checkpoint, post_checkpoint: record.receipt.post_checkpoint } } : {}),
       ...(grounded ? { grounded_claims: grounded.claims, why: { code: in_fiction_result === "success" ? "committed" : "attempt_failed",
         rule_ids: rule_ids.slice(0, 16), capability_ids: record.capability_ids.slice(0, 16),
         evidence_ids: [...new Set(grounded.claims.map(({ evidence_id }) => evidence_id))].slice(0, 16) } } : {}),
@@ -821,6 +834,7 @@ readonly fixtureProfile: FixtureProfile;
       const native = proposal.operations.find(({ kind }) => kind === "native.line" || kind === "native.character");
       if (native) return nativePaused(native.kind === "native.line" ? "line" : "character");
     }
+    if (proposal.operations.some(({ kind }) => kind === "native.relocate") && !validateImage(image, this.executor).ok) return invalid();
     const native = this.executor.project(structuredClone(image), structuredClone(proposal));
     if (!native.ok) return native;
     if (native.value && (native.value.identity.story_sha256 !== checkpoint.story_sha256 ||
@@ -888,6 +902,13 @@ readonly fixtureProfile: FixtureProfile;
             proposal.amendment || proposal.mode !== mode || envelope.intent !== mode.toLowerCase() ||
             canonicalJson(bridgeAction) !== canonicalJson(envelope.input)) {
           return reject(failure("VALIDATION_FAILED", "A bridge action must match its exact standalone input."));
+        }
+      }
+      const relocation = proposal.operations.find(({ kind }) => kind === "native.relocate");
+      if (relocation || envelope.input.kind === "native.relocate") {
+        if (!relocation || envelope.input.kind !== "native.relocate" || proposal.operations.length !== 1 || proposal.amendment ||
+            proposal.mode !== "EDITOR" || envelope.intent !== "editor" || canonicalDigest(relocation) !== canonicalDigest(envelope.input)) {
+          return reject(failure("VALIDATION_FAILED", "A native relocation must match its exact standalone Editor input."));
         }
       }
       const acceptance = proposal.operations.find(({ kind }) => kind === "offer.accept");

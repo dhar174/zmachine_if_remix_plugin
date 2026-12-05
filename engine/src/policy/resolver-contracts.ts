@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { NativeRelocation } from "../native/relocation-contract.ts";
 import { CapabilityManifest, DirectiveBundle, HeadExpectation, PendingInput, RequestIdentity, TurnProposal } from "../contracts.ts";
 import { World } from "../world/model.ts";
 import { BridgeAction, BridgeState } from "../turn/bridge-contracts.ts";
@@ -20,6 +21,7 @@ const operation = z.discriminatedUnion("kind", [
   RuleInstall,
   OfferAccept,
   ...BridgeAction.options,
+  NativeRelocation,
   z.strictObject({ kind: z.literal("inventory.transfer"), item: entityId, from: entityId, to: entityId }),
   z.strictObject({ kind: z.literal("overlay.create"), entity: entityId, region: id,
     entity_kind: z.enum(["location", "character", "item", "rule"]), label: z.string().min(1).max(32000),
@@ -60,7 +62,7 @@ const native = z.strictObject({
   identity: CapabilityManifest.pick({ story_sha256: true, runtime_build: true, adapter_build: true, checkpoint_format: true }),
   manifest: CapabilityManifest.extend({
     capabilities: z.array(CapabilityManifest.shape.capabilities.element.extend({
-      operation: z.enum(["native.line", "native.character", "inspect.entity", "remix.assign",
+      operation: z.enum(["native.line", "native.character", "native.relocate", "inspect.entity", "remix.assign",
         "inventory.transfer", "overlay.connect", "dialogue.change", "bridge.author", "bridge.generate", "bridge.enter", "bridge.return"]),
     })).max(256),
   }), pending: PendingInput,
