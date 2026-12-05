@@ -6195,7 +6195,6 @@
         "image_base": "sha256:6bf06de8117fff9f34ff54aa84eac04906fef1af102cf31f1f685697afca887d"
       },
       "fault": {
-        "launcher_exit": 86,
         "remover_exit_after_confirming_absence": 85,
         "replacement_checked_recorded_id_and_lease": true,
         "cleanup_recorded_without_second_termination": true,
