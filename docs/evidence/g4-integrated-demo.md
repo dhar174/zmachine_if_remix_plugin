@@ -1,6 +1,6 @@
 # Issue #27 integrated demo evidence
 
-Issue #27 requires an actual ChatGPT playthrough and three independent live attempts on a pinned configuration. **Live attempts started across three batches: 3. Complete live loops: 0.** The first attempt stopped at the ChatGPT connector. The second opened the seeded adventure and stopped at browser authentication during initial directive review. The third reached the exact Editor transfer review. The authenticated engineering regression supplies separate deterministic and adapter evidence.
+Issue #27 requires an actual ChatGPT playthrough and three independent live attempts on a pinned configuration. **Live attempts started across three batches: 3. Complete live loops: 0.** The first attempt stopped at the ChatGPT connector. The second opened the seeded adventure and stopped at browser authentication during initial directive review. The third committed the independently approved one-time Editor transfer and returned to Play. The authenticated engineering regression supplies separate deterministic and adapter evidence.
 
 ## Tested configuration
 
@@ -33,7 +33,7 @@ The separate Auth0 browser session completed sign-in. The owner approved the upl
 | Initial Chrome plugin settings preflight | Unavailable | 0 fixture calls | None | Authentication update required |
 | Attempt 1 | 6.2 Sol · High | Host displayed a fixture connection error. 0 fixture handler calls, 0 trace rows. | Owner authorized staged upload. ChatGPT launch and initial directive were blocked. | Stopped at the live authentication gate. Final response was observed within 43 seconds of submission. |
 | Attempt 2, fresh batch | 6.2 Sol · High | 4 authenticated fixture calls. | Verified private upload digest, opening, draft, supported and unresolved clauses. | Browser returned `BROWSER_AUTH_REQUIRED` at subset preview. No candidate or active head. |
-| Attempt 3, fresh batch | 6.2 Sol · High | 110 calls through renewed grant preparation | Private Z5 import, approved directive, native gate, generated room and rule, witnessed offer, and combined save | Three transfer previews expired unapproved. Resumption requires a fresh candidate and independent approval. |
+| Attempt 3, fresh batch | 6.2 Sol · High | 139 calls through the possession-rule review | Private Z5 import, approved directive, native gate, generated room and rule, witnessed offer, combined save, and approved one-time Editor transfer | In progress at the separate possession amendment. The Play drop after the grant stayed dropped until the player picked it up again. |
 
 For attempt 1, token counts, exact host latency, and the live policy digest were unavailable. The fixture's structured audit and trace contained zero calls. The disposable SQLite store held one staged upload and zero adventures, drafts, active heads, requests, or saves. Both launcher-owned listeners closed. The staged upload database, trial configuration, trace, and logs were removed. The encrypted Windows credential enrollment was retained for the owner.
 
@@ -89,20 +89,32 @@ The combined save at sequence 96 was `<save-107>` and took 63 ms at the service.
 
 At sequence 99 the Play drop committed in 60 ms. The room held the Penny and the clocks were native 8 and overlay 6 at revision 17. After the authenticated Editor mode switch, sequence 105 staged the exact transfer back to the player in 22 ms. The preview contained a single `inventory.transfer`, no policy amendment, and zero time cost. The approval was still pending at this checkpoint. The persisted holder and both clocks remained unchanged after preparation.
 
-The transfer previews prepared at sequences 105, 108, and 110 expired without owner approval or a commit. After each resumption the model staged a fresh candidate, and the independent browser loaded its exact diff. The third preview opened more than three hours after the first preview in the same live game. The service still recorded revision 17, native clock 8, overlay clock 6, the Penny held by the room, and the earlier combined save. Another preview and independent approval are needed before the transfer can commit.
+The transfer previews prepared at sequences 105, 108, and 110 expired without owner approval or a commit. After each resumption the model staged a fresh candidate, and the independent browser loaded its exact diff. The third preview opened more than three hours after the first preview in the same live game. The service still recorded revision 17, native clock 8, overlay clock 6, the Penny held by the room, and the earlier combined save. At the next resumption, the owner approved the fresh candidate prepared at sequence 112 through the independent browser. ChatGPT then committed that candidate.
 
-The trace includes all 110 recorded MCP calls through this checkpoint, with redacted validated arguments, selected structured result fields, and service elapsed milliseconds. It represents native output with SHA-256 hashes and retains consistent aliases across receipts, candidate preparations, and save references. Its SHA-256 is `f87a959de89467694ff280fe45ed914a45cc8c80a005ab6999dd66a3117fbf2a`. The room, speech, and save responses were observed about 60, 49, and 26 seconds after submission, respectively. Exact ChatGPT processing times and token counts were unavailable. [Redacted attempt 3 trace](g4-integrated-demo-attempt-3.ndjson)
+The trace includes all 139 recorded MCP calls through the latest possession-rule preparation, with redacted validated arguments, selected structured result fields, and service elapsed milliseconds. It represents native output with SHA-256 hashes and retains consistent aliases across receipts, candidate preparations, and save references. Its SHA-256 is `ebe3057c9851b54ec824965437bfa6102376dd55d6cd45b26ab6d53bc06d92c8`. The room, speech, and save responses were observed about 60, 49, and 26 seconds after submission, respectively. Exact ChatGPT processing times and token counts were unavailable. [Redacted attempt 3 trace](g4-integrated-demo-attempt-3.ndjson)
 
-| Acceptance case | Attempt 3 host evidence at the transfer checkpoint |
+| Seq. | Follow-up live action | Revision | Native / overlay clocks | Holder | Service ms |
+| ---: | --- | ---: | --- | --- | ---: |
+| 113 | Commit the independently approved one-time Editor grant | 18 | 8 / 6 | Player | 110 |
+| 120 | Drop the same item again in Play | 19 | 8 / 7 | The Hush Between | 519 |
+| 122, 123 | Inspect the holder twice | 19 | 8 / 7 | The Hush Between | 5, 44 |
+| 126 | Take the same item in Play | 20 | 8 / 8 | Player | 57 |
+
+All four producing and inspected checkpoints retained policy revision 1 and the native payload at the pedestal. After the one-time Editor grant, the next Play drop and two inspections left the keepsake in the room. A later Play pickup restored possession.
+
+The model staged a separate `inventory.possession` invariant for the same Penny and current player after the pickup. The candidates prepared at sequences 132 and 136 expired. The owner reported that the browser displayed the generic “Invalid or unavailable authorization target” error. The active checkpoint stayed at revision 20, policy revision 1, native clock 8, and overlay clock 8, with the same item still held by the player. At sequence 139 the model prepared the rule from freshly recorded browser text, and the exact review opened in Chrome. No invariant commit or denied drop was recorded through that sequence.
+
+| Acceptance case | Attempt 3 host evidence through the possession-rule review |
 | --- | --- |
 | A01 | Observed. The exact speech produced an attributed belief and offer without assigning a relationship or past history. |
 | A36 | Partial. Iona's belief was grounded in the actual speech event, and the late courier had no witnessed knowledge. The objective relationship stayed unresolved, so the matrix's false-statement setup remains unverified. |
 | A09 | Observed. The draft stayed inactive before the owner approved the three supported clauses, and the service committed that subset. The unsupported pre-opening clause stayed unresolved. |
 | A14, A25 | Observed. The native refusal fired the chime at one native tick. The exact retry returned the original receipt and left the clock at 3. |
-| A02 | Partial. Play dropped the keepsake and Editor staged its exact one-time transfer. Owner approval, the grant commit, and the second drop remain pending. |
+| A02 | Observed. Editor granted the exact item once after independent browser approval. Play dropped it and confirmed twice that it stayed in the room. |
+| A03 | Partial. The single-item possession invariant was prepared for independent approval. Its commit and the conflicting Play drop remain unexercised. |
 | A07, A22 | Partial. Native passage was gated, and the authorized generation and entry kept the native clock and checkpoint frozen. The forbidden generated shortcut, return, and native continuation comparison remain unexercised. |
 | A31, A33, A39 | Partial. The live model ran the native and overlay actions and saved a combined checkpoint inside the extension. The combined restores, stale approval test, and completed live loop remain unexercised. |
-| A03–A06, A35, A37–A38 | The current host run has yet to exercise these requests. The deterministic results below cover service behavior separately. |
+| A04–A06, A35, A37–A38 | The current host run has yet to exercise these requests. The deterministic results below cover service behavior separately. |
 
 This finding applies to the existing installation on the checked account. Workspace eligibility and configurable write tools are described by [OpenAI's connection requirements](https://help.openai.com/en/articles/12584461-connecting-custom-mcp-servers-in-chatgpt). The Issue #22 trial is historical evidence for the private route. Both live A41 spoiler trials retain their recorded #26 waiver. [Prior transfer trial](g3-private-transfers.md) · [A41 disposition](g4-grounded-context-and-narration.md#a41-acceptance-disposition)
 
