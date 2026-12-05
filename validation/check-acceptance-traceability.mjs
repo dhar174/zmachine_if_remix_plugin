@@ -52,6 +52,10 @@ for (const execution of manifest.executions ?? []) {
   if (execution.policy_sha256 != null) {
     check(/^[0-9a-f]{64}$/.test(execution.policy_sha256), `Execution ${execution.id} has an invalid policy digest`);
   }
+  if (execution.local_driver_sha256 != null) {
+    check(typeof execution.local_driver_sha256 === "string" && /^[0-9a-f]{64}$/.test(execution.local_driver_sha256),
+      `Execution ${execution.id} has an invalid local driver digest`);
+  }
   if (execution.trace_id) {
     const rows = traces.get(execution.trace_id);
     check(Boolean(rows), `Execution ${execution.id} refers to an unavailable trace`);

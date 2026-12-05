@@ -76,6 +76,15 @@ test("qualification reporting keeps candidate, host and waiver evidence distinct
     writeFileSync(inventoryPath, JSON.stringify(copy));
     return spawnSync(process.execPath, [resolve(root, "validation/check-acceptance-traceability.mjs"), inventoryPath], { encoding: "utf8" });
   };
+  await t.test("rejects a truncated local driver digest", () => {
+    const copy = structuredClone(inventory);
+    const run = copy.executions.find(({ id }) => id === "issue101-integrated-worker-memory-recovery");
+    run.local_driver_sha256 = "a".repeat(63);
+    const result = runInventory(copy);
+    assert.equal(result.status, 1, result.stderr);
+    assert.match(result.stderr, /issue101-integrated-worker-memory-recovery has an invalid local driver digest/);
+  });
+
   await t.test("rejects removal of the earlier native regression", () => {
     const copy = structuredClone(inventory);
     copy.issue29.regression.failed_hosted_jobs = 0;

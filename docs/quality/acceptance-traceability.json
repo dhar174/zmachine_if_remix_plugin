@@ -990,8 +990,8 @@
           "skill_release": null,
           "artifact_revision": null,
           "artifact": "docs/evidence/acceptance-report.md#separated-worker-release-gaps",
-          "source_artifact": "https://github.com/dhar174/zmachine_if_remix_plugin/blob/83d4a8aa7c31e660baf9f039537fa89450a1339f/docs/evidence/issue-101-worker-termination-rehearsal.md#worker-memory-limit-recovery-across-two-sessions",
-          "source_artifact_revision": "83d4a8aa7c31e660baf9f039537fa89450a1339f",
+          "source_artifact": "https://github.com/dhar174/zmachine_if_remix_plugin/blob/78a345b92d4de1e4318cbfdc9a3124fadaa00b90/docs/evidence/issue-101-worker-termination-rehearsal.md#worker-memory-limit-recovery-across-two-sessions",
+          "source_artifact_revision": "78a345b92d4de1e4318cbfdc9a3124fadaa00b90",
           "procedure": "Run the pinned two-owner memory-limit rehearsal with the exact service archive and bounded test broker. Compare cgroup events, the signal, persisted state, and receipt replay.",
           "execution_ids": [
             "issue101-integrated-worker-memory-recovery"
@@ -2335,8 +2335,8 @@
           "skill_release": null,
           "artifact_revision": null,
           "artifact": "docs/evidence/acceptance-report.md#separated-worker-release-gaps",
-          "source_artifact": "https://github.com/dhar174/zmachine_if_remix_plugin/blob/83d4a8aa7c31e660baf9f039537fa89450a1339f/docs/evidence/issue-101-worker-termination-rehearsal.md#worker-memory-limit-recovery-across-two-sessions",
-          "source_artifact_revision": "83d4a8aa7c31e660baf9f039537fa89450a1339f",
+          "source_artifact": "https://github.com/dhar174/zmachine_if_remix_plugin/blob/78a345b92d4de1e4318cbfdc9a3124fadaa00b90/docs/evidence/issue-101-worker-termination-rehearsal.md#worker-memory-limit-recovery-across-two-sessions",
+          "source_artifact_revision": "78a345b92d4de1e4318cbfdc9a3124fadaa00b90",
           "procedure": "Run the pinned two-owner memory-limit rehearsal with the exact service archive and bounded test broker. Compare cgroup events, the signal, persisted state, and receipt replay.",
           "execution_ids": [
             "issue101-integrated-worker-memory-recovery"
@@ -2629,8 +2629,8 @@
           "skill_release": null,
           "artifact_revision": null,
           "artifact": "docs/evidence/acceptance-report.md#separated-worker-release-gaps",
-          "source_artifact": "https://github.com/dhar174/zmachine_if_remix_plugin/blob/83d4a8aa7c31e660baf9f039537fa89450a1339f/docs/evidence/issue-101-worker-termination-rehearsal.md#worker-memory-limit-recovery-across-two-sessions",
-          "source_artifact_revision": "83d4a8aa7c31e660baf9f039537fa89450a1339f",
+          "source_artifact": "https://github.com/dhar174/zmachine_if_remix_plugin/blob/78a345b92d4de1e4318cbfdc9a3124fadaa00b90/docs/evidence/issue-101-worker-termination-rehearsal.md#worker-memory-limit-recovery-across-two-sessions",
+          "source_artifact_revision": "78a345b92d4de1e4318cbfdc9a3124fadaa00b90",
           "procedure": "Run the pinned two-owner memory-limit rehearsal with the exact service archive and bounded test broker. Compare cgroup events, the signal, persisted state, and receipt replay.",
           "execution_ids": [
             "issue101-integrated-worker-memory-recovery"
@@ -5991,10 +5991,10 @@
       "adapter_revision": "dcd0848a105798679f43c542a8402ea4df28cd1b7ced4aea843f2251430b4e49",
       "model": null,
       "skill_release": null,
-      "artifact_revision": "83d4a8aa7c31e660baf9f039537fa89450a1339f",
+      "artifact_revision": "78a345b92d4de1e4318cbfdc9a3124fadaa00b90",
       "observed_on": "2026-12-05",
       "service_archive_sha256": "876bcc47b1fb1aa5d41c9afd2bd160cacefd7cd0f7f8743ea4b7a6eb96f77381",
-      "local_driver_sha256": "b6dff183d476c4dc4cabe7202dfaa6fb4367bbeda0028d913c10edbfe17ff93",
+      "local_driver_sha256": "b6dff183d476c4dc4cabe7202dfaab6fb4367bbeda0028d913c10edbfe17ff93",
       "environment": {
         "platform": "linux",
         "node": "24.23.0",
@@ -6041,7 +6041,7 @@
       "worker_launches_each": 9,
       "max_active_workers": 2,
       "cleanup_verified": true,
-      "source_report": "https://github.com/dhar174/zmachine_if_remix_plugin/blob/83d4a8aa7c31e660baf9f039537fa89450a1339f/docs/evidence/issue-101-worker-termination-rehearsal.md#worker-memory-limit-recovery-across-two-sessions"
+      "source_report": "https://github.com/dhar174/zmachine_if_remix_plugin/blob/78a345b92d4de1e4318cbfdc9a3124fadaa00b90/docs/evidence/issue-101-worker-termination-rehearsal.md#worker-memory-limit-recovery-across-two-sessions"
     },
     {
       "id": "issue101-integrated-concurrent-worker-recovery",
