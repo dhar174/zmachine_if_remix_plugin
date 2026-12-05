@@ -29,16 +29,23 @@
       "cases": ["A07", "A17", "A18", "A19", "A20", "A30", "A31", "A32", "A33", "A34"],
       "layer": "native_adapter",
       "status": "blocked",
-      "procedure_state": "missing",
-      "references": [{ "kind": "issue", "number": 29 }],
-      "commands": [],
-      "working_directory": null,
-      "inputs": [
-        { "name": "Committed #29 candidate and its exact focused commands", "state": "missing" },
-        { "name": "Pinned fixture, runtime, adapter, approved source and destination IDs", "state": "needed" },
-        { "name": "Native before/after, parser, rollback, restore and fault receipts", "state": "needed" }
+      "procedure_state": "partial",
+      "references": [
+        { "kind": "issue", "number": 29 },
+        { "kind": "external_commit", "revision": "9d192f13fd2928e37a9b925e9c87be37bea15d8e", "path": "docs/capabilities/seeded-brass-key-relocation.md" }
       ],
-      "gap": "The implementation is underway. Its committed test procedure and evidence have not been admitted to this inventory."
+      "commands": [
+        "node --disable-warning=ExperimentalWarning --test --test-name-pattern '^#29|^authenticated native object inspection' tests/fixture-mcp.test.ts tests/native-relocation.test.ts",
+        "npm run build", "npm run typecheck", "npm run lint", "npm run test:schema"
+      ],
+      "working_directory": "engine",
+      "inputs": [
+        { "name": "Initial #29 focused candidate 9d192f13fd2928e37a9b925e9c87be37bea15d8e and its commands", "state": "available" },
+        { "name": "Final integrated #29/#30 candidate and exact independent review", "state": "missing" },
+        { "name": "Pinned fixture, runtime, adapter, approved source and destination IDs", "state": "needed" },
+        { "name": "Native before/after, parser, rollback, restore and fault receipts for the final candidate", "state": "needed" }
+      ],
+      "gap": "The draft #29 candidate records four focused passes, a compiled smoke, and 15 hosted checks. Independent review and the final composed candidate remain pending."
     },
     {
       "id": "hardening-and-resource-controls",
@@ -46,8 +53,15 @@
       "layer": "fault_concurrency",
       "status": "blocked",
       "procedure_state": "partial",
-      "references": [{ "kind": "external_commit", "revision": "2800d726144a57945f3f078b13730181431ccb8e", "path": "docs/security/threat-model.md" }],
-      "commands": ["node --test tests/security-auth.test.ts", "node --test --test-name-pattern 'policy planning stops|one monotonic turn deadline|A21 offer cascades|world publication faults' tests/world.test.ts"],
+      "references": [
+        { "kind": "external_commit", "revision": "2800d726144a57945f3f078b13730181431ccb8e", "path": "docs/security/threat-model.md" },
+        { "kind": "local", "path": "docs/evidence/acceptance-native-edit-intake-2026-12-05.md" }
+      ],
+      "commands": [
+        "node --test tests/security-auth.test.ts",
+        "node --test --test-name-pattern 'policy planning stops|one monotonic turn deadline|A21 offer cascades|world publication faults' tests/world.test.ts",
+        "node --test --test-concurrency=1 tests/security-native-recovery.test.ts tests/native-adapter.test.ts tests/native-inspector.test.ts"
+      ],
       "working_directory": "engine",
       "inputs": [
         { "name": "Integrated #29 and #30 candidate revision", "state": "missing" },
@@ -55,7 +69,7 @@
         { "name": "Disposition of the earlier unstable native setup failure with unverified cause", "state": "missing" },
         { "name": "Failure, retry and privacy results with exact configuration", "state": "needed" }
       ],
-      "gap": "The draft records selected executable checks. Its own report leaves several resource and isolation controls and the #29 integration for final qualification."
+      "gap": "Selected commands belong to the #30 source revisions recorded in the intake. Resource isolation, the earlier unstable setup failure, and final #29 integration remain to be qualified."
     },
     {
       "id": "package-and-install",

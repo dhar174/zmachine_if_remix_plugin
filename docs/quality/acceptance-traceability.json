@@ -465,6 +465,31 @@
           "limitations": [
             "The scripted test uses synthetic data and test authentication. The saved-checkpoint policy digest is recorded on its execution."
           ]
+        },
+        {
+          "evidence_id": "A07-issue29-initial-native-candidate",
+          "layer": "native_adapter",
+          "disposition": "partial",
+          "tested_revision": "9d192f13fd2928e37a9b925e9c87be37bea15d8e",
+          "artifact_revision": null,
+          "artifact": "docs/evidence/acceptance-native-edit-intake-2026-12-05.md#initial-native-relocation-candidate",
+          "source_artifact": "https://github.com/dhar174/zmachine_if_remix_plugin/blob/9d192f13fd2928e37a9b925e9c87be37bea15d8e/docs/capabilities/seeded-brass-key-relocation.md",
+          "source_artifact_revision": "9d192f13fd2928e37a9b925e9c87be37bea15d8e",
+          "procedure": "From engine run node --disable-warning=ExperimentalWarning --test --test-name-pattern '^#29|^authenticated native object inspection' tests/fixture-mcp.test.ts tests/native-relocation.test.ts.",
+          "fixture_sha256": "96c80b804d4400ed1cf4f9e383727c4d7a0f2925e1eac4e6bbe15bd455190c2b",
+          "policy_sha256": null,
+          "runtime_revision": "6ac63e6b61144d4353a168df16c4ad5c22526f88",
+          "adapter_revision": "ea26fcf8ab5b8b423aab07cc0199ad64aecd34c92db928999a2bb32c8d40c397",
+          "model": null,
+          "skill_release": null,
+          "execution_ids": [
+            "issue29-initial-native-candidate"
+          ],
+          "result": "The relocation test rejected an ineligible vault destination and a protected native holder while preserving the combined image.",
+          "limitations": [
+            "The case covers the single seeded key relocation and tested protections.",
+            "Independent review and final composed-candidate qualification remain pending."
+          ]
         }
       ],
       "fixture_sha256": null,
@@ -739,6 +764,31 @@
             "The result covers the seeded fixture command mapping.",
             "The exact policy digest was not captured for this intake."
           ]
+        },
+        {
+          "evidence_id": "A13-issue29-initial-native-candidate",
+          "layer": "native_adapter",
+          "disposition": "partial",
+          "tested_revision": "9d192f13fd2928e37a9b925e9c87be37bea15d8e",
+          "artifact_revision": null,
+          "artifact": "docs/evidence/acceptance-native-edit-intake-2026-12-05.md#initial-native-relocation-candidate",
+          "source_artifact": "https://github.com/dhar174/zmachine_if_remix_plugin/blob/9d192f13fd2928e37a9b925e9c87be37bea15d8e/docs/capabilities/seeded-brass-key-relocation.md",
+          "source_artifact_revision": "9d192f13fd2928e37a9b925e9c87be37bea15d8e",
+          "procedure": "From engine run node --disable-warning=ExperimentalWarning --test --test-name-pattern '^#29|^authenticated native object inspection' tests/fixture-mcp.test.ts tests/native-relocation.test.ts.",
+          "fixture_sha256": "96c80b804d4400ed1cf4f9e383727c4d7a0f2925e1eac4e6bbe15bd455190c2b",
+          "policy_sha256": null,
+          "runtime_revision": "6ac63e6b61144d4353a168df16c4ad5c22526f88",
+          "adapter_revision": "ea26fcf8ab5b8b423aab07cc0199ad64aecd34c92db928999a2bb32c8d40c397",
+          "model": null,
+          "skill_release": null,
+          "execution_ids": [
+            "issue29-initial-native-candidate"
+          ],
+          "result": "After relocation, the original parser's inventory omitted the key, taking it from the floor succeeded, and the restored game continued through the vault gate.",
+          "limitations": [
+            "The observation applies to the seeded fixture and original line prompt.",
+            "Independent review and final composed-candidate qualification remain pending."
+          ]
         }
       ],
       "fixture_sha256": null,
@@ -896,6 +946,29 @@
             "Issue #30 remains open and final qualification includes issue #29."
           ],
           "source_artifact_revision": "2800d726144a57945f3f078b13730181431ccb8e"
+        },
+        {
+          "evidence_id": "A15-issue30-native-cancellation-local",
+          "layer": "native_adapter",
+          "disposition": "partial",
+          "tested_revision": "c2ea10c82299a3c7dd0f1fbe52edbbc6e95d5539",
+          "artifact_revision": null,
+          "artifact": "docs/evidence/acceptance-native-edit-intake-2026-12-05.md#native-cancellation-follow-up",
+          "procedure": "From engine run node --test --test-concurrency=1 tests/security-native-recovery.test.ts tests/native-adapter.test.ts tests/native-inspector.test.ts.",
+          "fixture_sha256": "96c80b804d4400ed1cf4f9e383727c4d7a0f2925e1eac4e6bbe15bd455190c2b",
+          "policy_sha256": null,
+          "runtime_revision": null,
+          "adapter_revision": null,
+          "model": null,
+          "skill_release": null,
+          "execution_ids": [
+            "issue30-native-cancellation-local"
+          ],
+          "result": "Cancellation before and during native recreation preserved the image and returned the observed Node process-handle count to its prior range; a fresh recreation succeeded.",
+          "limitations": [
+            "The source report was a local Git object at intake.",
+            "The result does not establish filesystem, network or total-process memory isolation."
+          ]
         }
       ],
       "fixture_sha256": null,
@@ -1028,6 +1101,31 @@
             "The policy-permitted native-edit case remains to be tested under #29.",
             "Direct and MCP runs use scripted test authentication."
           ]
+        },
+        {
+          "evidence_id": "A17-issue29-initial-native-candidate",
+          "layer": "native_adapter",
+          "disposition": "partial",
+          "tested_revision": "9d192f13fd2928e37a9b925e9c87be37bea15d8e",
+          "artifact_revision": null,
+          "artifact": "docs/evidence/acceptance-native-edit-intake-2026-12-05.md#initial-native-relocation-candidate",
+          "source_artifact": "https://github.com/dhar174/zmachine_if_remix_plugin/blob/9d192f13fd2928e37a9b925e9c87be37bea15d8e/docs/capabilities/seeded-brass-key-relocation.md",
+          "source_artifact_revision": "9d192f13fd2928e37a9b925e9c87be37bea15d8e",
+          "procedure": "From engine run node --disable-warning=ExperimentalWarning --test --test-name-pattern '^#29|^authenticated native object inspection' tests/fixture-mcp.test.ts tests/native-relocation.test.ts.",
+          "fixture_sha256": "96c80b804d4400ed1cf4f9e383727c4d7a0f2925e1eac4e6bbe15bd455190c2b",
+          "policy_sha256": null,
+          "runtime_revision": "6ac63e6b61144d4353a168df16c4ad5c22526f88",
+          "adapter_revision": "ea26fcf8ab5b8b423aab07cc0199ad64aecd34c92db928999a2bb32c8d40c397",
+          "model": null,
+          "skill_release": null,
+          "execution_ids": [
+            "issue29-initial-native-candidate"
+          ],
+          "result": "Wrong native builds, unsupported item and destination IDs, and character input were refused.",
+          "limitations": [
+            "The accepted capability covers one exact relocation only.",
+            "Independent review and final composed-candidate qualification remain pending."
+          ]
         }
       ],
       "fixture_sha256": null,
@@ -1116,6 +1214,31 @@
           "limitations": [
             "This is exact-fixture inspector evidence; broader story compatibility is unverified.",
             "Direct and MCP runs use scripted test authentication."
+          ]
+        },
+        {
+          "evidence_id": "A18-issue29-initial-native-candidate",
+          "layer": "native_adapter",
+          "disposition": "partial",
+          "tested_revision": "9d192f13fd2928e37a9b925e9c87be37bea15d8e",
+          "artifact_revision": null,
+          "artifact": "docs/evidence/acceptance-native-edit-intake-2026-12-05.md#initial-native-relocation-candidate",
+          "source_artifact": "https://github.com/dhar174/zmachine_if_remix_plugin/blob/9d192f13fd2928e37a9b925e9c87be37bea15d8e/docs/capabilities/seeded-brass-key-relocation.md",
+          "source_artifact_revision": "9d192f13fd2928e37a9b925e9c87be37bea15d8e",
+          "procedure": "From engine run node --disable-warning=ExperimentalWarning --test --test-name-pattern '^#29|^authenticated native object inspection' tests/fixture-mcp.test.ts tests/native-relocation.test.ts.",
+          "fixture_sha256": "96c80b804d4400ed1cf4f9e383727c4d7a0f2925e1eac4e6bbe15bd455190c2b",
+          "policy_sha256": null,
+          "runtime_revision": "6ac63e6b61144d4353a168df16c4ad5c22526f88",
+          "adapter_revision": "ea26fcf8ab5b8b423aab07cc0199ad64aecd34c92db928999a2bb32c8d40c397",
+          "model": null,
+          "skill_release": null,
+          "execution_ids": [
+            "issue29-initial-native-candidate"
+          ],
+          "result": "A story-qualified key ID containing a different story digest was refused.",
+          "limitations": [
+            "The separate inspector evidence covers the same-release and serial fixture variation.",
+            "Independent review and final composed-candidate qualification remain pending."
           ]
         }
       ],
@@ -1206,6 +1329,31 @@
           "limitations": [
             "Native mutation and the packaged candidate require separate qualification.",
             "Direct and MCP runs use scripted test authentication."
+          ]
+        },
+        {
+          "evidence_id": "A19-issue29-initial-native-candidate",
+          "layer": "native_adapter",
+          "disposition": "partial",
+          "tested_revision": "9d192f13fd2928e37a9b925e9c87be37bea15d8e",
+          "artifact_revision": null,
+          "artifact": "docs/evidence/acceptance-native-edit-intake-2026-12-05.md#initial-native-relocation-candidate",
+          "source_artifact": "https://github.com/dhar174/zmachine_if_remix_plugin/blob/9d192f13fd2928e37a9b925e9c87be37bea15d8e/docs/capabilities/seeded-brass-key-relocation.md",
+          "source_artifact_revision": "9d192f13fd2928e37a9b925e9c87be37bea15d8e",
+          "procedure": "From engine run node --disable-warning=ExperimentalWarning --test --test-name-pattern '^#29|^authenticated native object inspection' tests/fixture-mcp.test.ts tests/native-relocation.test.ts.",
+          "fixture_sha256": "96c80b804d4400ed1cf4f9e383727c4d7a0f2925e1eac4e6bbe15bd455190c2b",
+          "policy_sha256": null,
+          "runtime_revision": "6ac63e6b61144d4353a168df16c4ad5c22526f88",
+          "adapter_revision": "ea26fcf8ab5b8b423aab07cc0199ad64aecd34c92db928999a2bb32c8d40c397",
+          "model": null,
+          "skill_release": null,
+          "execution_ids": [
+            "issue29-initial-native-candidate"
+          ],
+          "result": "The action required story-qualified IDs for the exact key and floor and rejected other targets.",
+          "limitations": [
+            "This mutation test does not choose between the two same-name gallery tokens.",
+            "Independent review and final composed-candidate qualification remain pending."
           ]
         }
       ],
@@ -1673,6 +1821,31 @@
             "The test uses a synthetic executor.",
             "The exact policy digest was not captured for this intake."
           ]
+        },
+        {
+          "evidence_id": "A25-issue29-initial-native-candidate",
+          "layer": "native_adapter",
+          "disposition": "partial",
+          "tested_revision": "9d192f13fd2928e37a9b925e9c87be37bea15d8e",
+          "artifact_revision": null,
+          "artifact": "docs/evidence/acceptance-native-edit-intake-2026-12-05.md#initial-native-relocation-candidate",
+          "source_artifact": "https://github.com/dhar174/zmachine_if_remix_plugin/blob/9d192f13fd2928e37a9b925e9c87be37bea15d8e/docs/capabilities/seeded-brass-key-relocation.md",
+          "source_artifact_revision": "9d192f13fd2928e37a9b925e9c87be37bea15d8e",
+          "procedure": "From engine run node --disable-warning=ExperimentalWarning --test --test-name-pattern '^#29|^authenticated native object inspection' tests/fixture-mcp.test.ts tests/native-relocation.test.ts.",
+          "fixture_sha256": "96c80b804d4400ed1cf4f9e383727c4d7a0f2925e1eac4e6bbe15bd455190c2b",
+          "policy_sha256": null,
+          "runtime_revision": "6ac63e6b61144d4353a168df16c4ad5c22526f88",
+          "adapter_revision": "ea26fcf8ab5b8b423aab07cc0199ad64aecd34c92db928999a2bb32c8d40c397",
+          "model": null,
+          "skill_release": null,
+          "execution_ids": [
+            "issue29-initial-native-candidate"
+          ],
+          "result": "Concurrent exact retries after a lost response recovered the same durable relocation result and advanced the active revision once.",
+          "limitations": [
+            "The tested requests use the fixture's authenticated MCP route.",
+            "Independent review and final composed-candidate qualification remain pending."
+          ]
         }
       ],
       "fixture_sha256": null,
@@ -2006,6 +2179,31 @@
             "Issue #30 remains open and final qualification includes issue #29."
           ],
           "source_artifact_revision": "2800d726144a57945f3f078b13730181431ccb8e"
+        },
+        {
+          "evidence_id": "A30-issue29-initial-native-candidate",
+          "layer": "native_adapter",
+          "disposition": "partial",
+          "tested_revision": "9d192f13fd2928e37a9b925e9c87be37bea15d8e",
+          "artifact_revision": null,
+          "artifact": "docs/evidence/acceptance-native-edit-intake-2026-12-05.md#initial-native-relocation-candidate",
+          "source_artifact": "https://github.com/dhar174/zmachine_if_remix_plugin/blob/9d192f13fd2928e37a9b925e9c87be37bea15d8e/docs/capabilities/seeded-brass-key-relocation.md",
+          "source_artifact_revision": "9d192f13fd2928e37a9b925e9c87be37bea15d8e",
+          "procedure": "From engine run node --disable-warning=ExperimentalWarning --test --test-name-pattern '^#29|^authenticated native object inspection' tests/fixture-mcp.test.ts tests/native-relocation.test.ts.",
+          "fixture_sha256": "96c80b804d4400ed1cf4f9e383727c4d7a0f2925e1eac4e6bbe15bd455190c2b",
+          "policy_sha256": null,
+          "runtime_revision": "6ac63e6b61144d4353a168df16c4ad5c22526f88",
+          "adapter_revision": "ea26fcf8ab5b8b423aab07cc0199ad64aecd34c92db928999a2bb32c8d40c397",
+          "model": null,
+          "skill_release": null,
+          "execution_ids": [
+            "issue29-initial-native-candidate"
+          ],
+          "result": "Failures after checkpoint staging and before SQLite commit preserved the previous combined image and policy.",
+          "limitations": [
+            "The tested faults cover the stated publication boundaries.",
+            "Independent review and final composed-candidate qualification remain pending."
+          ]
         }
       ],
       "fixture_sha256": null,
@@ -2101,6 +2299,31 @@
           "limitations": [
             "Only the supported fixture checkpoint boundaries were exercised.",
             "The exact policy digest was not captured for this intake."
+          ]
+        },
+        {
+          "evidence_id": "A31-issue29-initial-native-candidate",
+          "layer": "native_adapter",
+          "disposition": "partial",
+          "tested_revision": "9d192f13fd2928e37a9b925e9c87be37bea15d8e",
+          "artifact_revision": null,
+          "artifact": "docs/evidence/acceptance-native-edit-intake-2026-12-05.md#initial-native-relocation-candidate",
+          "source_artifact": "https://github.com/dhar174/zmachine_if_remix_plugin/blob/9d192f13fd2928e37a9b925e9c87be37bea15d8e/docs/capabilities/seeded-brass-key-relocation.md",
+          "source_artifact_revision": "9d192f13fd2928e37a9b925e9c87be37bea15d8e",
+          "procedure": "From engine run node --disable-warning=ExperimentalWarning --test --test-name-pattern '^#29|^authenticated native object inspection' tests/fixture-mcp.test.ts tests/native-relocation.test.ts.",
+          "fixture_sha256": "96c80b804d4400ed1cf4f9e383727c4d7a0f2925e1eac4e6bbe15bd455190c2b",
+          "policy_sha256": null,
+          "runtime_revision": "6ac63e6b61144d4353a168df16c4ad5c22526f88",
+          "adapter_revision": "ea26fcf8ab5b8b423aab07cc0199ad64aecd34c92db928999a2bb32c8d40c397",
+          "model": null,
+          "skill_release": null,
+          "execution_ids": [
+            "issue29-initial-native-candidate"
+          ],
+          "result": "A combined save imported the relocated key and clocks, and restoration recovered the previous native image and policy.",
+          "limitations": [
+            "This relocation scenario uses a native line prompt; character-prompt restore has separate evidence.",
+            "Independent review and final composed-candidate qualification remain pending."
           ]
         }
       ],
@@ -2235,6 +2458,31 @@
             "The check covers scripted browser and service authority.",
             "The exact policy digest was not captured for this intake."
           ]
+        },
+        {
+          "evidence_id": "A33-issue29-initial-native-candidate",
+          "layer": "native_adapter",
+          "disposition": "partial",
+          "tested_revision": "9d192f13fd2928e37a9b925e9c87be37bea15d8e",
+          "artifact_revision": null,
+          "artifact": "docs/evidence/acceptance-native-edit-intake-2026-12-05.md#initial-native-relocation-candidate",
+          "source_artifact": "https://github.com/dhar174/zmachine_if_remix_plugin/blob/9d192f13fd2928e37a9b925e9c87be37bea15d8e/docs/capabilities/seeded-brass-key-relocation.md",
+          "source_artifact_revision": "9d192f13fd2928e37a9b925e9c87be37bea15d8e",
+          "procedure": "From engine run node --disable-warning=ExperimentalWarning --test --test-name-pattern '^#29|^authenticated native object inspection' tests/fixture-mcp.test.ts tests/native-relocation.test.ts.",
+          "fixture_sha256": "96c80b804d4400ed1cf4f9e383727c4d7a0f2925e1eac4e6bbe15bd455190c2b",
+          "policy_sha256": null,
+          "runtime_revision": "6ac63e6b61144d4353a168df16c4ad5c22526f88",
+          "adapter_revision": "ea26fcf8ab5b8b423aab07cc0199ad64aecd34c92db928999a2bb32c8d40c397",
+          "model": null,
+          "skill_release": null,
+          "execution_ids": [
+            "issue29-initial-native-candidate"
+          ],
+          "result": "Restoring the earlier combined save caused a previously approved candidate to return STALE_REVISION.",
+          "limitations": [
+            "The tested stale candidate was prepared before the restore.",
+            "Independent review and final composed-candidate qualification remain pending."
+          ]
         }
       ],
       "fixture_sha256": null,
@@ -2325,6 +2573,31 @@
             "Issue #30 remains open and final qualification includes issue #29."
           ],
           "source_artifact_revision": "2800d726144a57945f3f078b13730181431ccb8e"
+        },
+        {
+          "evidence_id": "A34-issue29-initial-native-candidate",
+          "layer": "native_adapter",
+          "disposition": "partial",
+          "tested_revision": "9d192f13fd2928e37a9b925e9c87be37bea15d8e",
+          "artifact_revision": null,
+          "artifact": "docs/evidence/acceptance-native-edit-intake-2026-12-05.md#initial-native-relocation-candidate",
+          "source_artifact": "https://github.com/dhar174/zmachine_if_remix_plugin/blob/9d192f13fd2928e37a9b925e9c87be37bea15d8e/docs/capabilities/seeded-brass-key-relocation.md",
+          "source_artifact_revision": "9d192f13fd2928e37a9b925e9c87be37bea15d8e",
+          "procedure": "From engine run node --disable-warning=ExperimentalWarning --test --test-name-pattern '^#29|^authenticated native object inspection' tests/fixture-mcp.test.ts tests/native-relocation.test.ts.",
+          "fixture_sha256": "96c80b804d4400ed1cf4f9e383727c4d7a0f2925e1eac4e6bbe15bd455190c2b",
+          "policy_sha256": null,
+          "runtime_revision": "6ac63e6b61144d4353a168df16c4ad5c22526f88",
+          "adapter_revision": "ea26fcf8ab5b8b423aab07cc0199ad64aecd34c92db928999a2bb32c8d40c397",
+          "model": null,
+          "skill_release": null,
+          "execution_ids": [
+            "issue29-initial-native-candidate"
+          ],
+          "result": "A signed portable archive with a contradictory recorded holder was rejected during decode.",
+          "limitations": [
+            "No import of that rejected archive was attempted.",
+            "Independent review and final composed-candidate qualification remain pending."
+          ]
         }
       ],
       "fixture_sha256": null,
@@ -3547,6 +3820,46 @@
       },
       "direct_tests_passed": 5,
       "authenticated_mcp_tests_passed": 1
+    },
+    {
+      "id": "issue29-initial-native-candidate",
+      "tested_revision": "9d192f13fd2928e37a9b925e9c87be37bea15d8e",
+      "disposition": "passed",
+      "fixture_sha256": "96c80b804d4400ed1cf4f9e383727c4d7a0f2925e1eac4e6bbe15bd455190c2b",
+      "policy_sha256": null,
+      "runtime_revision": "6ac63e6b61144d4353a168df16c4ad5c22526f88",
+      "adapter_revision": "ea26fcf8ab5b8b423aab07cc0199ad64aecd34c92db928999a2bb32c8d40c397",
+      "model": null,
+      "skill_release": null,
+      "environment": {
+        "os": "Windows",
+        "node": "24.13.0"
+      },
+      "focused_tests_passed": 4,
+      "schema_tests_passed": 9,
+      "build": "passed",
+      "typecheck": "passed",
+      "lint": "passed",
+      "compiled_smoke": "passed",
+      "compiled_adapter_sha256": "d9d0fccdeb3a9f8cf03a286cd13627c2937ef692429c09f508349d920f72c1f7"
+    },
+    {
+      "id": "issue30-native-cancellation-local",
+      "tested_revision": "c2ea10c82299a3c7dd0f1fbe52edbbc6e95d5539",
+      "disposition": "passed",
+      "fixture_sha256": "96c80b804d4400ed1cf4f9e383727c4d7a0f2925e1eac4e6bbe15bd455190c2b",
+      "policy_sha256": null,
+      "runtime_revision": null,
+      "adapter_revision": null,
+      "model": null,
+      "skill_release": null,
+      "environment": {
+        "os": "Windows",
+        "node": "24.13.0"
+      },
+      "focused_tests_passed": 7,
+      "source_report_revision": "d93761b71cf0a94fd2c30e5f290b5ab8431397b5",
+      "source_report_published": false
     }
   ],
   "issue27": {
@@ -3600,6 +3913,32 @@
       "tested_revision": "6a50cc8ce9011a5aea8e16fa8e3b8db193474b25",
       "disposition": "passed",
       "test": "combined restore process death at before_checkpoint (native-z5)"
+    },
+    "local_cancellation_followup": {
+      "tested_revision": "c2ea10c82299a3c7dd0f1fbe52edbbc6e95d5539",
+      "artifact_revision": "d93761b71cf0a94fd2c30e5f290b5ab8431397b5",
+      "artifact_path": "docs/security/threat-model.md",
+      "published_at_intake": false,
+      "disposition": "passed",
+      "focused_tests_passed": 7,
+      "limitations": [
+        "Observed process handles and fixture paths only",
+        "Final #29/#30 composition remains untested"
+      ]
+    }
+  },
+  "issue29": {
+    "draft_head": "9d192f13fd2928e37a9b925e9c87be37bea15d8e",
+    "source_artifact": "https://github.com/dhar174/zmachine_if_remix_plugin/blob/9d192f13fd2928e37a9b925e9c87be37bea15d8e/docs/capabilities/seeded-brass-key-relocation.md",
+    "disposition": "open draft",
+    "limitations": [
+      "Independent review and final composed-candidate qualification pending",
+      "Fixture-specific original line prompt and brass-key relocation only"
+    ],
+    "hosted_checks": {
+      "head": "9d192f13fd2928e37a9b925e9c87be37bea15d8e",
+      "passed": 15,
+      "total": 15
     }
   }
 }
