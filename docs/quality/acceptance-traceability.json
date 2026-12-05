@@ -2249,6 +2249,28 @@
             "The replay was local to the fixture package and test identity provider.",
             "This preliminary package is not a selected or qualified release candidate."
           ]
+        },
+        {
+          "evidence_id": "A25-issue101-confined-native-retry",
+          "layer": "fault_concurrency",
+          "disposition": "partial",
+          "tested_revision": "0a8d28734b133fd683c789532b565c2fe904dd0c",
+          "artifact_revision": null,
+          "fixture_sha256": "96c80b804d4400ed1cf4f9e383727c4d7a0f2925e1eac4e6bbe15bd455190c2b",
+          "policy_sha256": null,
+          "runtime_revision": null,
+          "adapter_revision": "dcd0848a105798679f43c542a8402ea4df28cd1b7ced4aea843f2251430b4e49",
+          "model": null,
+          "skill_release": null,
+          "artifact": "docs/evidence/acceptance-report.md#confined-native-worker-retry",
+          "procedure": "Run the confined native-worker retry command with the verified licensed archive and documented local Linux container settings.",
+          "execution_ids": [
+            "issue101-confined-native-retry"
+          ],
+          "result": "Retry after a resource-killed worker published exactly one checkpoint and one receipt. Reopening the SQLite coordinator and repeating the same commit returned the same durable receipt.",
+          "limitations": [
+            "Fault injection used a synthetic CPU workload in one test-only worker launch. Production supervisor integration remains open."
+          ]
         }
       ],
       "fixture_sha256": null,
@@ -2425,6 +2447,28 @@
             "Issue #30 remains open and final qualification includes issue #29."
           ],
           "source_artifact_revision": "2800d726144a57945f3f078b13730181431ccb8e"
+        },
+        {
+          "evidence_id": "A28-issue101-confined-native-retry",
+          "layer": "fault_concurrency",
+          "disposition": "partial",
+          "tested_revision": "0a8d28734b133fd683c789532b565c2fe904dd0c",
+          "artifact_revision": null,
+          "fixture_sha256": "96c80b804d4400ed1cf4f9e383727c4d7a0f2925e1eac4e6bbe15bd455190c2b",
+          "policy_sha256": null,
+          "runtime_revision": null,
+          "adapter_revision": "dcd0848a105798679f43c542a8402ea4df28cd1b7ced4aea843f2251430b4e49",
+          "model": null,
+          "skill_release": null,
+          "artifact": "docs/evidence/acceptance-report.md#confined-native-worker-retry",
+          "procedure": "Run the confined native-worker retry command with the verified licensed archive and documented local Linux container settings.",
+          "execution_ids": [
+            "issue101-confined-native-retry"
+          ],
+          "result": "A worker killed by the operating-system CPU limit returned ABORTED with same_request. The published head, checkpoint digests, claims, request receipts, and event count stayed unchanged through coordinator reopen.",
+          "limitations": [
+            "Fault injection used a synthetic CPU workload in one test-only worker launch. Production supervisor integration remains open."
+          ]
         }
       ],
       "fixture_sha256": null,
@@ -5139,6 +5183,30 @@
       "tool_calls": 0,
       "tool_controls_visible": 8,
       "source_report": "https://github.com/dhar174/zmachine_if_remix_plugin/blob/e655fd400a30a1e0ea7b1932a3249e172f63ada8/docs/evidence/release-readiness.md#december-5-licensed-package-discovery"
+    },
+    {
+      "id": "issue101-confined-native-retry",
+      "disposition": "passed",
+      "tested_revision": "0a8d28734b133fd683c789532b565c2fe904dd0c",
+      "artifact_revision": null,
+      "fixture_sha256": "96c80b804d4400ed1cf4f9e383727c4d7a0f2925e1eac4e6bbe15bd455190c2b",
+      "policy_sha256": null,
+      "runtime_revision": null,
+      "adapter_revision": "dcd0848a105798679f43c542a8402ea4df28cd1b7ced4aea843f2251430b4e49",
+      "model": null,
+      "skill_release": null,
+      "environment": {
+        "os": "Linux amd64",
+        "node": "24.23.0",
+        "docker_engine": "29.8.0",
+        "container_image": "sha256:6bf06de8117fff9f34ff54aa84eac04906fef1af102cf31f1f685697afca887d"
+      },
+      "service_archive_sha256": "ed84120f58bf0d79c8f3d234f458cb89c0a2fa967f895f7e021e4ab3e2d3abdd",
+      "coordinator_reopened_before_retry": true,
+      "coordinator_reopened_before_replay": true,
+      "published_on_retry": 1,
+      "unpublished_checkpoints": 0,
+      "source_report": "docs/evidence/acceptance-report.md#confined-native-worker-retry"
     }
   ],
   "issue27": {

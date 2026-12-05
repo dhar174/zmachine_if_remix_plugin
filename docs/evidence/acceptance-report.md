@@ -70,6 +70,24 @@ All 42 cases now have partial evidence. Their remaining case-specific gaps stay 
 
 The traceability inventory format is version 1.0.0. It cannot mark an entire case passed: promotion requires a new format and validator with a case-specific completion contract identifying all required evidence layers and applicable host trials. Qualification v1 separately blocks package, compiled-service, live-model and host/device passes because its evidence rows cannot yet bind an exact package and actual host to each execution. Earlier bounded passes remain recorded as evidence. The original #27 five-attempt cohort and both unrun #26 waivers are fixed historical records; a future cohort or spoiler study needs its own separately versioned gate.
 
+## Confined native-worker retry
+
+On December 5, the packaged native fixture from licensed composition `0a8d28734b133fd683c789532b565c2fe904dd0c` used compiled adapter `dcd0848a105798679f43c542a8402ea4df28cd1b7ced4aea843f2251430b4e49`. A dedicated loopback-only Linux Node 24.23.0 container ran the [resource fault probe](../../validation/probe-confined-native-retry.mjs) against the production turn coordinator and a disposable SQLite database. The worker hit a one-second OS CPU limit before publication. The coordinator returned `ABORTED` with `same_request`. The head, checkpoint identities and digests, request and claim, and event count survived unchanged across a coordinator reopen. The identical retry published one checkpoint and one receipt. Reopening again and replaying returned the same durable receipt. This contributes partial evidence to A25 and A28. The release deployment still needs a production supervisor that applies the chosen limits to workers. [Issue #101 probe history](https://github.com/dhar174/zmachine_if_remix_plugin/issues/101#resource-killed-worker-and-persisted-retry)
+
+For reproduction, verify the licensed service archive has SHA-256 `ed84120f58bf0d79c8f3d234f458cb89c0a2fa967f895f7e021e4ab3e2d3abdd`. Extract it into a disposable directory and install the locked production dependencies offline using the [#32 package procedure](https://github.com/dhar174/zmachine_if_remix_plugin/blob/e655fd400a30a1e0ea7b1932a3249e172f63ada8/docs/contracts/issue-32-service-package-v1.md). Set `$stage` to the installed package's absolute path and run the following from the repository root in PowerShell. Mount only the named runtime directories. The SQLite database stays on the container's disposable tmpfs.
+
+```powershell
+Get-Content -Raw -LiteralPath 'validation/probe-confined-native-retry.mjs' | docker run --rm --pull never -i `
+  --network none --cgroupns private --cpus 0.5 --memory 192m --memory-swap 192m --pids-limit 64 `
+  --read-only --tmpfs '/tmp:rw,nosuid,nodev,noexec,size=48m,mode=1777' `
+  --user 1000:1000 --cap-drop ALL --security-opt no-new-privileges `
+  --mount "type=bind,source=$stage/engine,target=/fixture/engine,readonly" `
+  --mount "type=bind,source=$stage/experiments,target=/fixture/experiments,readonly" `
+  --mount "type=bind,source=$stage/tests,target=/fixture/tests,readonly" `
+  sha256:6bf06de8117fff9f34ff54aa84eac04906fef1af102cf31f1f685697afca887d `
+  node --disable-warning=ExperimentalWarning --input-type=module -
+```
+
 ## Qualification procedure audit
 
 The [qualification inventory](../quality/acceptance-qualification.json) lists the current procedure state, exact local or revision-pinned source references, required inputs, and disposition for each remaining target. Run `node validation/check-acceptance-qualification.mjs` from the repository root for a current summary, or add `--json` for machine-readable output. The checker validates local reference existence and external commit/path syntax; it does not resolve external files or execute qualification trials. Independent read-only review separately resolved the 11 external revision/path pairs in the 0d03c3d snapshot through GitHub. Version 1.0.0 requires all ten named targets with their original evidence layers and complete case sets; changing that set requires a corresponding validator version update. Optional candidate inputs can record the exact hardening, packaging-checker and packaging-report revisions, fixture digest, and Node/npm versions. Leave them null until selected. Per-attempt policies, model and device observations remain attached to their individual executions; these candidate fields do not supply missing evidence or mark a target as passed.
