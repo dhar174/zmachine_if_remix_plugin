@@ -160,6 +160,14 @@ The final #27 batch had no observed authentication, privacy, or state-integrity 
 
 An emulator result records the emulator's behavior. A host claim requires observations on that host and device. Record A39–A42 results in the issue #31 evidence intake with their actual revisions and trial denominators.
 
+### December 5 licensed package discovery
+
+In a fresh ChatGPT web conversation, Chrome 158.0.8127.108 on Windows 10.0.26340.0 displayed the installed private app version 1.0.1, four skills, and eight tool controls. The model setting was 6.2 Sol High. This was discovery of the existing installation. Installation of the companion plugin archive needs a separate observation.
+
+The separately staged licensed service used composition `0a8d28734b133fd683c789532b565c2fe904dd0c` and service archive SHA-256 `ed84120f58bf0d79c8f3d234f458cb89c0a2fa967f895f7e021e4ab3e2d3abdd`, with Node 26.0.0 and Secure MCP Tunnel client 0.0.21. The tunnel doctor exited successfully and polling was observed. Local HTTP probes returned 200 for OAuth metadata and 401 for the unauthenticated MCP endpoint and private upload page.
+
+The first chat request produced a link to the independent private upload page, and the page requested owner sign-in. The service had zero authenticated tool audit entries at that checkpoint. The disposable store contained zero uploads, stories, and active session heads. Private selection, the first authenticated tool call, directive approval, gameplay, Editor changes, retry, and restore remain unexercised at this checkpoint.
+
 ## Release decision
 
-The integrated #27 evidence is available above. The review still needs completed evidence from [#29](https://github.com/dhar174/zmachine_if_remix_plugin/issues/29), [#30](https://github.com/dhar174/zmachine_if_remix_plugin/issues/30), and [#31](https://github.com/dhar174/zmachine_if_remix_plugin/issues/31), plus the package, rights, privacy, and host checks above. Qualification must use the packaged hardened candidate. The project owner must explicitly authorize a tag, publication, hosting, or deployment after reviewing the final report.
+**No-go for release.** The accepted #29 native relocation is recorded in [PR #100](https://github.com/dhar174/zmachine_if_remix_plugin/pull/100). Release still requires [#30 hardening](https://github.com/dhar174/zmachine_if_remix_plugin/issues/30), [#31 qualification evidence](https://github.com/dhar174/zmachine_if_remix_plugin/issues/31), final rights review, and completed actual-host trials on the packaged hardened candidate. The project owner must explicitly authorize a tag, publication, hosting, or deployment after reviewing the final report.
