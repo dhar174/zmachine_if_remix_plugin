@@ -76,6 +76,8 @@ Require both commands to exit successfully and the integrity check to print `ok`
 
 For a rollback, stop the current coordinator and preserve its current database separately. Use a copy of the pre-upgrade backup with the matching earlier build and settings. Test the copy before directing a host to it. The private-transfer store uses schema version 4, and older coordinators refuse newer schemas. A prior build cannot be assumed to accept a database already upgraded by a newer one. A portable combined save additionally requires the matching story, owner, transfer key, and supported runtime and adapter identities. [Private transfer compatibility](issue-22-private-transfers.md)
 
+The packaged Windows and Linux trials rejected each other's signed combined saves even with matching owner, story, runtime build, and adapter build. The native checkpoint records the platform, architecture, Node version, and V8 identity as well. Before moving a service, verify a restore in the destination runtime or preserve an environment with the save's producing identity. [Tested import behavior](../evidence/release-readiness.md#signed-combined-save-runtime-boundary)
+
 ## Troubleshooting
 
 | Observation | Response |
