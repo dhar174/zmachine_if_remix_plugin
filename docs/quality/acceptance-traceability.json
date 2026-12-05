@@ -3581,8 +3581,8 @@
           "skill_release": null,
           "artifact_revision": null,
           "artifact": "docs/evidence/acceptance-report.md#separated-worker-release-gaps",
-          "source_artifact": "https://github.com/dhar174/zmachine_if_remix_plugin/blob/79a100381ba109561fe7ec4b2f4d0e313d3e872a/docs/evidence/release-readiness.md#signed-saves-across-windows-node-versions",
-          "source_artifact_revision": "79a100381ba109561fe7ec4b2f4d0e313d3e872a",
+          "source_artifact": "https://github.com/dhar174/zmachine_if_remix_plugin/blob/9624dc31ed0f39e609da58e027c785f6d995ae3e/docs/evidence/release-readiness.md#signed-saves-across-windows-node-versions",
+          "source_artifact_revision": "9624dc31ed0f39e609da58e027c785f6d995ae3e",
           "procedure": "Run the two bidirectional signed combined-save trials on the same Windows x64 machine with the exact integrated package under Node 24.13.0 and 26.0.0. Compare rejected state and compatible continuation on each runtime.",
           "execution_ids": [
             "issue32-windows-node-version-save-boundary"
@@ -5787,7 +5787,10 @@
       "adapter_revision": "dcd0848a105798679f43c542a8402ea4df28cd1b7ced4aea843f2251430b4e49",
       "model": null,
       "skill_release": null,
-      "artifact_revision": "79a100381ba109561fe7ec4b2f4d0e313d3e872a",
+      "artifact_revision": "9624dc31ed0f39e609da58e027c785f6d995ae3e",
+      "repository_driver": "engine/scripts/verify-windows-node-portability.mjs",
+      "checked_in_driver_reproductions": 1,
+      "different_archive_rejected_before_extraction": true,
       "observed_on": "2026-12-05",
       "runtime_build": "d225d898a0c93b7efc020549d16bda391561632c3cc5b06dc62119d498863454",
       "service_archive_sha256": "876bcc47b1fb1aa5d41c9afd2bd160cacefd7cd0f7f8743ea4b7a6eb96f77381",
@@ -5843,7 +5846,7 @@
       ],
       "test_stores_removed": true,
       "synthetic_payloads_retained": false,
-      "source_report": "https://github.com/dhar174/zmachine_if_remix_plugin/blob/79a100381ba109561fe7ec4b2f4d0e313d3e872a/docs/evidence/release-readiness.md#signed-saves-across-windows-node-versions"
+      "source_report": "https://github.com/dhar174/zmachine_if_remix_plugin/blob/9624dc31ed0f39e609da58e027c785f6d995ae3e/docs/evidence/release-readiness.md#signed-saves-across-windows-node-versions"
     },
     {
       "id": "issue32-integrated-signed-save-runtime-boundary",
