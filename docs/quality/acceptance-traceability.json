@@ -2299,6 +2299,30 @@
           ]
         },
         {
+          "evidence_id": "A25-issue101-integrated-concurrent-recovery",
+          "layer": "fault_concurrency",
+          "disposition": "partial",
+          "tested_revision": "a92d59bf4db86c1dbc09da3a4d7500465898dc99",
+          "fixture_sha256": "96c80b804d4400ed1cf4f9e383727c4d7a0f2925e1eac4e6bbe15bd455190c2b",
+          "policy_sha256": null,
+          "runtime_revision": null,
+          "adapter_revision": "dcd0848a105798679f43c542a8402ea4df28cd1b7ced4aea843f2251430b4e49",
+          "model": null,
+          "skill_release": null,
+          "artifact_revision": null,
+          "artifact": "docs/evidence/acceptance-report.md#separated-worker-release-gaps",
+          "source_artifact": "https://github.com/dhar174/zmachine_if_remix_plugin/blob/c89256e0b294582bcbe3cdc55a9299fc66183d82/docs/evidence/issue-101-worker-termination-rehearsal.md#concurrent-recovery-across-two-sessions",
+          "source_artifact_revision": "c89256e0b294582bcbe3cdc55a9299fc66183d82",
+          "procedure": "Run the pinned two-owner fault rehearsal with the integrated service archive and test broker. Verify the healthy commit, the failed session's state, and both exact receipts after SQLite reopen.",
+          "execution_ids": [
+            "issue101-integrated-concurrent-worker-recovery"
+          ],
+          "result": "The same request ID in two independently owned sessions produced separate receipts. One identical retry committed a single native turn after the failed worker, and both exact receipts replayed after reopening SQLite.",
+          "limitations": [
+            "Synthetic fixture sessions using a local test broker and compiled coordinator. The runs produced zero persisted native event rows. Production supervision and actual host qualification remain open."
+          ]
+        },
+        {
           "evidence_id": "A25-issue101-explicit-worker-cancellation",
           "layer": "fault_concurrency",
           "disposition": "partial",
@@ -2543,6 +2567,30 @@
             "Issue #30 remains open and final qualification includes issue #29."
           ],
           "source_artifact_revision": "2800d726144a57945f3f078b13730181431ccb8e"
+        },
+        {
+          "evidence_id": "A28-issue101-integrated-concurrent-recovery",
+          "layer": "fault_concurrency",
+          "disposition": "partial",
+          "tested_revision": "a92d59bf4db86c1dbc09da3a4d7500465898dc99",
+          "fixture_sha256": "96c80b804d4400ed1cf4f9e383727c4d7a0f2925e1eac4e6bbe15bd455190c2b",
+          "policy_sha256": null,
+          "runtime_revision": null,
+          "adapter_revision": "dcd0848a105798679f43c542a8402ea4df28cd1b7ced4aea843f2251430b4e49",
+          "model": null,
+          "skill_release": null,
+          "artifact_revision": null,
+          "artifact": "docs/evidence/acceptance-report.md#separated-worker-release-gaps",
+          "source_artifact": "https://github.com/dhar174/zmachine_if_remix_plugin/blob/c89256e0b294582bcbe3cdc55a9299fc66183d82/docs/evidence/issue-101-worker-termination-rehearsal.md#concurrent-recovery-across-two-sessions",
+          "source_artifact_revision": "c89256e0b294582bcbe3cdc55a9299fc66183d82",
+          "procedure": "Run the pinned two-owner fault rehearsal with the integrated service archive and test broker. Verify the healthy commit, the failed session's state, and both exact receipts after SQLite reopen.",
+          "execution_ids": [
+            "issue101-integrated-concurrent-worker-recovery"
+          ],
+          "result": "The test worker parent exited before sending a child result. Its session's inspected persisted state matched the pre-attempt values after the deadline, and the other session committed while the failed request's claim was active.",
+          "limitations": [
+            "Synthetic fixture sessions using a local test broker and compiled coordinator. The runs produced zero persisted native event rows. Production supervision and actual host qualification remain open."
+          ]
         },
         {
           "evidence_id": "A28-issue101-confined-native-retry",
@@ -5680,6 +5728,59 @@
       "shutdown_store_counts": { "private_uploads": 0, "private_stories": 0, "session_heads": 0, "requests": 0 },
       "cleanup": { "route_closed": true, "files_removed": false, "retained_files": 10 },
       "source_report": "https://github.com/dhar174/zmachine_if_remix_plugin/blob/3b2addba44d2fe14d9d7cabe1277f2eaf3675b26/docs/evidence/release-readiness.md#december-5-licensed-package-discovery"
+    },
+    {
+      "id": "issue101-integrated-concurrent-worker-recovery",
+      "disposition": "passed",
+      "tested_revision": "a92d59bf4db86c1dbc09da3a4d7500465898dc99",
+      "fixture_sha256": "96c80b804d4400ed1cf4f9e383727c4d7a0f2925e1eac4e6bbe15bd455190c2b",
+      "policy_sha256": null,
+      "runtime_revision": null,
+      "adapter_revision": "dcd0848a105798679f43c542a8402ea4df28cd1b7ced4aea843f2251430b4e49",
+      "model": null,
+      "skill_release": null,
+      "artifact_revision": "c89256e0b294582bcbe3cdc55a9299fc66183d82",
+      "observed_on": "2026-12-05",
+      "service_archive_sha256": "876bcc47b1fb1aa5d41c9afd2bd160cacefd7cd0f7f8743ea4b7a6eb96f77381",
+      "local_driver_sha256": "51272a6f768b7078a8776ab585adbe96e46edfba3ca6ec2dc571df96ea6c8978",
+      "environment": {
+        "platform": "linux",
+        "node": "24.23.0",
+        "broker_node": "24.13.0",
+        "docker_engine": "29.8.0",
+        "npm": "11.12.1",
+        "image_base": "sha256:6bf06de8117fff9f34ff54aa84eac04906fef1af102cf31f1f685697afca887d",
+        "containers_per_worker": 1,
+        "cpus_per_container": 1,
+        "memory_mib_per_container": 192
+      },
+      "same_request_id_scoped_by_owner_and_session": true,
+      "healthy_committed_while_fault_claim_active": true,
+      "fault": {
+        "reporting_parent_exit": 86,
+        "typed_child_outcome": null,
+        "status": "ABORTED",
+        "retry_hint": "same_request"
+      },
+      "trials": [
+        {
+          "healthy_commit_ms": 1774,
+          "fault_deadline_ms": 5000,
+          "test_image": "sha256:18917d20f2cd743f525055530fbf863a430a8daa7e0635e9375f17a6e4febe9e"
+        },
+        {
+          "healthy_commit_ms": 1745,
+          "fault_deadline_ms": 5002,
+          "test_image": "sha256:51cbb05a06bb1a48ca9450d1ae860b29acd858037439f9e7fc267421cff843f1"
+        }
+      ],
+      "failed_head_checkpoint_request_and_event_rows_preserved": true,
+      "identical_retry_published_once": true,
+      "both_exact_receipts_replayed_after_sqlite_reopen": true,
+      "worker_launches_each": 9,
+      "max_active_workers": 2,
+      "cleanup_verified": true,
+      "source_report": "https://github.com/dhar174/zmachine_if_remix_plugin/blob/c89256e0b294582bcbe3cdc55a9299fc66183d82/docs/evidence/issue-101-worker-termination-rehearsal.md#concurrent-recovery-across-two-sessions"
     },
     {
       "id": "issue101-separated-worker-explicit-cancellation",
