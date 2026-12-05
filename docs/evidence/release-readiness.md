@@ -32,6 +32,8 @@ node --test engine/scripts/verify-service-stage.test.mjs
 
 The first command requires Git, Node, npm, tar, and package-registry access. It builds in a fresh temporary directory and uses synthetic loopback authentication. It removes the archives, database, configuration, and installed dependencies after the run. Repeat the checks on the final hardened candidate and separately review the resulting service artifact and dependency set.
 
+The [operator runbook](../contracts/issue-32-operator-runbook.md) covers setup, receipts, private-data handling, backup, rollback, and troubleshooting. On Windows Node 24, its SQLite backup and integrity-check commands copied and reread a disposable synthetic database. A second attempt rejected the existing backup and left its hash unchanged. This API check does not establish a fixture-session recovery.
+
 ## Rights and privacy inventory
 
 | Component | Current evidence | Remaining work |
