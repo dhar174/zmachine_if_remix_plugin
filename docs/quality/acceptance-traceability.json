@@ -904,7 +904,7 @@
       "adapter_revision": null,
       "model": null,
       "skill_release": null,
-      "qualification_gap": "The test uses the synthetic executor."
+      "qualification_gap": "Synthetic and seeded-native discarded candidates were checked. The final candidate and other supported native executions require qualification."
     },
     {
       "id": "A16",
@@ -1005,6 +1005,29 @@
             "The source report uses scripted authenticated MCP and direct adapter checks."
           ],
           "source_artifact_revision": "9c4906d2f40ee05015234101c1a908ae0a825fc6"
+        },
+        {
+          "evidence_id": "A17-issue31-inspector-refreshed",
+          "layer": "native_adapter",
+          "disposition": "partial",
+          "tested_revision": "19d42ff673bbdb509cf33d3fbe1a639f754b83a3",
+          "artifact_revision": null,
+          "artifact": "docs/evidence/acceptance-component-intake-2026-12-05.md#inspector-after-main-refresh",
+          "procedure": "From engine run node --disable-warning=ExperimentalWarning --test tests/native-inspector.test.ts and the authenticated native object inspection test in tests/fixture-mcp.test.ts.",
+          "fixture_sha256": "96c80b804d4400ed1cf4f9e383727c4d7a0f2925e1eac4e6bbe15bd455190c2b",
+          "policy_sha256": null,
+          "runtime_revision": "6ac63e6b61144d4353a168df16c4ad5c22526f88",
+          "adapter_revision": "d2db44d991a9baf29069424400c00e606984960db73e51601c4f82c477faf078",
+          "model": null,
+          "skill_release": null,
+          "execution_ids": [
+            "issue31-inspector-refreshed"
+          ],
+          "result": "The registry returned CAPABILITY_MISSING for unsupported native teleport, relocation and personality operations.",
+          "limitations": [
+            "The policy-permitted native-edit case remains to be tested under #29.",
+            "Direct and MCP runs use scripted test authentication."
+          ]
         }
       ],
       "fixture_sha256": null,
@@ -1013,7 +1036,7 @@
       "adapter_revision": null,
       "model": null,
       "skill_release": null,
-      "qualification_gap": "The policy-permitted native-edit condition and issue #28 capability catalog remain to be established. The policy-permitted native-edit scenario remains untested."
+      "qualification_gap": "The policy-permitted native-edit case remains to be tested under #29."
     },
     {
       "id": "A18",
@@ -1071,6 +1094,29 @@
             "The source report uses scripted authenticated MCP and direct adapter checks."
           ],
           "source_artifact_revision": "9c4906d2f40ee05015234101c1a908ae0a825fc6"
+        },
+        {
+          "evidence_id": "A18-issue31-inspector-refreshed",
+          "layer": "native_adapter",
+          "disposition": "partial",
+          "tested_revision": "19d42ff673bbdb509cf33d3fbe1a639f754b83a3",
+          "artifact_revision": null,
+          "artifact": "docs/evidence/acceptance-component-intake-2026-12-05.md#inspector-after-main-refresh",
+          "procedure": "From engine run node --disable-warning=ExperimentalWarning --test tests/native-inspector.test.ts and the authenticated native object inspection test in tests/fixture-mcp.test.ts.",
+          "fixture_sha256": "96c80b804d4400ed1cf4f9e383727c4d7a0f2925e1eac4e6bbe15bd455190c2b",
+          "policy_sha256": null,
+          "runtime_revision": "6ac63e6b61144d4353a168df16c4ad5c22526f88",
+          "adapter_revision": "d2db44d991a9baf29069424400c00e606984960db73e51601c4f82c477faf078",
+          "model": null,
+          "skill_release": null,
+          "execution_ids": [
+            "issue31-inspector-refreshed"
+          ],
+          "result": "A same-release and serial fixture with changed bytes and digest was rejected by the registered inspector.",
+          "limitations": [
+            "This is exact-fixture inspector evidence; broader story compatibility is unverified.",
+            "Direct and MCP runs use scripted test authentication."
+          ]
         }
       ],
       "fixture_sha256": null,
@@ -1079,7 +1125,7 @@
       "adapter_revision": null,
       "model": null,
       "skill_release": null,
-      "qualification_gap": "The #27 scripted bridge rejected a wrong story digest. Same-title replacement behavior and the #28 exact-story catalog remain to be qualified. The result covers the seeded fixture and registered capability."
+      "qualification_gap": "This is exact-fixture inspector evidence; broader story compatibility is unverified."
     },
     {
       "id": "A19",
@@ -1138,6 +1184,29 @@
             "The source report uses scripted authenticated MCP and direct adapter checks."
           ],
           "source_artifact_revision": "9c4906d2f40ee05015234101c1a908ae0a825fc6"
+        },
+        {
+          "evidence_id": "A19-issue31-inspector-refreshed",
+          "layer": "native_adapter",
+          "disposition": "partial",
+          "tested_revision": "19d42ff673bbdb509cf33d3fbe1a639f754b83a3",
+          "artifact_revision": null,
+          "artifact": "docs/evidence/acceptance-component-intake-2026-12-05.md#inspector-after-main-refresh",
+          "procedure": "From engine run node --disable-warning=ExperimentalWarning --test tests/native-inspector.test.ts and the authenticated native object inspection test in tests/fixture-mcp.test.ts.",
+          "fixture_sha256": "96c80b804d4400ed1cf4f9e383727c4d7a0f2925e1eac4e6bbe15bd455190c2b",
+          "policy_sha256": null,
+          "runtime_revision": "6ac63e6b61144d4353a168df16c4ad5c22526f88",
+          "adapter_revision": "d2db44d991a9baf29069424400c00e606984960db73e51601c4f82c477faf078",
+          "model": null,
+          "skill_release": null,
+          "execution_ids": [
+            "issue31-inspector-refreshed"
+          ],
+          "result": "Duplicate display names required clarification and distinct story-scoped IDs selected the intended visible objects.",
+          "limitations": [
+            "Native mutation and the packaged candidate require separate qualification.",
+            "Direct and MCP runs use scripted test authentication."
+          ]
         }
       ],
       "fixture_sha256": null,
@@ -1146,7 +1215,7 @@
       "adapter_revision": null,
       "model": null,
       "skill_release": null,
-      "qualification_gap": "Story-scoped identities and issue #28's inspector remain to be qualified. The test is read-only and does not qualify mutation."
+      "qualification_gap": "Native mutation and the packaged candidate require separate qualification."
     },
     {
       "id": "A20",
@@ -1182,6 +1251,29 @@
             "The source report uses scripted authenticated MCP and direct adapter checks."
           ],
           "source_artifact_revision": "9c4906d2f40ee05015234101c1a908ae0a825fc6"
+        },
+        {
+          "evidence_id": "A20-issue31-inspector-refreshed",
+          "layer": "native_adapter",
+          "disposition": "partial",
+          "tested_revision": "19d42ff673bbdb509cf33d3fbe1a639f754b83a3",
+          "artifact_revision": null,
+          "artifact": "docs/evidence/acceptance-component-intake-2026-12-05.md#inspector-after-main-refresh",
+          "procedure": "From engine run node --disable-warning=ExperimentalWarning --test tests/native-inspector.test.ts and the authenticated native object inspection test in tests/fixture-mcp.test.ts.",
+          "fixture_sha256": "96c80b804d4400ed1cf4f9e383727c4d7a0f2925e1eac4e6bbe15bd455190c2b",
+          "policy_sha256": null,
+          "runtime_revision": "6ac63e6b61144d4353a168df16c4ad5c22526f88",
+          "adapter_revision": "d2db44d991a9baf29069424400c00e606984960db73e51601c4f82c477faf078",
+          "model": null,
+          "skill_release": null,
+          "execution_ids": [
+            "issue31-inspector-refreshed"
+          ],
+          "result": "The registry denied the unsupported native personality capability.",
+          "limitations": [
+            "A conflicting active native NPC dialogue routine remains unexercised.",
+            "Direct and MCP runs use scripted test authentication."
+          ]
         }
       ],
       "fixture_sha256": null,
@@ -1190,7 +1282,7 @@
       "adapter_revision": null,
       "model": null,
       "skill_release": null,
-      "qualification_gap": "The scenario with a conflicting active native NPC dialogue routine remains unexercised."
+      "qualification_gap": "A conflicting active native NPC dialogue routine remains unexercised."
     },
     {
       "id": "A21",
@@ -1426,6 +1518,29 @@
             "The source report uses scripted authenticated MCP and direct adapter checks."
           ],
           "source_artifact_revision": "9c4906d2f40ee05015234101c1a908ae0a825fc6"
+        },
+        {
+          "evidence_id": "A23-issue31-inspector-refreshed",
+          "layer": "native_adapter",
+          "disposition": "partial",
+          "tested_revision": "19d42ff673bbdb509cf33d3fbe1a639f754b83a3",
+          "artifact_revision": null,
+          "artifact": "docs/evidence/acceptance-component-intake-2026-12-05.md#inspector-after-main-refresh",
+          "procedure": "From engine run node --disable-warning=ExperimentalWarning --test tests/native-inspector.test.ts and the authenticated native object inspection test in tests/fixture-mcp.test.ts.",
+          "fixture_sha256": "96c80b804d4400ed1cf4f9e383727c4d7a0f2925e1eac4e6bbe15bd455190c2b",
+          "policy_sha256": null,
+          "runtime_revision": "6ac63e6b61144d4353a168df16c4ad5c22526f88",
+          "adapter_revision": "d2db44d991a9baf29069424400c00e606984960db73e51601c4f82c477faf078",
+          "model": null,
+          "skill_release": null,
+          "execution_ids": [
+            "issue31-inspector-refreshed"
+          ],
+          "result": "Direct and authenticated MCP inspection preserved checkpoint, continuation, clocks and durable rows.",
+          "limitations": [
+            "The continuation fingerprint excludes undo depth, and the final candidate still needs qualification.",
+            "Direct and MCP runs use scripted test authentication."
+          ]
         }
       ],
       "fixture_sha256": null,
@@ -1434,7 +1549,7 @@
       "adapter_revision": null,
       "model": null,
       "skill_release": null,
-      "qualification_gap": "The result covers the seeded fixture projection. Continuation comparison excludes undo depth, and no live-host run was performed."
+      "qualification_gap": "The continuation fingerprint excludes undo depth, and the final candidate still needs qualification."
     },
     {
       "id": "A24",
@@ -1566,7 +1681,7 @@
       "adapter_revision": null,
       "model": null,
       "skill_release": null,
-      "qualification_gap": "This observed replay covers the fixed-panel request, not every concurrent retry condition. Final release and applicable host/device qualification remain open."
+      "qualification_gap": "The seeded live replay and synthetic concurrent duplicate were checked. Retry behavior must be rechecked on the final candidate."
     },
     {
       "id": "A26",
@@ -2218,7 +2333,7 @@
       "adapter_revision": null,
       "model": null,
       "skill_release": null,
-      "qualification_gap": "Native invalid-image handling is covered separately."
+      "qualification_gap": "Synthetic and seeded-native invalid save cases were rejected. Final-candidate and additional input variants remain to be assessed."
     },
     {
       "id": "A35",
@@ -3414,6 +3529,24 @@
           "26"
         ]
       }
+    },
+    {
+      "id": "issue31-inspector-refreshed",
+      "disposition": "passed",
+      "tested_revision": "19d42ff673bbdb509cf33d3fbe1a639f754b83a3",
+      "fixture_sha256": "96c80b804d4400ed1cf4f9e383727c4d7a0f2925e1eac4e6bbe15bd455190c2b",
+      "policy_sha256": null,
+      "runtime_revision": "6ac63e6b61144d4353a168df16c4ad5c22526f88",
+      "adapter_revision": "d2db44d991a9baf29069424400c00e606984960db73e51601c4f82c477faf078",
+      "model": null,
+      "skill_release": null,
+      "inspector_build_sha256": "9b7218587b17a3e5ead249b666eea6744890dc40980927004aa1519028e20875",
+      "environment": {
+        "os": "Windows",
+        "node": "24.13.0"
+      },
+      "direct_tests_passed": 5,
+      "authenticated_mcp_tests_passed": 1
     }
   ],
   "issue27": {

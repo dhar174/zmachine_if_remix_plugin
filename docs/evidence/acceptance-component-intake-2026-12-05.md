@@ -29,3 +29,14 @@ The authored native test rejects a startup rewrite, refuses unsupported native e
 The restore process-death tests compare the current or saved world, policy, native state, clocks, and receipt after reopening SQLite. These are deterministic component results with test authentication. They do not establish the final packaged candidate, broader native compatibility, an actual model's choices, or other host and device support. See [combined restore evidence](g3-combined-restore.md) for the earlier qualification boundary.
 
 The [private transfer report](g3-private-transfers.md) also records a prior ChatGPT web trial at revision `6e8e430af98be8a11547182c763517736e6fd3fb`. Its export/publish and unrelated-tool observations include a test-only tool-response preload. The exact installed release and host backend traces were unavailable. This earlier host evidence is retained separately from the issue #27 batch.
+
+## Inspector after main refresh
+
+The acceptance worktree merged main revision `9c4906d2f40ee05015234101c1a908ae0a825fc6` into local revision `19d42ff673bbdb509cf33d3fbe1a639f754b83a3`. On Windows with Node 24.13.0, the following focused commands passed at that exact local revision. The direct suite reported five passes and the authenticated MCP regression reported one pass.
+
+```powershell
+node --disable-warning=ExperimentalWarning --test tests/native-inspector.test.ts
+node --disable-warning=ExperimentalWarning --test --test-name-pattern '^authenticated native object inspection' tests/fixture-mcp.test.ts
+```
+
+The fixture digest, source runtime and adapter builds matched the values above. The loaded inspector-module SHA-256 was `9b7218587b17a3e5ead249b666eea6744890dc40980927004aa1519028e20875`. The direct and MCP tests cover the merged read-only capability. Native mutation and the conflicting NPC routine remain separate qualification work. [Inspector contract](../capabilities/seeded-fixture-inspector.md)
