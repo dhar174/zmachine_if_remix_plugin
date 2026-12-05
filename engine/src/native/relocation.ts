@@ -1,13 +1,17 @@
 import { z } from "zod";
 import { canonicalDigest } from "../contracts.ts";
 import type { Json } from "../contracts.ts";
-import type { EffectRef } from "../policy/resolver-contracts.ts";
+import { ResolverSnapshot } from "../policy/resolver-contracts.ts";
+import type { EffectRef, EntityProjection } from "../policy/resolver-contracts.ts";
 import { failure, ok } from "../turn/contracts.ts";
 import type { TurnImage } from "../turn/contracts.ts";
-import { checkpointView, entityId, nativeIdentity, nativePayload, nativeStory, objects, validateCheckpoint } from "./checkpoint.ts";
+import { checkpointView, entityId, nativeIdentity, nativePayload, nativeStory, objects, storyBytes, validateCheckpoint } from "./checkpoint.ts";
+import { relocationCapability } from "./relocation-contract.ts";
 import type { NativeRelocation } from "./relocation-contract.ts";
 
 const { key, player, chamber, door } = objects;
+const umemChunk = Buffer.from("UMem");
+let pinnedObjectTable: number | undefined;
 const objectId = (number: number) => `native:${nativeStory}:${number}`;
 export const brassKeyRelocation: NativeRelocation = {
   kind: "native.relocate", item_id: objectId(key), destination_id: objectId(chamber),
@@ -25,33 +29,46 @@ function decode(checkpoint: Json) {
   const quetzal = Buffer.from(value.payload.quetzalB64, "base64");
   // validateCheckpoint has already checked chunk bounds and the unique UMem.
   let offset = 12;
-  while (quetzal.toString("ascii", offset, offset + 4) !== "UMem") {
+  while (!quetzal.subarray(offset, offset + 4).equals(umemChunk)) {
     const length = quetzal.readUInt32BE(offset + 4);
     offset += 8 + length + length % 2;
   }
   const memory = offset + 8;
-  const table = memory + quetzal.readUInt16BE(memory + 10) + 126;
+  const length = quetzal.readUInt32BE(offset + 4);
+  const objectTable = pinnedObjectTable ??= storyBytes().readUInt16BE(10);
+  const table = memory + objectTable + 126;
+  if (quetzal.readUInt16BE(memory + 10) !== objectTable || objectTable + 126 + objects.pedestal * 14 > length) {
+    throw new Error("The native object table is outside its verified memory region.");
+  }
   const link = (object: number, field: "parent" | "sibling" | "child") =>
     table + (object - 1) * 14 + ({ parent: 6, sibling: 8, child: 10 })[field];
   const withoutQuetzal = { ...value, integrity: null, payload: { ...value.payload, quetzalB64: null } };
   return { quetzal, link, withoutQuetzal };
 }
 
+function children(native: ReturnType<typeof decode>, parent: number): number[] | undefined {
+  const { quetzal, link } = native;
+  const value = (object: number, field: Parameters<typeof link>[1]) => quetzal.readUInt16BE(link(object, field));
+  const seen = new Set<number>();
+  for (let object = value(parent, "child"); object !== 0; object = value(object, "sibling")) {
+    if (object > objects.pedestal || seen.has(object) || value(object, "parent") !== parent) return;
+    seen.add(object);
+  }
+  return [...seen];
+}
+
 function eligibility(checkpoint: Json, operation: NativeRelocation) {
   if (operation.item_id !== brassKeyRelocation.item_id || operation.destination_id !== brassKeyRelocation.destination_id) return missing();
   try {
-    const { quetzal, link } = decode(checkpoint);
+    const native = decode(checkpoint);
+    const { quetzal, link } = native;
     const value = (object: number, field: Parameters<typeof link>[1]) => quetzal.readUInt16BE(link(object, field));
     const before = checkpointView(checkpoint);
     if (before.pending.kind !== "line" || before.room !== chamber || before.holder !== player || !before.moved ||
         !before.locked || before.open || value(chamber, "parent") !== 0 || value(player, "child") !== key ||
         value(key, "child") !== 0 || value(key, "sibling") !== 0) return missing();
-    const seen = new Set<number>();
-    for (let object = value(chamber, "child"); object !== 0; object = value(object, "sibling")) {
-      if (object > objects.pedestal || seen.has(object) || value(object, "parent") !== chamber) return missing();
-      seen.add(object);
-    }
-    return seen.has(player) ? ok({ before, floorHead: value(chamber, "child") }) : missing();
+    const floor = children(native, chamber);
+    return floor?.includes(player) ? ok({ floorHead: floor[0]! }) : missing();
   } catch { return invalid(); }
 }
 
@@ -77,7 +94,51 @@ export const relocationPreconditions = [
   { name: "locked_gate", entity_id: entityId(door), field: "progression:locked", equals: true },
   { name: "closed_gate", entity_id: entityId(door), field: "progression:open", equals: false },
 ];
-export const relocationEffects = [holderWrite];
+export const inventoryContentsEffects = (from: number, to: number): EffectRef[] =>
+  [from, to].map((holder) => ({ entity_id: entityId(holder), field: "inventory:contents", change: "write" }));
+export const relocationEffects = [holderWrite, ...inventoryContentsEffects(player, chamber)];
+
+export function nativeInventoryPlanningEntities(entities: EntityProjection[], checkpoint: Json, effects: EffectRef[]) {
+  const holders = [player, chamber, objects.gallery, objects.vault].filter((holder) =>
+    effects.some(({ entity_id, field }) => entity_id === entityId(holder) && field === "inventory:contents"));
+  if (holders.length === 0) return ok(entities);
+  try {
+    const native = decode(checkpoint);
+    const projected = new Map(entities.map((entity) => [entity.id, entity]));
+    for (const holder of holders) {
+      const members = children(native, holder);
+      if (!members) return invalid();
+      const id = entityId(holder);
+      const evidence_id = "evidence:z5-fixture";
+      const base = projected.get(id) ?? { id, origin: "native" as const, existence: "present" as const,
+        region_ids: null, evidence_id, takeover_surfaces: null, surfaces: [] };
+      projected.set(id, { ...base, surfaces: [...base.surfaces, {
+        field: "inventory:contents", owner: "native", domain: "inventory", risk: "consequential",
+        direct_assignment: false, coverage: "complete", dependencies: [],
+        fact: { state: "present", value: members.map(objectId), evidence_id },
+      }] });
+    }
+    return ok([...projected.values()]);
+  } catch { return invalid(); }
+}
+
+export const relocationDeclaredEffects: EffectRef[] = [...relocationEffects,
+  ...relocationPreconditions.map(({ entity_id, field }) => ({ entity_id, field, change: "read" as const }))];
+
+export function projectRelocation(image: TurnImage, operation: NativeRelocation) {
+  const scope = relocationCoverage(image, operation);
+  if (!scope.ok) return scope;
+  const identity = nativeIdentity(nativeStory);
+  const pending = image.checkpoint.native_state.pending_input;
+  const capability = { id: relocationCapability, operation: operation.kind, boundary: pending,
+    preconditions: relocationPreconditions.map(({ name }) => name), effects: relocationEffects,
+    coverage: "supported", evidence: ["evidence:seeded-z5-brass-key-relocation"], recovery: "checkpoint" };
+  return ok(ResolverSnapshot.shape.native.unwrap().parse({ identity, pending,
+    manifest: { version: "1.0.0", ...identity, capabilities: [capability] },
+    bindings: [{ capability_id: capability.id, operation_digest: canonicalDigest(operation),
+      preconditions: relocationPreconditions, suppressed_surfaces: [] }],
+  }));
+}
 
 export function observeRelocation(before: Json, after: Json, operation: NativeRelocation) {
   const state = eligibility(before, operation);

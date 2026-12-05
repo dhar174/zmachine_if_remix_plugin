@@ -22,7 +22,7 @@ import { createFixtureExecutor } from "../src/fixture/synthetic-world.ts";
 import { fixtureServer } from "../src/mcp/server.ts";
 import { createDemoTrace } from "../src/mcp/demo-trace.ts";
 import { scopes } from "../src/mcp/tools.ts";
-import { capture, checkpointView, fingerprint, heidiStory, nativePayload, nativeStory, openStory, priorFixtureAdapter, restore, send, storyBytes } from "../src/native/checkpoint.ts";
+import { capture, checkpointView, fingerprint, heidiStory, nativePayload, nativeStory, openStory, priorFixtureAdapter, priorInspectionAdapter, restore, send, storyBytes } from "../src/native/checkpoint.ts";
 import { createNativeFixtureExecutor } from "../src/native/executor.ts";
 import { previewPolicy } from "../src/policy/policy-resolver.ts";
 import { TurnImage, failure } from "../src/turn/contracts.ts";
@@ -444,6 +444,11 @@ void test("#29 approved native brass-key relocation changes the original parser 
     assert.ok(forged);
     assert.equal(decodePortable(forged, owner, transferKey), undefined);
     assert.deepEqual(decodePortable(bytes, owner, transferKey), untouchedArchive);
+    const legacyArchive = structuredClone(untouchedArchive);
+    for (const entry of legacyArchive) entry.image.checkpoint.adapter_build = priorInspectionAdapter;
+    const mislabeled = encodePortable(legacyArchive, transferKey);
+    assert.ok(mislabeled);
+    assert.equal(decodePortable(mislabeled, owner, transferKey), undefined);
     const destinationDir = mkdtempSync(join(tmpdir(), "zirp-relocation-import-"));
     const destination = await harness(destinationDir, true, undefined, "native-z5", Date.now, true);
     try {
@@ -475,27 +480,82 @@ void test("#29 approved native brass-key relocation changes the original parser 
     assert.deepEqual(publishedImage(path).checkpoint.clocks, before.checkpoint.clocks);
     assert.equal(outcome.parse(await fixture.call("commit_turn", { ...pending, ...pendingPreview })).status, "STALE_REVISION");
     assert.match((await play("restored-inventory", "inventory")).native_output.join(""), /brass key/iu);
-    const protectionHead = (await read()).head;
-    const protectedRequest = "request:relocation-protect";
-    assert.equal((await fixture.post("/fixture-mode", { ...protectionHead, request_id: protectedRequest, command: "/edit" })).status, 200);
-    await commitFixtureEdit(fixture, protectionHead, protectedRequest, "amendment", "Keep the native key in its current holder.", {
-      ...protection("rule:protect-native-holder", "inventory:holder"),
-      scope: { origins: ["native"], domains: ["inventory"], entity_ids: ["native:object-30"], region_ids: [] },
-    });
-    const protectedImage = publishedImage(path);
-    const protectedResult = await fixture.call("prepare_turn", {
-      version, action, target: { ...(await read()).head, request_id: "request:relocation-protected" },
-    });
-    assert.equal(outcome.parse(protectedResult).status, "POLICY_CONFLICT", JSON.stringify(protectedResult));
-    assert.deepEqual(publishedImage(path), protectedImage);
-    const restoreAfterProtection = { version, save_id, target: { ...(await read()).head, request_id: "request:relocation-restore-policy" } };
-    await reviewRestore(fixture, restoreAfterProtection);
-    assert.equal(outcome.parse(await fixture.call("restore_session", restoreAfterProtection)).status, "RESTORED");
-    assert.deepEqual(publishedImage(path).snapshot.policy, before.snapshot.policy);
+    const playerId = `native:${nativeStory}:21`;
+    const protectorCases = [
+      { field: "inventory:holder", ids: ["native:object-30"] },
+      { field: "inventory:holder", ids: [action.item_id] },
+      { field: "inventory:contents", ids: [playerId] },
+      { field: "inventory:contents", ids: [action.destination_id] },
+    ];
+    for (const [index, { field, ids }] of protectorCases.entries()) {
+      const head = (await read()).head;
+      const protectedRequest = "request:relocation-protect-" + index;
+      assert.equal((await fixture.post("/fixture-mode", { ...head, request_id: protectedRequest, command: "/edit" })).status, 200);
+      const invariant = protection("rule:protect-native-inventory-" + index, field);
+      await commitFixtureEdit(fixture, head, protectedRequest, "amendment", "Keep this native inventory relation unchanged.", {
+        ...invariant, scope: { origins: ["native"], domains: ["inventory"], entity_ids: ids, region_ids: [] },
+      });
+      const protectedImage = publishedImage(path);
+      const protectedResult = await fixture.call("prepare_turn", {
+        version, action, target: { ...(await read()).head, request_id: "request:relocation-protected-" + index },
+      });
+      assert.equal(outcome.parse(protectedResult).status, "POLICY_CONFLICT", JSON.stringify(protectedResult));
+      assert.deepEqual(publishedImage(path), protectedImage);
+      if (index === 2) {
+        const protectedHistory = structuredClone(untouchedArchive);
+        for (const { image } of protectedHistory.slice(-2)) {
+          const { applicability, history } = image.snapshot;
+          const policy = { ...protectedImage.snapshot.policy, revision: image.snapshot.policy.revision };
+          image.snapshot.policy = policy;
+          image.checkpoint.policy_ref = "blob:" + canonicalDigest({ policy, applicability, history });
+        }
+        const signedPolicyConflict = encodePortable(protectedHistory, transferKey);
+        assert.ok(signedPolicyConflict);
+        assert.equal(decodePortable(signedPolicyConflict, owner, transferKey), undefined);
+      }
+      const playHead = (await read()).head;
+      assert.equal((await fixture.post("/fixture-mode", { ...playHead, request_id: "request:protected-drop-mode-" + index, command: "/play" })).status, 200);
+      const protectedDrop = await fixture.call("prepare_turn", { version,
+        target: { ...playHead, request_id: "request:protected-drop-" + index },
+        action: { kind: "play", input: { kind: "line", text: "drop brass key" } },
+      });
+      assert.equal(outcome.parse(protectedDrop).status, "POLICY_CONFLICT", JSON.stringify(protectedDrop));
+      assert.deepEqual(publishedImage(path), protectedImage);
+      const restoreAfterProtection = { version, save_id, target: {
+        ...(await read()).head, request_id: "request:relocation-restore-policy-" + index,
+      } };
+      await reviewRestore(fixture, restoreAfterProtection);
+      assert.equal(outcome.parse(await fixture.call("restore_session", restoreAfterProtection)).status, "RESTORED");
+      assert.deepEqual(publishedImage(path).snapshot.policy, before.snapshot.policy);
+    }
     assert.equal((await fixture.post("/fixture-mode", { ...(await read()).head,
       request_id: "request:relocation-for-vault", command: "/play" })).status, 200);
     assert.equal((await play("gallery", "north")).in_fiction_result, "success");
-    assert.equal((await play("unlock", "unlock vault door with brass key")).in_fiction_result, "success");
+    assert.equal((await play("gallery-drop", "drop brass key")).in_fiction_result, "success");
+    const galleryHead = (await read()).head;
+    const gallerySave = await saveCombined(fixture, galleryHead, "request:relocation-gallery-save");
+    const galleryProtection = "request:protect-gallery-contents";
+    assert.equal((await fixture.post("/fixture-mode", { ...galleryHead, request_id: galleryProtection, command: "/edit" })).status, 200);
+    await commitFixtureEdit(fixture, galleryHead, galleryProtection, "amendment", "Protect the gallery contents.", {
+      ...protection("rule:protect-gallery-contents", "inventory:contents"),
+      scope: { origins: ["native"], domains: ["inventory"], entity_ids: [`native:${nativeStory}:28`], region_ids: [] },
+    });
+    const protectedGallery = publishedImage(path);
+    const galleryPlay = (await read()).head;
+    assert.equal((await fixture.post("/fixture-mode", { ...galleryPlay,
+      request_id: "request:protected-unlock-mode", command: "/play" })).status, 200);
+    const protectedUnlock = await fixture.call("prepare_turn", { version,
+      target: { ...galleryPlay, request_id: "request:protected-unlock" },
+      action: { kind: "play", input: { kind: "line", text: "unlock vault door with brass key" } },
+    });
+    assert.equal(outcome.parse(protectedUnlock).status, "POLICY_CONFLICT", JSON.stringify(protectedUnlock));
+    assert.deepEqual(publishedImage(path), protectedGallery);
+    const restoreGallery = { version, target: { ...(await read()).head, request_id: "request:restore-gallery" }, save_id: gallerySave };
+    await reviewRestore(fixture, restoreGallery);
+    assert.equal(outcome.parse(await fixture.call("restore_session", restoreGallery)).status, "RESTORED");
+    const unlocked = await play("unlock", "unlock vault door with brass key");
+    assert.equal(unlocked.in_fiction_result, "success");
+    assert.match(unlocked.native_output.join(""), /first taking the brass key/iu);
     assert.equal((await play("open", "open vault door")).in_fiction_result, "success");
     assert.equal((await play("vault", "north")).in_fiction_result, "success");
   } finally {
@@ -971,7 +1031,9 @@ async function commitFixtureEdit(fixture: Awaited<ReturnType<typeof harness>>, h
   const interpretation = { version, context_digest: recorded.compiler.context_digest,
     clauses: [clause(text, recorded.compiler.source_id, "edit", text, [entry])] };
   const request = { version, target: recorded.target, action: recorded.action };
-  const preview = prepared.parse(await fixture.call("prepare_turn", { ...request, action: { ...request.action, interpretation } }));
+  const previewResponse = await fixture.call("prepare_turn", { ...request, action: { ...request.action, interpretation } });
+  assert.equal(outcome.parse(previewResponse).status, "PREPARED", JSON.stringify({ id, result: previewResponse }));
+  const preview = prepared.parse(previewResponse);
   await fixture.approve(preview);
   const commit = { ...request, ...preview };
   if (publish) assert.equal(outcome.parse(await fixture.call("commit_turn", commit)).status, "COMMITTED");

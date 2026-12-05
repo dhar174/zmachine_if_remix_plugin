@@ -5,7 +5,7 @@ import { checkpointView, heidiStory, isNativeStory, nativePayload, nativeStory }
 import type { NativeInput } from "./checkpoint.ts";
 import { nativeEffects, observe, observeFixtureReceipt, projectEntities, publicProjection, resolveInput } from "./fixture-rules.ts";
 import { hasRelocationEvent, NativeRelocationEvent, relocationCapability } from "./relocation-contract.ts";
-import { observeRelocation } from "./relocation.ts";
+import { observeRelocation, relocationCoverage } from "./relocation.ts";
 import { heidiEffects, heidiEntities, heidiProjection, heidiView, observeHeidi, observeHeidiReceipt } from "./heidi-rules.ts";
 
 export const nativeView = (story: string, checkpoint: Json) =>
@@ -46,8 +46,10 @@ export function nativeReceiptMatches(previous: TurnImage | undefined, image: Tur
     if (relocationEvent) {
       if (story !== nativeStory || !relocation.success) return false;
       const { item_id, to_id } = relocation.data;
-      const observed = observeRelocation(before.data.checkpoint, after.data.checkpoint,
-        { kind: "native.relocate", item_id, destination_id: to_id });
+      const operation = { kind: "native.relocate" as const, item_id, destination_id: to_id };
+      if (old.adapter_build !== current.adapter_build || old.runtime_build !== current.runtime_build ||
+          old.checkpoint_format !== current.checkpoint_format || !relocationCoverage(previous, operation).ok) return false;
+      const observed = observeRelocation(before.data.checkpoint, after.data.checkpoint, operation);
       return observed.ok && nonNativeResult && receipt.visibility === "owner" && receipt.time_cost === 0 &&
         canonicalJson(old.clocks) === canonicalJson(current.clocks) && canonicalJson(old.bridge ?? null) === canonicalJson(current.bridge ?? null) &&
         old.bridge?.owner !== "remix" && old.policy_ref === current.policy_ref &&

@@ -11,9 +11,8 @@ import { TurnImage, failure, limits, ok } from "../turn/contracts.ts";
 import type { Access, TurnExecutor } from "../turn/contracts.ts";
 import { heidiStory, isNativeStory, nativeIdentity, nativePayload, nativeStory, priorFixtureAdapter, priorInspectionAdapter, startupRecord, validateCheckpoint } from "./checkpoint.ts";
 import type { NativeInput } from "./checkpoint.ts";
-import { relocationCapability } from "./relocation-contract.ts";
 import type { NativeRelocation } from "./relocation-contract.ts";
-import { observeRelocation, relocationCoverage, relocationEffects, relocationPreconditions } from "./relocation.ts";
+import { observeRelocation, projectRelocation, relocationCoverage } from "./relocation.ts";
 import { coveredInput, nativeEntities, nativeProjection, nativeView, observeNative } from "./profiles.ts";
 
 const response = z.strictObject({
@@ -130,18 +129,7 @@ export function createNativeFixtureExecutor(storyFor: (scope: Access) => Buffer 
       const operation = proposal.operations[0];
       if (operation?.kind === "native.relocate") {
         if (proposal.mode !== "EDITOR" || proposal.operations.length !== 1) return unsupported();
-        const scope = relocationCoverage(image, operation);
-        if (!scope.ok) return scope;
-        const identity = nativeIdentity(story);
-        const pending = image.checkpoint.native_state.pending_input;
-        const capability = { id: relocationCapability, operation: operation.kind, boundary: pending,
-          preconditions: relocationPreconditions.map(({ name }) => name), effects: relocationEffects,
-          coverage: "supported", evidence: ["evidence:seeded-z5-brass-key-relocation"], recovery: "checkpoint" };
-        return ok(ResolverSnapshot.shape.native.parse({ identity, pending,
-          manifest: { version: "1.0.0", ...identity, capabilities: [capability] },
-          bindings: [{ capability_id: capability.id, operation_digest: canonicalDigest(operation),
-            preconditions: relocationPreconditions, suppressed_surfaces: [] }],
-        }));
+        return projectRelocation(image, operation);
       }
       const input = inputOf(operation);
       if (!operation || !input || proposal.operations.length !== 1) return ok(null);

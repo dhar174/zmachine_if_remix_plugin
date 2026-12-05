@@ -32,7 +32,7 @@ import { turnBudget } from "./limits.ts";
 import type { TurnBudget } from "./limits.ts";
 import { buildImage, executeBridge, executeWorld, jsonEvent, supported, validateImage } from "./execution.ts";
 import { NativeRelocation, NativeRelocationEvent, relocationCapability } from "../native/relocation-contract.ts";
-import { brassKeyRelocation, observeRelocation, relocationCoverage, relocationEffects, relocationPreconditions } from "../native/relocation.ts";
+import { brassKeyRelocation, observeRelocation, relocationCoverage, relocationDeclaredEffects, nativeInventoryPlanningEntities } from "../native/relocation.ts";
 import { BridgeAction, isBridgeAction, pedestalAnchor, pedestalCapability } from "./bridge-contracts.ts";
 import { atPedestal, bridgeContext, bridgeReceipt, publicBridge } from "./extension-bridge.ts";
 import { worldInspection } from "../world/projection.ts";
@@ -627,8 +627,7 @@ readonly fixtureProfile: FixtureProfile;
         if (!operation.ok) return operation;
         return this.prepareTurn(access, envelope, { ...expected(envelope), version: "1.0.0", request_id: envelope.request_id,
           mode: authoring ? "EDITOR" : "PLAY", operations: [operation.value],
-          declared_effects: action.kind === "native.relocate" ? [...relocationEffects,
-            ...relocationPreconditions.map(({ entity_id, field }) => ({ entity_id, field, change: "read" as const }))] : [], amendment: null });
+          declared_effects: action.kind === "native.relocate" ? relocationDeclaredEffects : [], amendment: null });
       }
       const existing = compilationRecord.safeParse(this.store.fixtureRecord("compilation", action.source_ref));
       if (existing.success && (branchKey(existing.data.proposal.head) !== branchKey(access) ||
@@ -842,8 +841,12 @@ readonly fixtureProfile: FixtureProfile;
         native.value.identity.adapter_build !== checkpoint.adapter_build ||
         native.value.identity.checkpoint_format !== checkpoint.checkpoint_format ||
         native.value.pending.kind !== checkpoint.native_state.pending_input.kind)) return invalid();
+    const entities = checkpoint.story_sha256 === nativeStory && native.value
+      ? nativeInventoryPlanningEntities(image.snapshot.entities, nativePayload.parse(image.native).checkpoint,
+        native.value.manifest.capabilities.flatMap(({ effects }) => effects)) : ok(image.snapshot.entities);
+    if (!entities.ok) return entities;
     const extension = checkpoint.bridge || proposal.operations.some(isBridgeAction) ? bridgeContext(image) : undefined;
-    return ok({ ...image.snapshot, native: native.value, compiler_context: compiler,
+    return ok({ ...image.snapshot, entities: entities.value, native: native.value, compiler_context: compiler,
       ...(extension ? { extension_anchor: extension } : {}) });
   }
 

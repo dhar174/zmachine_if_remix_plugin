@@ -14,7 +14,7 @@ import type { TurnBudget } from "../turn/limits.ts";
 import { isBridgeAction, pedestalCapability, pedestalRegion } from "../turn/bridge-contracts.ts";
 import type { BridgeAction } from "../turn/bridge-contracts.ts";
 import { bridgeActionAllowed, extensionPlayer, extensionRoomId } from "../turn/extension-bridge.ts";
-import { entityId, objects } from "../native/checkpoint.ts";
+import { entityId, nativeStory, objects } from "../native/checkpoint.ts";
 import { projectWorld } from "../world/projection.ts";
 
 const ordered = (ids: Iterable<string>) => [...new Set(ids)].sort();
@@ -28,11 +28,18 @@ function committedRules(snapshot: ResolverSnapshot): ActiveRule[] {
     ...invariants.map((rule) => ({ ...rule, kind: "invariant" as const }))];
 }
 
-function scopeMatch(rule: ActiveRule, effect: ResolvedEffect): "yes" | "no" | "unknown" {
+function matchesEffectEntity(effect: ResolvedEffect, id: string, qualifiedStory?: string): boolean {
+  if (id === effect.entity.id) return true;
+  if (!qualifiedStory || effect.entity.origin !== "native") return false;
+  const legacy = /^native:object-([1-9][0-9]*)$/u.exec(effect.entity.id);
+  return legacy !== null && id === `native:${qualifiedStory}:${legacy[1]}`;
+}
+
+function scopeMatch(rule: ActiveRule, effect: ResolvedEffect, qualifiedStory?: string): "yes" | "no" | "unknown" {
   const { scope } = rule;
   const { entity, surface } = effect;
   if (!scope.origins.includes(entity.origin) || !scope.domains.includes(surface.domain) ||
-      (scope.entity_ids.length > 0 && !scope.entity_ids.includes(entity.id))) return "no";
+      (scope.entity_ids.length > 0 && !scope.entity_ids.some((id) => matchesEffectEntity(effect, id, qualifiedStory)))) return "no";
   if (!scope.region_ids.length) return "yes";
   if (entity.region_ids === null) return "unknown";
   return scope.region_ids.some((id) => entity.region_ids?.includes(id)) ? "yes" : "no";
@@ -126,11 +133,11 @@ function prepareAmendment(snapshot: ResolverSnapshot, proposal: ResolverProposal
 }
 
 function structuralGuard(rule: Extract<ActiveRule, { kind: "invariant" }>,
-  effect: ResolvedEffect, operation: WorldOperation): boolean {
+  effect: ResolvedEffect, operation: WorldOperation, qualifiedStory?: string): boolean {
   const parameters = rule.guard.parameters;
   if (rule.guard.id === "inventory.possession" && typeof parameters.holder === "string" &&
       typeof parameters.item === "string" && Object.keys(parameters).length === 2) {
-    if (effect.ref.field !== "inventory:holder" || effect.entity.id !== parameters.item) return true;
+    if (effect.ref.field !== "inventory:holder" || !matchesEffectEntity(effect, parameters.item, qualifiedStory)) return true;
     return operation.kind === "inventory.transfer" && operation.item === parameters.item && operation.to === parameters.holder ||
       operation.kind === "overlay.create" && operation.entity_kind === "item" && operation.entity === parameters.item &&
       operation.holder === parameters.holder;
@@ -153,8 +160,9 @@ function checkPolicy(snapshot: ResolverSnapshot, operation: WorldOperation, foot
     const turn = snapshot.clock.overlay_turn;
     return !window || (window.from_turn <= turn && (window.until_turn === null || turn < window.until_turn));
   });
+  const qualifiedStory = snapshot.story_sha256 === nativeStory ? nativeStory : undefined;
   for (const effect of [...footprint.effects.filter(({ ref }) => ref.change === "write"), ...permissionReads]) {
-    const matches = active.map((rule) => ({ rule, match: scopeMatch(rule, effect) })).filter(({ match }) => match !== "no");
+    const matches = active.map((rule) => ({ rule, match: scopeMatch(rule, effect, qualifiedStory) })).filter(({ match }) => match !== "no");
     if (footprint.action !== null) {
       const permissions = matches.filter(({ rule }) => rule.kind === "permission" &&
         rule.action === footprint.action && rule.triggers.includes(snapshot.trigger));
@@ -181,7 +189,7 @@ function checkPolicy(snapshot: ResolverSnapshot, operation: WorldOperation, foot
         throw new ResolutionProblem("NEEDS_CLARIFICATION", "unknown_protection", "Unknown region membership may overlap an invariant.");
       }
       if (rule.guard.enforcement === "structural") {
-        if (!structuralGuard(rule, effect, operation)) {
+        if (!structuralGuard(rule, effect, operation, qualifiedStory)) {
           throw new ResolutionProblem("POLICY_CONFLICT", "invariant_violation", "A required effect violates a structural invariant.");
         }
         continue;
