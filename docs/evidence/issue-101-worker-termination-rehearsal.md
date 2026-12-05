@@ -406,3 +406,18 @@ The next replacement got only the journal path from the surviving harness. It ob
 Both affected requests returned `ABORTED` with `same_request`, preserved their inspected head, checkpoint, request, and event rows, and committed once on identical retry. The exact receipts for both owners replayed after the coordinator's SQLite database reopened. The launch journals, labeled test containers, and disposable images were removed.
 
 The local `g6-worker-removal-recovery.mjs` driver has SHA-256 `fdfa9202265635fc59320a26d8a427294b534aff7dca6598c6be576ad9bfd350` and takes the same archive and public tarball directory. The harness selected the process order for both intentional exits. The runs cover the worker-already-absent path after removal. They leave automatic restart, concurrent recovery, and recovery when a `removing` worker is still present for the configured supervisor's qualification.
+
+## Competing recovery of a worker that is still running
+
+Two more runs used the same exact integrated service archive, pinned base, Linux Node 24.23.0 coordinator and workers, and resource limits. The original remover verified the worker, recorded its exact container ID in state `removing`, and exited with test code 84 before sending a termination. The surviving harness started two separate replacements with the same journal path.
+
+One replacement acquired the launch's recovery claim with a conditional SQLite update. It waited for a journaled acknowledgment from its rival so both attempts overlapped before any termination. The rival observed the existing claim and returned without contacting the container runtime. The claimant found the recorded worker still running, verified its ID, labels, image, role and confinement, issued one termination, and confirmed absence by ID and lease. It finalized `reaped` under the same claim. A later recovery pass reopened the journal and verified completion without issuing another termination.
+
+| Run | Launch through competing cleanup and replay | Healthy turn committed | Failed turn returned `ABORTED` | Disposable image |
+| --- | ---: | ---: | ---: | --- |
+| First | 2,092 ms | 1,817 ms | 5,001 ms | `sha256:b7973f963256cafa6a74f850037b82cd75f7da675636ba21e1a737fed4a2deb1` |
+| Repeat | 2,109 ms | 1,927 ms | 5,001 ms | `sha256:055564101fd8dd8df2384accdb4c92f48c6c6940833c098d9d6e67ec9f11c0d0` |
+
+The unaffected owner committed while the other owner's request still held its claim. The affected requests returned `ABORTED` with `same_request`, preserved their inspected head, checkpoint, request, and event rows, and committed once on identical retry. The original receipts for both owners replayed after the coordinator's SQLite database reopened. The launch journals, test containers, and disposable images were removed.
+
+The local driver `g6-worker-competing-recovery.mjs` has SHA-256 `43fbcb5099648647ce1add8dcca3f18f7ab66e897cf20eb2c0062ae75e421710` and takes the same exact service archive and public npm tarball directory. The harness chose the abandonment and replacement ordering. These runs cover two overlapping recovery attempts for one still-running test worker. Automatic recovery and takeover after a process dies while holding an acquired recovery claim remain open in the production supervisor.
