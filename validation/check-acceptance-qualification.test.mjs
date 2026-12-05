@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -55,6 +55,13 @@ test("qualification reporting keeps candidate, host and waiver evidence distinct
     assert.equal(summary.targets.find((entry) => entry.id === "native-relocation").status, "blocked");
   });
 
+  await t.test("allows an unchanged case set in a different order", () => {
+    const copy = structuredClone(plan);
+    target(copy, "native-relocation").cases.reverse();
+    const result = run(copy);
+    assert.equal(result.status, 0, result.stderr);
+  });
+
   await t.test("accepts an older plan without optional candidate intake fields", () => {
     const copy = structuredClone(plan);
     for (const field of ["hardening_revision", "packaging_checker_revision", "package_report_revision", "fixture_sha256", "node_version", "npm_version"]) delete copy.candidate[field];
@@ -89,8 +96,138 @@ test("qualification reporting keeps candidate, host and waiver evidence distinct
     assert.match(result.stderr, /distinct tested and merge revisions/);
   });
 
+  await t.test("rejects case-level A41 pass based only on deterministic evidence", () => {
+    const copy = structuredClone(inventory);
+    copy.cases.find((entry) => entry.id === "A41").status = "passed";
+    const result = runInventory(copy);
+    assert.equal(result.status, 1, result.stderr);
+    assert.match(result.stderr, /A41.*case-level pass/);
+  });
+  await t.test("rejects omitting a blocked historical attempt and its A39 record", () => {
+    const copy = structuredClone(inventory);
+    copy.executions = copy.executions.filter((entry) => entry.id !== "issue27-attempt1");
+    copy.issue27.blocked_attempts = [2];
+    const a39 = copy.cases.find((entry) => entry.id === "A39");
+    a39.evidence = a39.evidence.filter((entry) => entry.evidence_id !== "A39-issue27-attempt1");
+    const result = runInventory(copy);
+    assert.equal(result.status, 1, result.stderr);
+    assert.match(result.stderr, /historical issue #27/);
+  });
+  await t.test("rejects reclassifying an authentication stop as a completed attempt", () => {
+    const copy = structuredClone(inventory);
+    copy.executions.find((entry) => entry.id === "issue27-attempt1").disposition = "passed";
+    copy.issue27.blocked_attempts = [2];
+    copy.issue27.completed_attempts = [1, 3, 4, 5];
+    const a39 = copy.cases.find((entry) => entry.id === "A39");
+    a39.evidence.find((entry) => entry.evidence_id === "A39-issue27-attempt1").disposition = "passed";
+    const result = runInventory(copy);
+    assert.equal(result.status, 1, result.stderr);
+    assert.match(result.stderr, /historical issue #27/);
+  });
+  await t.test("accepts a distinct future cohort without changing the historical denominator", () => {
+    const copy = structuredClone(inventory);
+    const future = structuredClone(copy.executions.find((entry) => entry.id === "issue27-attempt1"));
+    future.id = "future-cohort-attempt1";
+    copy.executions.push(future);
+    const result = runInventory(copy);
+    assert.equal(result.status, 0, result.stderr);
+  });
+
+  await t.test("rejects relabeling a recorded #26 waiver", () => {
+    const copy = structuredClone(inventory);
+    const a41 = copy.cases.find((entry) => entry.id === "A41");
+    a41.evidence.find((entry) => entry.evidence_id === "A41-hidden-state-live-waiver-issue26").disposition = "not_run";
+    const result = runInventory(copy);
+    assert.equal(result.status, 1, result.stderr);
+    assert.match(result.stderr, /original issue #26 A41 waiver/);
+  });
+  await t.test("rejects changing a completed historical attempt revision", () => {
+    const copy = structuredClone(inventory);
+    copy.executions.find((entry) => entry.id === "issue27-attempt3").tested_revision = "f".repeat(40);
+    const result = runInventory(copy);
+    assert.equal(result.status, 1, result.stderr);
+    assert.match(result.stderr, /historical issue #27 execution/);
+  });
+
+  // Model superficially valid source-only rows: no cited execution binds package or device facts.
+  const runUnboundPromotion = (id, mutateInventory = () => {}) => {
+    const isolated = join(directory, "promotion-" + id);
+    mkdirSync(join(isolated, "validation"), { recursive: true });
+    mkdirSync(join(isolated, "docs", "quality"), { recursive: true });
+    const isolatedChecker = join(isolated, "validation", "check-acceptance-qualification.mjs");
+    copyFileSync(checker, isolatedChecker);
+    assert.equal(readFileSync(isolatedChecker, "utf8"), readFileSync(checker, "utf8"));
+    const syntheticInventory = structuredClone(inventory);
+    mutateInventory(syntheticInventory);
+    const syntheticPlan = structuredClone(plan);
+    syntheticPlan.candidate.source_revision = "f".repeat(40);
+    for (const field of ["plugin_sha256", "service_sha256", "runtime_build", "adapter_build"]) syntheticPlan.candidate[field] = "a".repeat(64);
+    for (const entry of syntheticPlan.targets) {
+      entry.references = entry.references.map((ref) => ref.kind === "local"
+        ? { kind: "external_commit", revision: "e".repeat(40), path: "procedure.md" } : ref);
+    }
+    const claimed = target(syntheticPlan, id);
+    claimed.status = "passed"; claimed.procedure_state = "available";
+    claimed.inputs.forEach((input) => { input.state = "available"; });
+    claimed.evidence_ids = claimed.cases.map((caseId) => {
+      const evidenceId = "synthetic-source-" + id + "-" + caseId;
+      syntheticInventory.cases.find((entry) => entry.id === caseId).evidence.push({
+        evidence_id: evidenceId, layer: claimed.layer, disposition: "passed", tested_revision: syntheticPlan.candidate.source_revision,
+      });
+      return evidenceId;
+    });
+    if (claimed.layer === "host_device") claimed.host_observation = { client: "ChatGPT", os: "Android", device: "claimed phone", physical: true };
+    const inventoryPath = join(isolated, "docs", "quality", "acceptance-traceability.json");
+    const planPath = join(isolated, "plan.json");
+    writeFileSync(inventoryPath, JSON.stringify(syntheticInventory));
+    writeFileSync(planPath, JSON.stringify(syntheticPlan));
+    assert.equal(JSON.parse(readFileSync(inventoryPath, "utf8")).cases.length, inventory.cases.length);
+    assert.equal(JSON.parse(readFileSync(planPath, "utf8")).candidate.source_revision, "f".repeat(40));
+    return spawnSync(process.execPath, [isolatedChecker, planPath], { encoding: "utf8" });
+  };
+  await t.test("qualification reporting rejects a case-level pass in its input inventory", () => {
+    const result = runUnboundPromotion("package-and-install", (copy) => {
+      copy.cases.find((entry) => entry.id === "A41").status = "passed";
+    });
+    assert.equal(result.status, 1, result.stderr);
+    assert.match(result.stderr, /Traceability v1 cannot report case-level passes/);
+  });
+
+  await t.test("permits separately named future A41 evidence without changing the waivers", () => {
+    const copy = structuredClone(inventory);
+    const a41 = copy.cases.find((entry) => entry.id === "A41");
+    const future = structuredClone(a41.evidence.find((entry) => entry.evidence_id === "A41-issue26-deterministic"));
+    future.evidence_id = "A41-future-separate-study";
+    a41.evidence.push(future);
+    const result = runInventory(copy);
+    assert.equal(result.status, 0, result.stderr);
+  });
+
+  for (const id of ["android-host-candidate", "package-and-install", "compiled-service-restore", "live-model-candidate"]) {
+    await t.test("rejects unbound source-only or physically labeled evidence for " + id, () => {
+      const result = runUnboundPromotion(id);
+      assert.equal(result.status, 1, result.stderr);
+      assert.equal(result.stderr.trim(), id + " cannot claim a pass in qualification v1 without execution-bound package and host evidence");
+    });
+  }
+
   const invalid = [
     ["an unknown case", (copy) => { target(copy, "native-relocation").cases.push("A99"); }, /unknown acceptance cases/],
+    ["an Android target relabeled as live evidence", (copy) => {
+      copy.candidate.source_revision = "704aa150fa2f9c951a5bedd7538935465b2a798f";
+      const android = target(copy, "android-host-candidate");
+      android.layer = "live_model"; android.cases = ["A39"]; android.status = "passed";
+      android.procedure_state = "available";
+      android.inputs.forEach((input) => { input.state = "available"; });
+      android.evidence_ids = ["A39-issue27-completed-batch"];
+    }, /android-host-candidate must retain its evidence layer/],
+    ["a narrowed native target case set", (copy) => {
+      const native = target(copy, "native-relocation");
+      native.cases = native.cases.filter((id) => id !== "A20");
+    }, /native-relocation must retain its complete case set/],
+    ["a relabeled A41 waiver disposition", (copy) => {
+      target(copy, "spoiler-trials-issue26").status = "not_run";
+    }, /issue #26 spoiler-trial status must remain waived/],
     ["a removed Android target", (copy) => { copy.targets = copy.targets.filter((entry) => entry.id !== "android-host-candidate"); }, /Required target android-host-candidate is missing/],
     ["a removed spoiler-waiver target", (copy) => { copy.targets = copy.targets.filter((entry) => entry.id !== "spoiler-trials-issue26"); }, /Required target spoiler-trials-issue26 is missing/],
     ["a duplicate required target", (copy) => { copy.targets[0] = structuredClone(copy.targets[1]); }, /Target IDs must be unique/],

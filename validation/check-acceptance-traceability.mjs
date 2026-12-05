@@ -66,8 +66,56 @@ for (const execution of manifest.executions ?? []) {
 }
 
 check(rows.length === 42, `Matrix has ${rows.length} rows instead of 42`);
+check(manifest.version === "1.0.0", "Unsupported acceptance traceability version");
 check(Array.isArray(manifest.cases) && manifest.cases.length === 42, "Manifest must have exactly 42 cases");
 check(/^[0-9a-f]{40}$/.test(manifest.baseline), "Baseline must be an exact commit SHA");
+const sameMembers = (actual, expected) => Array.isArray(actual) && actual.length === expected.length &&
+  new Set(actual).size === expected.length && expected.every((value) => actual.includes(value));
+const historical27 = [
+  { id: "issue27-attempt1", attempt: 1, disposition: "blocked", tested_revision: "25ca9534fa9d46bd94384530701021a153fd7c3e", tool_calls: 0, reason: "ChatGPT connector authentication expired before fixture invocation", a39_result: "Connector authentication failed before the fixture received a call." },
+  { id: "issue27-attempt2", attempt: 2, disposition: "blocked", tested_revision: "1275913be4c910a1a9068f62752d1633e7eb05a6", tool_calls: 4, reason: "Independent browser authentication failed before subset preview could issue a candidate", a39_result: "The independent browser returned BROWSER_AUTH_REQUIRED before a candidate or active head existed." },
+  { id: "issue27-attempt3", attempt: 3, disposition: "passed", tested_revision: "704aa150fa2f9c951a5bedd7538935465b2a798f", tool_calls: 251 },
+  { id: "issue27-attempt4", attempt: 4, disposition: "passed", tested_revision: "704aa150fa2f9c951a5bedd7538935465b2a798f", tool_calls: 242 },
+  { id: "issue27-attempt5", attempt: 5, disposition: "passed", tested_revision: "704aa150fa2f9c951a5bedd7538935465b2a798f", tool_calls: 245 },
+];
+check(sameMembers(manifest.issue27?.blocked_attempts, [1, 2]) &&
+  sameMembers(manifest.issue27?.completed_attempts, [3, 4, 5]) &&
+  manifest.issue27?.artifact_revision === "5210d180f58a577feb40e9022a2e8818be289562" &&
+  manifest.issue27?.merge_revision === "64b7733b03358deb1bff8e33d54bbeec363b3a9a",
+"The historical issue #27 cohort must retain five starts, three completed loops and two authentication stops");
+for (const expected of historical27) {
+  const actual = executions.get(expected.id);
+  check(Boolean(actual) && actual.attempt === expected.attempt && actual.disposition === expected.disposition &&
+    actual.tested_revision === expected.tested_revision && actual.tool_calls === expected.tool_calls &&
+    (expected.reason === undefined || actual.reason === expected.reason),
+  "The historical issue #27 execution " + expected.id + " is missing or changed");
+}
+const a39 = manifest.cases?.find((item) => item.id === "A39");
+for (const expected of historical27.slice(0, 2)) {
+  const matches = a39?.evidence?.filter((entry) => entry.evidence_id === "A39-" + expected.id) ?? [];
+  check(matches.length === 1 && matches[0].layer === "live_model" && matches[0].disposition === "blocked" &&
+    matches[0].tested_revision === expected.tested_revision && matches[0].result === expected.a39_result &&
+    matches[0].artifact_revision === manifest.issue27?.artifact_revision &&
+    sameMembers(matches[0].execution_ids, [expected.id]),
+  "The historical issue #27 A39 authentication-stop record for " + expected.id + " is missing or changed");
+}
+const completed39 = a39?.evidence?.filter((entry) => entry.evidence_id === "A39-issue27-completed-batch") ?? [];
+const completedIds = historical27.slice(2).map((entry) => entry.id);
+check(completed39.length === 1 && completed39[0].layer === "live_model" && completed39[0].disposition === "passed" &&
+  completed39[0].tested_revision === historical27[2].tested_revision &&
+  completed39[0].artifact_revision === manifest.issue27?.artifact_revision &&
+  sameMembers(completed39[0].execution_ids, completedIds) &&
+  sameMembers(completed39[0].observations?.map((entry) => entry.execution_id), completedIds) &&
+  completed39[0].result?.attempted === 3 && completed39[0].result?.completed === 3 &&
+  completed39[0].result?.observed_authentication_privacy_or_state_integrity_failures === 0,
+"The historical issue #27 A39 completed-batch record must retain all three observed loops");
+const a41 = manifest.cases?.find((item) => item.id === "A41");
+for (const id of ["A41-hidden-state-live-waiver-issue26", "A41-prior-knowledge-live-waiver-issue26"]) {
+  const matches = a41?.evidence?.filter((entry) => entry.evidence_id === id) ?? [];
+  check(matches.length === 1 && matches[0].layer === "live_model" && matches[0].disposition === "waived" &&
+    matches[0].tested_revision === null && matches[0].result?.submitted === 0 && matches[0].result?.planned === 3,
+  "The original issue #26 A41 waiver " + id + " must remain waived and unrun");
+}
 if (manifest.issue30?.prior_unstable_run) {
   const prior = manifest.issue30.prior_unstable_run;
   check(prior.disposition === "failed" && prior.tested_revision === null &&
@@ -133,9 +181,8 @@ for (const [index, item] of (manifest.cases ?? []).entries()) {
   if (item.status === "partial" || item.status === "passed") {
     check(item.evidence?.length > 0, `${item.id} requires evidence for its case status`);
   }
-  if (item.status === "passed") {
-    check(item.evidence?.some((entry) => entry.disposition === "passed"), `${item.id} has no passing evidence`);
-  }
+  // V1 has no case-specific completion contract; a passing component is not a complete case.
+  check(item.status !== "passed", item.id + " cannot claim a case-level pass in traceability v1");
   for (const evidence of item.evidence ?? []) {
     check(typeof evidence.evidence_id === "string" && !evidenceIds.has(evidence.evidence_id),
       `${item.id} has a missing or duplicate evidence ID`);

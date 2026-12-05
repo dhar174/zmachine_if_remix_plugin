@@ -1,5 +1,6 @@
 {
   "kind": "acceptance traceability inventory",
+  "version": "1.0.0",
   "baseline": "c8c6c799497952e67048707d3b656e654f6e37e4",
   "case_source": "docs/quality/acceptance-matrix.md",
   "ownership_source": "https://github.com/dhar174/zmachine_if_remix_plugin/issues/31",
@@ -2196,6 +2197,32 @@
             "The observed retries are scoped to the fixture relocation and test route.",
             "This is a provisional deterministic composition, not final review, packaging, or host/device qualification."
           ]
+        },
+        {
+          "evidence_id": "A25-issue30-sqlite-publication",
+          "layer": "fault_concurrency",
+          "disposition": "partial",
+          "tested_revision": "e5fb9a46e1b872a87bb16e78e23399211e11803f",
+          "artifact_revision": null,
+          "artifact": "docs/evidence/acceptance-hardening-candidate-2026-12-05.md#sqlite-publication-fault",
+          "source_artifact": "https://github.com/dhar174/zmachine_if_remix_plugin/blob/fd36a797376c8993fed693bd1c1eb699ab58662d/docs/security/threat-model.md",
+          "source_artifact_revision": "fd36a797376c8993fed693bd1c1eb699ab58662d",
+          "procedure": "From engine/ at the tested revision, run the A30 and SQLite receipt-write tests using the command recorded in the source threat model.",
+          "fixture_sha256": null,
+          "policy_sha256": null,
+          "runtime_revision": null,
+          "adapter_revision": null,
+          "model": null,
+          "skill_release": null,
+          "execution_ids": [
+            "issue30-sqlite-rollback-win24",
+            "issue30-sqlite-rollback-win26"
+          ],
+          "result": "After the SQLite receipt-write failure, the identical approved request committed once and a subsequent replay returned the same durable receipt.",
+          "limitations": [
+            "This is a sequential retry of one synthetic fixture amendment, not every concurrency or native recovery case.",
+            "The corrected preview and release candidate require their own review and qualification."
+          ]
         }
       ],
       "fixture_sha256": null,
@@ -2629,6 +2656,32 @@
             "This is not a complete proof of all directive-amendment transactions.",
             "This is a provisional deterministic composition, not final review, packaging, or host/device qualification."
           ]
+        },
+        {
+          "evidence_id": "A30-issue30-sqlite-publication",
+          "layer": "fault_concurrency",
+          "disposition": "partial",
+          "tested_revision": "e5fb9a46e1b872a87bb16e78e23399211e11803f",
+          "artifact_revision": null,
+          "artifact": "docs/evidence/acceptance-hardening-candidate-2026-12-05.md#sqlite-publication-fault",
+          "source_artifact": "https://github.com/dhar174/zmachine_if_remix_plugin/blob/fd36a797376c8993fed693bd1c1eb699ab58662d/docs/security/threat-model.md",
+          "source_artifact_revision": "fd36a797376c8993fed693bd1c1eb699ab58662d",
+          "procedure": "From engine/ at the tested revision, run the A30 and SQLite receipt-write tests using the command recorded in the source threat model.",
+          "fixture_sha256": null,
+          "policy_sha256": null,
+          "runtime_revision": null,
+          "adapter_revision": null,
+          "model": null,
+          "skill_release": null,
+          "execution_ids": [
+            "issue30-sqlite-rollback-win24",
+            "issue30-sqlite-rollback-win26"
+          ],
+          "result": "A SQLite trigger aborted receipt publication after transactional head, event and approval writes. The test verified that the previously committed head, requests and authority remained unchanged, then collected the staged orphan.",
+          "limitations": [
+            "The fault is injected at one receipt-write boundary in the synthetic fixture; other storage failures and final candidate qualification remain separate.",
+            "The corrected preview and release candidate require their own review and qualification."
+          ]
         }
       ],
       "fixture_sha256": null,
@@ -2672,6 +2725,7 @@
             {
               "execution_id": "issue27-attempt3",
               "sequences": [
+                214,
                 239,
                 242,
                 246,
@@ -2681,6 +2735,7 @@
             {
               "execution_id": "issue27-attempt4",
               "sequences": [
+                626,
                 664,
                 668,
                 676,
@@ -2690,6 +2745,7 @@
             {
               "execution_id": "issue27-attempt5",
               "sequences": [
+                699,
                 724,
                 727,
                 732,
@@ -2697,7 +2753,7 @@
               ]
             }
           ],
-          "result": "Both combined restores included a native character prompt and repeated character selection with matching output and checkpoint.",
+          "result": "The earlier overlay save restored its world, policy and native checkpoint. A separate save at the native character prompt restored that prompt and repeated the character selection with matching output and checkpoint.",
           "limitations": [
             "The compared checkpoint assertion is recorded in the evidence report.",
             "Checkpoint policy digests and trace identifiers are recorded per execution."
@@ -4868,6 +4924,43 @@
         "passed": 15,
         "total": 15
       }
+    },
+    {
+      "id": "issue30-sqlite-rollback-win24",
+      "tested_revision": "e5fb9a46e1b872a87bb16e78e23399211e11803f",
+      "disposition": "passed",
+      "artifact_revision": "fd36a797376c8993fed693bd1c1eb699ab58662d",
+      "fixture_sha256": null,
+      "policy_sha256": null,
+      "runtime_revision": null,
+      "adapter_revision": null,
+      "model": null,
+      "skill_release": null,
+      "environment": {
+        "os": "Windows",
+        "node": "24.13.0"
+      },
+      "focused_tests_passed": 1,
+      "combined_a30_tests_passed": 2,
+      "source_report": "https://github.com/dhar174/zmachine_if_remix_plugin/blob/fd36a797376c8993fed693bd1c1eb699ab58662d/docs/security/threat-model.md"
+    },
+    {
+      "id": "issue30-sqlite-rollback-win26",
+      "tested_revision": "e5fb9a46e1b872a87bb16e78e23399211e11803f",
+      "disposition": "passed",
+      "artifact_revision": "fd36a797376c8993fed693bd1c1eb699ab58662d",
+      "fixture_sha256": null,
+      "policy_sha256": null,
+      "runtime_revision": null,
+      "adapter_revision": null,
+      "model": null,
+      "skill_release": null,
+      "environment": {
+        "os": "Windows",
+        "node": "26.0.0"
+      },
+      "focused_tests_passed": 1,
+      "source_report": "https://github.com/dhar174/zmachine_if_remix_plugin/blob/fd36a797376c8993fed693bd1c1eb699ab58662d/docs/security/threat-model.md"
     }
   ],
   "issue27": {
@@ -4981,6 +5074,20 @@
         "engine_workflow": "https://github.com/dhar174/zmachine_if_remix_plugin/actions/runs/47551244872"
       },
       "candidate_qualification": "pending"
+    },
+    "sqlite_publication": {
+      "tested_revision": "e5fb9a46e1b872a87bb16e78e23399211e11803f",
+      "report_revision": "fd36a797376c8993fed693bd1c1eb699ab58662d",
+      "source_test": "https://github.com/dhar174/zmachine_if_remix_plugin/blob/e5fb9a46e1b872a87bb16e78e23399211e11803f/engine/tests/turn-service.test.ts",
+      "windows_node24": {
+        "version": "24.13.0",
+        "focused_passed": 1,
+        "combined_a30_passed": 2
+      },
+      "windows_node26": {
+        "version": "26.0.0",
+        "focused_passed": 1
+      }
     }
   },
   "issue29": {

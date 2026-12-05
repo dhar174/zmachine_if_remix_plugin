@@ -12,18 +12,31 @@ const evidence = new Map(inventory.cases.flatMap((item) => item.evidence.map((en
 const statuses = new Set(["not_run", "blocked", "failed", "passed", "waived"]);
 const procedureStates = new Set(["available", "partial", "missing"]);
 const inputStates = new Set(["available", "needed", "missing", "unknown", "optional"]);
-// Version 1.0.0 defines the complete audit set; adding targets requires a validator version update.
-const requiredTargets = new Set([
-  "candidate-engine-suite", "native-relocation", "hardening-and-resource-controls",
-  "package-and-install", "compiled-service-restore", "live-model-candidate",
-  "web-host-candidate", "desktop-host-candidate", "android-host-candidate", "spoiler-trials-issue26",
+// Version 1.0.0 fixes each target to its evidence layer and entire acceptance-case set.
+const targetContracts = new Map([
+  ["candidate-engine-suite", { layer: "deterministic_engine", cases: ["A11", "A15", "A21", "A25", "A26", "A27", "A28", "A29", "A30", "A34", "A37", "A38", "A42"] }],
+  ["native-relocation", { layer: "native_adapter", cases: ["A07", "A17", "A18", "A19", "A20", "A30", "A31", "A32", "A33", "A34"] }],
+  ["hardening-and-resource-controls", { layer: "fault_concurrency", cases: ["A11", "A15", "A21", "A25", "A26", "A27", "A28", "A29", "A30", "A34", "A37", "A38", "A42"] }],
+  ["package-and-install", { layer: "static", cases: ["A39", "A40", "A42"] }],
+  ["compiled-service-restore", { layer: "native_adapter", cases: ["A31", "A33", "A39"] }],
+  ["live-model-candidate", { layer: "live_model", cases: ["A01", "A02", "A03", "A04", "A05", "A06", "A07", "A09", "A14", "A22", "A25", "A31", "A33", "A35", "A36", "A37", "A38", "A39"] }],
+  ["web-host-candidate", { layer: "host_device", cases: ["A39", "A40", "A42"] }],
+  ["desktop-host-candidate", { layer: "host_device", cases: ["A39", "A40", "A42"] }],
+  ["android-host-candidate", { layer: "host_device", cases: ["A39", "A40", "A42"] }],
+  ["spoiler-trials-issue26", { layer: "live_model", cases: ["A41"] }],
 ]);
+const issue26Waivers = ["A41-hidden-state-live-waiver-issue26", "A41-prior-knowledge-live-waiver-issue26"];
+// V1 cannot bind a candidate package and actual host/device to each cited execution.
+const unpromotableV1 = new Set(["package-and-install", "compiled-service-restore", "live-model-candidate",
+  "web-host-candidate", "desktop-host-candidate", "android-host-candidate"]);
 const layers = new Set(["deterministic_engine", "native_adapter", "fault_concurrency", "static", "live_model", "host_device"]);
 const errors = [];
 const check = (condition, message) => { if (!condition) errors.push(message); };
 const exactRevision = (value) => typeof value === "string" && /^[0-9a-f]{40}$/.test(value);
 
 check(qualification.version === "1.0.0", "Unsupported qualification version");
+check(inventory.version === "1.0.0" && inventory.cases.every((item) => item.status !== "passed"),
+  "Traceability v1 cannot report case-level passes");
 check(qualification.candidate && typeof qualification.candidate === "object", "Candidate metadata is missing");
 const candidate = qualification.candidate ?? {};
 check(candidate.source_revision === null || exactRevision(candidate.source_revision), "Candidate source revision must be an exact commit");
@@ -37,13 +50,22 @@ check(candidate.fixture_sha256 == null || (typeof candidate.fixture_sha256 === "
 for (const field of ["plugin_sha256", "service_sha256", "runtime_build", "adapter_build"]) {
   check(candidate[field] === null || (typeof candidate[field] === "string" && /^[0-9a-f]{64}$/.test(candidate[field])), `Invalid candidate ${field}`);
 }
-check(Array.isArray(qualification.targets) && qualification.targets.length === requiredTargets.size,
+check(Array.isArray(qualification.targets) && qualification.targets.length === targetContracts.size,
   "Version 1.0.0 requires exactly ten qualification targets");
 const ids = new Set();
 for (const target of qualification.targets ?? []) {
   check(typeof target.id === "string" && !ids.has(target.id), "Target IDs must be unique strings");
   ids.add(target.id);
-  check(requiredTargets.has(target.id), "Unknown qualification target " + target.id);
+  check(targetContracts.has(target.id), "Unknown qualification target " + target.id);
+  const contract = targetContracts.get(target.id);
+  if (contract) {
+    check(target.layer === contract.layer, target.id + " must retain its evidence layer");
+    check(Array.isArray(target.cases) && target.cases.length === contract.cases.length &&
+      new Set(target.cases).size === contract.cases.length && target.cases.every((id) => contract.cases.includes(id)),
+    target.id + " must retain its complete case set");
+  }
+  check(target.status !== "passed" || !unpromotableV1.has(target.id),
+    target.id + " cannot claim a pass in qualification v1 without execution-bound package and host evidence");
   check(layers.has(target.layer), `${target.id} has an invalid evidence layer`);
   check(statuses.has(target.status), `${target.id} has an invalid disposition`);
   check(procedureStates.has(target.procedure_state), `${target.id} has an invalid procedure state`);
@@ -104,6 +126,17 @@ for (const target of qualification.targets ?? []) {
       if (target.id === "android-host-candidate") check(host?.physical === true, "Android support requires a physical device observation");
     }
   }
+  if (target.id === "spoiler-trials-issue26") {
+    check(target.status === "waived", "The issue #26 spoiler-trial status must remain waived");
+    const records = cases.get("A41")?.evidence ?? [];
+    check(Array.isArray(target.waiver_evidence_ids) && target.waiver_evidence_ids.length === issue26Waivers.length &&
+      issue26Waivers.every((id) => {
+        const matching = records.filter((entry) => entry.evidence_id === id);
+        return target.waiver_evidence_ids.includes(id) && matching.length === 1 &&
+          matching[0].disposition === "waived" && matching[0].layer === "live_model";
+      }),
+    "Both issue #26 spoiler waivers must remain visible and waived");
+  }
   if (target.status === "waived") {
     const eligible = new Set((target.cases ?? []).flatMap((id) => cases.get(id)?.evidence.map((entry) => entry.evidence_id) ?? []));
     check(Array.isArray(target.waiver_evidence_ids) && target.waiver_evidence_ids.length > 0 &&
@@ -116,7 +149,7 @@ for (const target of qualification.targets ?? []) {
   }
 }
 
-for (const id of requiredTargets) check(ids.has(id), "Required target " + id + " is missing");
+for (const id of targetContracts.keys()) check(ids.has(id), "Required target " + id + " is missing");
 
 if (errors.length) {
   for (const error of errors) console.error(error);

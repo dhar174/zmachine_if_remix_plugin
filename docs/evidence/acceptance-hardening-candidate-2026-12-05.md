@@ -19,3 +19,15 @@ At request-budget source `6b886d68e5c6391f142857050cc480e525ae2002`, the report 
 All 15 hosted PR checks passed at the documentation head ba01a83ac68486d26eb437fa97be859a346a7ae9, including Node 24 and 26 on Windows and Ubuntu. Limited independent source review reported the incorrect #29 merge reference and no behavioral finding; review of a corrected head is pending. [Hosted engine workflow](https://github.com/dhar174/zmachine_if_remix_plugin/actions/runs/47551244872)
 
 These checks concern Node's permission model for the fixed trusted worker and a single fixture-service instance. They do not establish a hostile-code security boundary, OS-level filesystem or network isolation, an entire-process memory limit, deployed edge rate controls, or per-user fairness. The earlier broad 155/156 run on changing source and its unverified cause remain recorded separately. The corrected candidate's final review and checks, later SQLite fault regression, packaged rehearsal, and actual host/device qualification are not established by this intake.
+
+## SQLite publication fault
+
+At tested revision `e5fb9a46e1b872a87bb16e78e23399211e11803f`, a test-only SQLite trigger aborts the receipt write after the transaction has attempted its head, event and authority updates. On Windows, the focused test passed 1/1 on Node 24.13.0 and 1/1 on Node 26.0.0; on Node 24 the original A30 case and this test passed 2/2 together. The test compares the previously committed head, event, receipt, authority and request rows; collects the one staged orphan; removes the trigger; then checks that the identical approved request commits once and its receipt replays exactly. These are fixture-level fault and retry observations, not a proof for all storage failures. [Test source](https://github.com/dhar174/zmachine_if_remix_plugin/blob/e5fb9a46e1b872a87bb16e78e23399211e11803f/engine/tests/turn-service.test.ts) · [Later threat-model report](https://github.com/dhar174/zmachine_if_remix_plugin/blob/fd36a797376c8993fed693bd1c1eb699ab58662d/docs/security/threat-model.md#sqlite-write-failure-during-publication)
+
+From `engine/` at the tested revision, the source report gives the combined Node 24 command:
+
+```powershell
+node --disable-warning=ExperimentalWarning --test --test-name-pattern 'A30 a verified|SQLite receipt write failure' tests/turn-service.test.ts
+```
+
+The result is attached to `e5fb9a46e1b872a87bb16e78e23399211e11803f`; the later source report is `fd36a797376c8993fed693bd1c1eb699ab58662d`. It does not by itself qualify that later head, a packaged candidate, or a host/device.

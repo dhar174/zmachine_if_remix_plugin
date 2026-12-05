@@ -96,35 +96,35 @@
       "references": [
         { "kind": "external_commit", "revision": "8916d41d980306abbfe00db1e4e01a178c22a1a7", "path": "docs/evidence/release-readiness.md" },
         { "kind": "external_commit", "revision": "8916d41d980306abbfe00db1e4e01a178c22a1a7", "path": "engine/scripts/verify-plugin-archive.mjs" },
-        { "kind": "external_commit", "revision": "a366ff2e37d632fb7abc46533049c6936ad9b5e2", "path": "engine/scripts/verify-service-stage.mjs" }
+        { "kind": "external_commit", "revision": "8916d41d980306abbfe00db1e4e01a178c22a1a7", "path": "engine/scripts/verify-service-stage.mjs" }
       ],
       "commands": ["node engine/scripts/verify-plugin-archive.mjs <full-candidate-commit>", "node engine/scripts/verify-service-stage.mjs <full-candidate-commit>", "node --test engine/scripts/verify-service-stage.test.mjs"],
-      "working_directory": ".",
+      "working_directory": "separate #32 worktree at 8916d41d980306abbfe00db1e4e01a178c22a1a7",
       "inputs": [
         { "name": "Full hardened candidate commit and exact checker revision", "state": "missing" },
         { "name": "Git, Node, npm, tar, OpenSSL and package-registry access", "state": "needed" },
         { "name": "Final package hashes, rights, dependency and private-content review", "state": "needed" }
       ],
-      "gap": "The draft scripts and compiled restore have been rehearsed on an earlier staged source. The placeholders require a selected hardened candidate."
+      "gap": "The #31 checkout lacks these draft scripts. Use a separate #32 checker worktree at 8916d41; the earlier staged source is not the final hardened candidate."
     },
     {
       "id": "compiled-service-restore",
       "cases": ["A31", "A33", "A39"],
       "layer": "native_adapter",
       "status": "blocked",
-      "procedure_state": "available",
+      "procedure_state": "partial",
       "references": [
         { "kind": "external_commit", "revision": "8916d41d980306abbfe00db1e4e01a178c22a1a7", "path": "docs/contracts/issue-32-operator-runbook.md" },
-        { "kind": "external_commit", "revision": "a366ff2e37d632fb7abc46533049c6936ad9b5e2", "path": "engine/scripts/verify-service-stage.mjs" }
+        { "kind": "external_commit", "revision": "8916d41d980306abbfe00db1e4e01a178c22a1a7", "path": "engine/scripts/verify-service-stage.mjs" }
       ],
       "commands": ["node engine/scripts/verify-service-stage.mjs <full-candidate-commit>", "node --test engine/scripts/compiled-restore-rehearsal.test.mjs engine/scripts/verify-service-stage.test.mjs engine/scripts/plugin-privacy-scan.test.mjs"],
-      "working_directory": ".",
+      "working_directory": "separate #32 worktree at 8916d41d980306abbfe00db1e4e01a178c22a1a7",
       "inputs": [
         { "name": "Packaged candidate with compatible fixture, runtime and adapter", "state": "missing" },
-        { "name": "Executable isolated browser-auth and identity-provider test harness at checker revision a366ff2e37d632fb7abc46533049c6936ad9b5e2", "state": "available" },
+        { "name": "Separate #32 checker worktree at 8916d41d980306abbfe00db1e4e01a178c22a1a7 with isolated browser-auth and identity-provider test harness", "state": "needed" },
         { "name": "Combined save, restore, stale-authority and continuation comparisons", "state": "needed" }
       ],
-      "gap": "The #32 checker exercised a compiled restore with test identities at an earlier staged source revision. Repeat it against the final hardened candidate."
+      "gap": "The earlier compiled restore was executed with checker a366ff2 on staged source 03a1e21. This #31 checkout lacks the scripts; use a separate #32 checker worktree at 8916d41 for the complete listed commands and repeat against the final hardened candidate."
     },
     {
       "id": "live-model-candidate",
