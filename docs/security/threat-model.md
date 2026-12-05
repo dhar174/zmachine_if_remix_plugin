@@ -61,6 +61,33 @@ node --disable-warning=ExperimentalWarning --test --test-concurrency=1 --test-na
 
 The authenticated relocation case exercised Editor approval, owner and payload checks, an existing scoped native-holder protection, interrupted publication, exact retry, and combined restore. The two relocation adapter cases exercised the seeded state and supported story, build, and input boundaries. The #30 cases checked token-exchange capacity and native recreation cancellation. These are local deterministic tests against the composed source and do not establish a live host or release result.
 
-Static review identified an unresolved identity-mapping question for protected scopes. Native inspection and the relocation request expose story-qualified object IDs, while the policy effect uses the corresponding legacy object ID and scope matching compares entity IDs literally. The exercised native-holder protection uses the legacy ID. Equivalence for an approved protection scoped to the story-qualified ID has not been established and is being reviewed under #29. See `engine/src/native/inspector.ts`, `engine/src/native/relocation.ts`, and `engine/src/policy/policy-resolver.ts`.
+Static review of that initial candidate identified an identity-mapping question for protected scopes. Native inspection and the relocation request exposed story-qualified object IDs, while the policy effect used the legacy object ID and scope matching compared entity IDs literally. The exercised native-holder protection used the legacy ID.
+
+The follow-up candidate `f3e91bd5b4a420d0c5b3c50ed4eaafdd9deaac2a` adds matching between those fixture IDs. Its authenticated case checks holder and container protections using qualified and legacy scopes, including ordinary native drop and gallery implicit take. It also checks historical policy and producing identity for signed relocation histories. With #30 at `f0150be5ed72dddd18a6350ac7119dafbd3a0348`, the detached composition tree `6f72139ea57ba842d957283484cc299f37d2d30c` passed 18 selected cases on Windows Node 24.13.0.
+
+Candidate `d00acce48c97cdecb6a31b00d9a0c1659d0dfb42` adds native key-parent and container-list consistency checks. Composed with the same #30 revision, its tree `ad050146acc17ef7210ec5f5f8a513c7d00d655e` passed 19 selected cases using the command below. Five additional world budget and recovery cases and six authentication, worker recovery and adapter cases passed. Build, typecheck, lint, and nine schema cases passed on the composition. These are focused checks of the stated revisions, and #29 acceptance and integration remain separate.
+
+```powershell
+node --disable-warning=ExperimentalWarning --test --test-concurrency=1 --test-name-pattern '#29|authenticated native object inspection|fixture inspector|fixture inspection|aborted native recreation|in-flight token exchanges|inspection and clarification|execution budget and corrupt checkpoints|cooperative deadline|A28–A29 process kill' tests/fixture-mcp.test.ts tests/native-relocation.test.ts tests/native-inspector.test.ts tests/security-native-recovery.test.ts tests/security-auth.test.ts tests/turn-service.test.ts
+node --disable-warning=ExperimentalWarning --test --test-concurrency=1 --test-name-pattern 'policy planning stops|one monotonic turn deadline|A21 offer cascades|world publication faults|A19/A30 generated identities' tests/world.test.ts
+node --disable-warning=ExperimentalWarning --test --test-concurrency=1 tests/security-auth.test.ts tests/security-native-recovery.test.ts tests/native-adapter.test.ts
+```
+
+## Native worker filesystem-permission feasibility
+
+The `f3e91bd` and `d00acce` compositions were checked in the disposable Windows checkout. A child process was started with `--permission`, the existing `--max-old-space-size=128`, an empty environment, and six explicit absolute `--allow-fs-read` grants. The grants correspond to the following checkout paths.
+
+- `engine/src` for the source worker, or `engine/dist` for the compiled worker
+- `engine/node_modules`
+- `engine/package.json`
+- `experiments/vm-checkpoint`
+- `experiments/vm-io`
+- `tests/fixtures/zmachine`
+
+No filesystem-write or child-process grant was supplied to the worker. On Node 24.13.0 and 26.0.0, source and compiled workers with those flags matched unrestricted worker identity, fingerprint, and full checkpoint for bootstrap, ordinary key take, relocation, and recreation. Both the bundled seeded story and the same fixture bytes supplied to the worker were exercised. Runtime permission queries reported the worker file readable, an unlisted checkout file unreadable, and write and child-process permissions unavailable. The four runtime and code-form combinations passed on both candidate trees.
+
+For the `d00acce` composition, the fixture SHA-256 was `96c80b804d4400ed1cf4f9e383727c4d7a0f2925e1eac4e6bbe15bd455190c2b`, the runtime build was `d225d898a0c93b7efc020549d16bda391561632c3cc5b06dc62119d498863454`, the source adapter was `6b80b698c07b7134aecbdb52d1980dba145ace47c08394e4564f1082d99b47bf`, and the compiled adapter was `87d561a6cdc712dd6250b8baef969785ff8b9b5324b9eea18c8779aa546cd5d0`. The compiled worker was built in the checkout. An installed package and other hosts were not exercised.
+
+This is a feasibility check of Node's permission model for the fixed worker, and the runtime has not been changed to use it. The granted directories are recursive and have not been minimized to individual files. Node describes its permission model as a safeguard for trusted code, without a hostile-code security guarantee. The Node 24 documentation does not list network access among its restricted resources. The Node 26 documentation describes a network permission, which this check did not exercise. OS-level filesystem and network isolation and a total-process memory limit remain unverified. [Node 24 permissions](https://nodejs.org/download/release/v24.13.0/docs/api/permissions.html) · [Node 26 permissions](https://nodejs.org/api/permissions.html)
 
 Release qualification still needs evidence for resource isolation, CPU and memory containment, request-rate controls, malicious story and model content, the full transfer and recovery threat cases, and the complete supported release configuration. Review the native mutation boundary against the version delivered by issue #29. [Issue #29](https://github.com/dhar174/zmachine_if_remix_plugin/issues/29)
