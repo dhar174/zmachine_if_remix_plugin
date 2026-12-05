@@ -233,3 +233,16 @@ Two bidirectional trials used the exact integrated service archive `876bcc47b1fb
 A repeated foreign import returned the same denial. The inspected SQLite heads, checkpoints, turn requests, events, import receipts, retained stories, and staged uploads matched their pre-attempt rows in both directions. Each destination then imported its own same-runtime save using the same staged upload. It published exactly one imported head and receipt, created a fresh generation, and continued the saved character input with the same native output and checkpoint as its local control. The temporary stores and containers were removed, and the signed test payloads stayed in memory.
 
 This verifies rejection for the two tested runtime identities. Moving an existing service between these configurations requires an explicit save migration decision. The local driver is `g6-portable-runtime-boundary.mjs`, SHA-256 `1d2497279fb93b3d954345c3ab91df900aaa8fed2e031467004fe9086fba0389`. It takes the retained service archive, directory of five public npm tarballs, and the Windows npm 11.12.1 CLI path. [Operator backup and rollback](../contracts/issue-32-operator-runbook.md#back-up-and-restore-a-store)
+
+### Signed saves across Windows Node versions
+
+Two bidirectional trials used the same Windows x64 machine and exact integrated service archive `876bcc47b1fb1aa5d41c9afd2bd160cacefd7cd0f7f8743ea4b7a6eb96f77381`. Both installed the archive's locked dependencies with npm 11.12.1 and used the compiled private-transfer service with a synthetic owner and disposable signing key. The seeded story, native runtime build, and compiled adapter matched in both runs. The observed runtime identities differed in Node and V8.
+
+| Save source | Import destination | Compiled import result |
+| --- | --- | --- |
+| Node 24.13.0, V8 13.6.233.17-node.37 | Node 26.0.0, V8 14.6.202.33-node.19 | `VALIDATION_FAILED`, `retry: none` |
+| Node 26.0.0, V8 14.6.202.33-node.19 | Node 24.13.0, V8 13.6.233.17-node.37 | `VALIDATION_FAILED`, `retry: none` |
+
+The signed save authenticated for the same synthetic owner and story before the checkpoint verifier returned `E_RUNTIME`. Repeating the cross-version import returned the same denial and preserved the inspected SQLite heads, checkpoints, turn requests, events, import receipts, retained stories, and staged uploads. Each compatible control used the same staged upload, imported into a fresh generation, and continued the character prompt with matching native output and checkpoint. The temporary stores were removed. The signed test payloads and key stayed in memory.
+
+The observations establish the save boundary between these tested Node and V8 versions on Windows. A service upgrade between them requires a separately verified migration path for existing saves or a rollback environment that preserves the producing runtime. The local `g6-node-version-boundary.mjs` driver has SHA-256 `92357161532c93a6db418ae1160165fcfa4288d220341cd5035e7c9392e29a06`. Run it under Windows Node 24.13.0 with the retained integrated service archive, npm 11.12.1 CLI path, and the Windows Node 26.0.0 executable. [Operator backup and rollback](../contracts/issue-32-operator-runbook.md#back-up-and-restore-a-store)
