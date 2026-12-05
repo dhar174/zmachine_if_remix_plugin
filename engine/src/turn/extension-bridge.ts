@@ -60,7 +60,8 @@ export function bridgeActionAllowed(context: ReturnType<typeof bridgeContext> | 
   if (!context?.at_anchor || action.anchor_id !== pedestalAnchor) return false;
   const { bridge } = context;
   switch (action.kind) {
-    case "bridge.author": return bridge === undefined && !hasWorld;
+    case "bridge.author":
+    case "bridge.generate": return bridge === undefined && !hasWorld;
     case "bridge.enter": return bridge?.owner === "native" && bridge.room_id === action.room_id;
     case "bridge.return": return bridge?.owner === "remix";
   }
@@ -82,19 +83,20 @@ export function bridgeTransition(image: TurnImage, turn: ProducingTurn, proposal
   let bridge: BridgeState;
   let world = snapshot.world;
   let capsule_id: string | null = null;
-  if (action.kind === "bridge.author") {
+  if (action.kind === "bridge.author" || action.kind === "bridge.generate") {
     const room_id = extensionRoomId(turn);
     const initial = { ...eventBase, id: eventId(0), kind: "seed" as const };
-    const room = { ...eventBase, id: eventId(1), kind: "change" as const, mode: "EDITOR" as const, subject: room_id };
+    const room = { ...eventBase, id: eventId(1), kind: "change" as const, mode, subject: room_id };
     const player = { ...room, id: eventId(2), subject: extensionPlayer };
     world = World.parse({
-      version: "1.0.0", player: extensionPlayer,
+      ...(mode === "EDITOR" ? { version: "1.0.0" } : { version: "2.0.0", rules: [], offers: [] }),
+      player: extensionPlayer,
       entities: [
         { id: room_id, label: action.label, kind: "location", region: pedestalRegion, source: room.id },
         { id: extensionPlayer, label: "Player", kind: "character", room: room_id, source: player.id },
       ],
       facts: [{ subject: room_id, field: "world:description", value: action.description, source: room.id, from: revision,
-        until: null, owner: "remix", visibility: "player", evidence: "editor_committed" }],
+        until: null, owner: "remix", visibility: "player", evidence: mode === "EDITOR" ? "editor_committed" : "play_committed" }],
       events: [{ id: initial.id, revision, kind: initial.kind }, room, player], exits: [], beliefs: [],
     });
     bridge = { version: "1.0.0", anchor_id: pedestalAnchor, room_id, owner: "native" };

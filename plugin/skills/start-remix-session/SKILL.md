@@ -9,3 +9,5 @@ Read the [v1 fixture contract](../../references/fixture-mcp.v1.md).
 2. Pick a fresh request ID and call `set_input_mode` for Editor. Ask the owner to open the returned link, record the exact initial directive, and share the source reference.
 3. Get the compiler context with `get_turn_context` and interpret the recorded text in `prepare_turn`. Show supported and unresolved clauses. The fixture is still a draft. Send the subset link so the owner can select supported clauses and approve the exact policy and patch in the browser.
 4. Repeat the identical preparation to retrieve the selected candidate. Commit it using the original target and directive source reference. Describe the opening state from the committed receipt and `get_turn_context`. Preserve the exact commit arguments for recovery.
+
+When the recorded directive permits the pedestal expansion, use `compiler.pedestal_policy` and the fixture contract to scope the allowances, including the exact read-only endpoint participants. Keep the original opening and record a pre-opening mutation as unresolved.

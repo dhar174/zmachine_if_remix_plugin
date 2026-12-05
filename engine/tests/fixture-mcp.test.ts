@@ -4,7 +4,7 @@ import { spawn } from "node:child_process";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 import { once } from "node:events";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { request } from "node:http";
 import { createRequire } from "node:module";
 import type { IncomingMessage } from "node:http";
@@ -20,6 +20,7 @@ import { compilerView, fixtureContext, receiptView } from "../src/fixture/sessio
 import { ContextMemory, FactSelection, NarrationCheck, ReadExplanation } from "../src/fixture/read-contracts.ts";
 import { createFixtureExecutor } from "../src/fixture/synthetic-world.ts";
 import { fixtureServer } from "../src/mcp/server.ts";
+import { createDemoTrace } from "../src/mcp/demo-trace.ts";
 import { scopes } from "../src/mcp/tools.ts";
 import { capture, checkpointView, fingerprint, heidiStory, nativePayload, nativeStory, openStory, priorFixtureAdapter, restore, send, storyBytes } from "../src/native/checkpoint.ts";
 import { createNativeFixtureExecutor } from "../src/native/executor.ts";
@@ -56,7 +57,8 @@ const protection = (id: string, field: string) => ({
 });
 
 async function harness(directory: string, browserEnabled = true, fault?: (point: FaultPoint) => void,
-  profile: "synthetic" | "synthetic-rules" | "native-z5" = "synthetic", clock = Date.now, transfers = false, heidiTrial = true) {
+  profile: "synthetic" | "synthetic-rules" | "native-z5" = "synthetic", clock = Date.now, transfers = false,
+  heidiTrial = true, trace?: ReturnType<typeof createDemoTrace>) {
   const executor = profile === "native-z5" ? createNativeFixtureExecutor() : createFixtureExecutor();
   const service = new TurnService(join(directory, "fixture.sqlite"), executor, clock, fault, profile,
     transfers ? { key: Buffer.alloc(32, 42), heidiTrial } : undefined);
@@ -72,7 +74,7 @@ async function harness(directory: string, browserEnabled = true, fault?: (point:
     callback: () => Promise.resolve(),
     metadata: { resource: "https://fixture.test/resource", authorization_servers: ["https://idp.test/"], scopes_supported: Object.values(scopes) },
   };
-  const server = fixtureServer(service, origin, auth, { browserEnabled });
+  const server = fixtureServer(service, origin, auth, { browserEnabled, ...(trace ? { trace } : {}) });
   server.listen(0, "127.0.0.1");
   await once(server, "listening");
   const address = server.address();
@@ -691,6 +693,479 @@ async function commitFixtureEdit(fixture: Awaited<ReturnType<typeof harness>>, h
   if (publish) assert.equal(outcome.parse(await fixture.call("commit_turn", commit)).status, "COMMITTED");
   return commit;
 }
+
+void test("#27 demo trace preserves known references in prose and structured values", (t) => {
+  const directory = mkdtempSync(join(tmpdir(), "zirp-integrated-trace-"));
+  const path = join(directory, "trace.ndjson");
+  const trace = createDemoTrace(path, fileURLToPath(new URL("../../", import.meta.url)));
+  t.after(() => {
+    trace.close();
+    rmSync(directory, { recursive: true, force: true });
+  });
+  trace.write(trace.begin(), "inspect_session", 1, { text: "Inspect remix:vault.keeper." }, {
+    entity_id: "remix:vault.keeper", other_id: "remix:vault.keeper..", reference: "Here is remix:vault.keeper.. today.",
+  });
+  const refs = { fact: "fact:private-fact", evidence: "evidence:private-evidence", policy: "policy:private-policy", scope: "scope:private-scope" };
+  trace.write(trace.begin(), "inspect_session", 1, { refs }, { refs });
+  trace.write(trace.begin(), "get_turn_context", 1, { refs }, { refs });
+  const body = readFileSync(path, "utf8");
+  const [first, ...later] = body.trim().split("\n").map((line) => JSON.parse(line) as unknown);
+  const captured = z.object({
+    arguments: z.object({ text: z.string() }),
+    result: z.object({ entity_id: z.string(), other_id: z.string(), reference: z.string() }),
+  }).parse(first);
+  assert.equal(captured.arguments.text, "Inspect " + captured.result.entity_id + ".");
+  assert.equal(captured.result.reference, "Here is " + captured.result.other_id + " today.");
+  assert.notEqual(captured.result.entity_id, captured.result.other_id);
+  const references = z.object({ refs: z.record(z.string(), z.string()) });
+  const linked = later.map((row) => z.object({ arguments: references, result: references }).parse(row));
+  assert.equal(linked.length, 2);
+  for (const [category, original] of Object.entries(refs)) {
+    const alias = linked[0]?.result.refs[category];
+    assert.ok(alias?.startsWith("<" + category + "-"));
+    assert.ok(!body.includes(original));
+    assert.ok(linked.every((row) => row.arguments.refs[category] === alias && row.result.refs[category] === alias));
+  }
+});
+
+void test("#27 runs the private seeded Z5 Play, generation, Editor, revisit and recovery loop", async (t) => {
+  const directory = mkdtempSync(join(tmpdir(), "zirp-integrated-demo-"));
+  const image = () => publishedImage(join(directory, "fixture.sqlite"));
+  const tracePath = join(directory, "demo.ndjson");
+  const checkout = fileURLToPath(new URL("../../", import.meta.url));
+  const otherWorktree = mkdtempSync(join(directory, "other-checkout-"));
+  writeFileSync(join(otherWorktree, ".git"), "gitdir: /example/worktrees/other\n");
+  const deniedTrace = join(otherWorktree, "demo.ndjson");
+  assert.throws(() => createDemoTrace(deniedTrace, checkout), /outside Git worktrees/u);
+  assert.equal(existsSync(deniedTrace), false);
+  const trace = createDemoTrace(tracePath, checkout);
+  const fixture = await harness(directory, true, undefined, "native-z5", Date.now, true, false, trace);
+  t.after(async () => {
+    await fixture.close();
+    trace.close();
+    rmSync(directory, { recursive: true, force: true });
+  });
+
+  const upload = await fixture.upload("/private-story", storyBytes(), "owner", { "x-upload-purpose": "open" });
+  assert.equal(upload.status, 200, await upload.clone().text());
+  const { value: launch } = z.object({ ok: z.literal(true), value: z.string() }).parse(await upload.json());
+  const draft = await fixture.open(launch);
+  assert.equal(draft.story_sha256, nativeStory);
+  assert.equal(draft.state, "draft");
+  assert.equal(draft.native?.projection, null);
+
+  const permission = (id: string, action: string, origins: string[], domains: string[], entity_ids: string[], region_ids: string[]) => ({
+    kind: "permission", id, action, decision: "allow", triggers: ["player_attempt"], scope: { origins, domains, entity_ids, region_ids },
+  });
+  const region = ["region:pedestal-extension"];
+  const permits = [
+    permission("rule:demo-room", "generate.location", ["remix"], ["identity", "presentation"], [], region),
+    permission("rule:demo-passage", "generate.connection", ["remix"], ["topology"], [], region),
+    permission("rule:demo-native-topology", "generate.connection", ["native"], ["topology"],
+      ["native:object-21", "native:object-29", "native:object-35"], []),
+    permission("rule:demo-native-progression", "generate.connection", ["native"], ["progression"],
+      ["native:object-34", "native:fixture"], []),
+    permission("rule:demo-character", "generate.character", ["remix"], ["identity", "presentation"], [], region),
+    permission("rule:demo-item", "generate.item", ["remix"], ["identity", "inventory"], [], region),
+    permission("rule:demo-rule", "generate.rule", ["remix"], ["characterization", "inventory"], [], region),
+  ];
+  const fidelity = "Preserve the original game’s authored progression and characterization.";
+  const allow = "Allow a new room and its passage, local characters and non-container items, and bounded witnessed-speech rules only beyond the basalt pedestal inside Records Vault.";
+  const setInscription = "Set the fixture inscription once to “Listen closely.”";
+  const preOpening = "Before the original opening plays, replace it with a different opening.";
+  const source = await fixture.record(draft.head, "request:demo-initial", "initial", [fidelity, allow, setInscription, preOpening].join(" "));
+  const { text, source_id, context_digest } = source.compiler;
+  const initial = { version, target: source.target, action: { ...source.action, interpretation: {
+    version, context_digest, clauses: [
+      clause(text, source_id, "fidelity", fidelity, [{ kind: "preference", text: fidelity }]),
+      clause(text, source_id, "allow", allow, permits),
+      clause(text, source_id, "inscription", setInscription, [assignment("presentation:inscription", "Listen closely.")]),
+      clause(text, source_id, "opening", preOpening, [{ kind: "unresolved", reason: "The original opening already ran." }]),
+    ],
+  } } };
+  const ref = { version, session_id: draft.head.session_id, branch_id: draft.head.branch_id };
+  const read = async () => context.parse(await fixture.call("get_turn_context", ref)).context;
+  const inactive = z.object({ status: z.literal("INACTIVE"), proposal_digest: z.string(),
+    clauses: z.array(z.object({ id: z.string(), status: z.string() })) }).parse(
+    await fixture.call("prepare_turn", initial));
+  assert.deepEqual(inactive.clauses, [
+    { id: "fidelity", status: "supported" },
+    { id: "allow", status: "supported" },
+    { id: "inscription", status: "supported" },
+    { id: "opening", status: "unresolved" },
+  ]);
+  assert.equal((await read()).state, "draft");
+  assert.equal((await fixture.post("/fixture-subset", {
+    source_ref: source.action.source_ref, proposal_digest: inactive.proposal_digest, clause_ids: ["fidelity", "allow", "inscription"],
+  })).status, 303);
+  const initialCandidate = prepared.parse(await fixture.call("prepare_turn", initial));
+  await fixture.approve(initialCandidate);
+  const activated = await fixture.call("commit_turn", { ...initial, action: source.action, ...initialCandidate });
+  assert.equal(outcome.parse(activated).status, "COMMITTED", JSON.stringify(activated));
+  assert.deepEqual((await read()).native?.opening, draft.native?.opening);
+  assert.ok((await read()).facts.some(({ field, value }) => field === "presentation:inscription" && value === "Listen closely."));
+  const policy = image().snapshot.policy;
+  assert.equal(policy.policy_amendment.defaults.fidelity, "preserve_authored_behavior");
+  assert.equal(policy.policy_amendment.defaults.unlisted_generation, "deny");
+  assert.ok(policy.preferences.some(({ text: preference }) => preference === fidelity));
+  assert.equal(policy.world_patch.length, 0);
+
+  const native = async (id: string, command: string) => {
+    const result = await commitFixtureInput(fixture, (await read()).head, "request:demo-" + id, { kind: "line", text: command });
+    return { ...result, visible: receipt.parse(result.result).receipt };
+  };
+  assert.equal((await native("key", "take brass key")).visible.in_fiction_result, "success");
+  const panel = await native("panel", "take stone panel");
+  assert.equal(panel.visible.in_fiction_result, "failure");
+  assert.equal(panel.visible.time_cost, 1);
+  assert.match(panel.visible.native_output.join("\n"), /chime/iu);
+  const afterPanel = await read();
+  assert.deepEqual(await fixture.call("commit_turn", panel.commit), panel.result);
+  assert.deepEqual(await read(), afterPanel);
+  assert.equal((await native("approach", "north")).visible.in_fiction_result, "success");
+  assert.equal((await native("locked", "north")).visible.in_fiction_result, "failure");
+  assert.equal((await native("unlock", "unlock vault door with brass key")).visible.in_fiction_result, "success");
+  assert.equal((await native("open", "open vault door")).visible.in_fiction_result, "success");
+  assert.equal((await native("vault", "north")).visible.in_fiction_result, "success");
+  const vault = await read();
+  assert.equal(vault.native?.projection?.room.name, "Records Vault");
+  assert.equal(vault.extension_anchor, "anchor:fixture-pedestal");
+  assert.ok(vault.operations.includes("bridge.generate"));
+  const frozen = image().native;
+  const frozenDigest = image().checkpoint.native_state.payload_sha256;
+
+  const request = async (id: string, action: unknown) => ({
+    version, target: { ...(await read()).head, request_id: "request:demo-" + id }, action,
+  });
+  const stage = async (args: Awaited<ReturnType<typeof request>>) => {
+    const result = await fixture.call("prepare_turn", args);
+    assert.equal(outcome.parse(result).status, "PREPARED", JSON.stringify(result));
+    return prepared.parse(result);
+  };
+  const playAction = async (id: string, action: unknown) => {
+    const args = await request(id, action);
+    const commit = { ...args, ...await stage(args) };
+    const result = await fixture.call("commit_turn", commit);
+    assert.equal(outcome.parse(result).status, "COMMITTED", JSON.stringify(result));
+    return { commit, visible: receipt.parse(result).receipt };
+  };
+  const refuse = async (id: string, action: unknown, status: string) => {
+    const before = image();
+    const result = await fixture.call("prepare_turn", await request(id, action));
+    assert.equal(outcome.parse(result).status, status, JSON.stringify(result));
+    assert.deepEqual(image(), before);
+  };
+  const mode = async (command: "/edit" | "/play") => {
+    const response = await fixture.post("/fixture-mode", { ...(await read()).head, request_id: "request:demo-mode", command });
+    assert.equal(response.status, 200, await response.text());
+  };
+  const inspect = async (query: unknown) => fixture.call("inspect_session", { ...ref, expected_head: (await read()).head, query });
+  const fact = async (entity_id: string, field: string) =>
+    z.object({ fact: FactSelection }).parse(await inspect({ kind: "fact", entity_id, field })).fact;
+  const knownHolder = async (item: string, holder: string) => {
+    const selected = await fact(item, "inventory:holder");
+    assert.equal(selected.status, "PRESENT");
+    assert.equal(selected.fact.value, holder);
+  };
+  const editPolicy = async (id: string, text: string, entry: unknown) =>
+    commitFixtureEdit(fixture, (await read()).head, "request:demo-" + id, "amendment", text, entry);
+  const editRoom = async (id: string, room: string, value: string, publish = true) =>
+    commitFixtureEdit(fixture, (await read()).head, "request:demo-" + id, "assignment", "Describe the room as " + value,
+      { kind: "assignment", entity_id: room, field: "world:description", value }, publish);
+
+  const roomAction = {
+    kind: "bridge.generate", anchor_id: vault.extension_anchor, label: "Listening Alcove", description: "Its walls carry echoes.",
+  };
+  await refuse("wrong-anchor", { ...roomAction, anchor_id: "anchor:other" }, "CAPABILITY_MISSING");
+  for (const omitted of permits.slice(0, 4)) {
+    const atVault = image();
+    const { policy } = atVault.snapshot;
+    const denied = previewPolicy({ ...atVault.snapshot, extension_anchor: bridgeContext(atVault),
+      policy: { ...policy, policy_amendment: { ...policy.policy_amendment,
+        generation_rules: policy.policy_amendment.generation_rules.filter(({ id }) => id !== omitted.id),
+      } },
+    }, { ...atVault.snapshot.head, version, request_id: "request:demo-no-allowance", mode: "PLAY",
+      operations: [roomAction], declared_effects: [], amendment: null });
+    assert.ok(!denied.ok, omitted.id);
+    assert.equal(denied.error.status, "POLICY_CONFLICT");
+  }
+  const atVault = image();
+  const excess = previewPolicy({ ...atVault.snapshot, extension_anchor: bridgeContext(atVault) }, {
+    ...atVault.snapshot.head, version, request_id: "request:demo-extra-effect", mode: "PLAY", operations: [roomAction],
+    declared_effects: [{ entity_id: "native:object-34", field: "progression:locked", change: "write" }], amendment: null,
+  });
+  assert.ok(!excess.ok);
+  assert.equal(excess.error.status, "VALIDATION_FAILED");
+  const { commit, visible: generated } = await playAction("room", roomAction);
+  assert.equal(generated.bridge?.transition, "bridge.generate");
+  assert.equal(generated.bridge?.scene.owner, "native");
+  assert.equal(generated.time_cost, 0);
+  assert.ok(generated.grounded_claims?.some(({ claim }) => claim.kind === "overlay.create" && claim.label === roomAction.label));
+  assert.deepEqual((await read()).clocks, vault.clocks);
+  assert.deepEqual(receipt.parse(await fixture.call("commit_turn", commit)).receipt, generated);
+  const alteredRoom = { ...commit, action: { ...roomAction, label: "Different room" } };
+  assert.equal(outcome.parse(await fixture.call("commit_turn", alteredRoom)).status, "VALIDATION_FAILED");
+  assert.equal(outcome.parse(await fixture.call("commit_turn", commit, "other")).status, "VALIDATION_FAILED");
+  assert.equal(image().checkpoint.native_state.payload_sha256, frozenDigest);
+  const room = generated.bridge?.scene.room_id;
+  assert.ok(room);
+  const enter = { kind: "bridge.enter", anchor_id: vault.extension_anchor, room_id: room };
+  const leave = { kind: "bridge.return", anchor_id: vault.extension_anchor };
+  const character = (label: string, description: string) => ({ kind: "overlay.generate", entity: { kind: "character", label, description } });
+  await refuse("generate-outside", character("Keeper", "A careful archivist."), "CAPABILITY_MISSING");
+  const entered = await playAction("enter", enter);
+  assert.equal(entered.visible.time_cost, 0);
+  assert.equal((await read()).native?.projection, null);
+  assert.ok((await read()).operations.includes("overlay.generate"));
+  assert.ok((await read()).operations.includes("overlay.inventory"));
+  await playAction("keeper", character("Keeper", "A careful archivist."));
+  const npc = (await read()).overlay_entities?.find(({ label }) => label === "Keeper")?.id;
+  assert.ok(npc);
+  const description = await fact(npc, "world:description");
+  assert.equal(description.status, "PRESENT");
+  assert.equal(description.fact.value, "A careful archivist.");
+  const keepsake = { kind: "overlay.generate", entity: { kind: "item", label: "Echo token", holder_id: npc } };
+  await playAction("token", keepsake);
+  const item = (await read()).overlay_entities?.find(({ label }) => label === "Echo token")?.id;
+  assert.ok(item);
+  await knownHolder(item, npc);
+  const inventory = (operation: string) => ({ kind: "overlay.inventory", operation, item_id: item });
+  await refuse("take-npc-token", inventory("take"), "NEEDS_CLARIFICATION");
+  const speechText = "We are old friends.";
+  const topic = "topic:old-friends";
+  const rule = { version, id: "behavior:demo-gossip", owner: npc, when: { kind: "speech" },
+    conditions: [{ kind: "speech.equals", text: speechText }, { kind: "topic.unknown", topic }, { kind: "offer.eligible", item }],
+    effects: [{ kind: "belief.record", topic }, { kind: "offer.create", item }],
+  };
+  assert.equal((await playAction("rule", { kind: "rule.install", mode: "PLAY", rule })).visible.time_cost, 0);
+  const spoken = await playAction("speech", { kind: "overlay.speech", text: speechText });
+  assert.equal(spoken.visible.time_cost, 1);
+  assert.equal(spoken.visible.event_ids.length, 3);
+  const offer = (await read()).pending_offers?.[0];
+  assert.ok(offer);
+  assert.equal(offer.item, item);
+  await knownHolder(item, npc);
+  await playAction("accept", { kind: "offer.accept", offer_id: offer.id });
+  await knownHolder(item, "remix:player");
+  await playAction("late-character", character("Courier", "A late-arriving visitor."));
+  const late = (await read()).overlay_entities?.find(({ label }) => label === "Courier")?.id;
+  assert.ok(late);
+  assert.equal((await fact(npc, "relationship:remix:player")).status, "UNRESOLVED");
+
+  await mode("/edit");
+  const knowledge = async (actor_id: string) =>
+    z.object({ memories: z.array(ContextMemory) }).parse(await inspect({ kind: "knowledge", actor_id })).memories;
+  const witnessed = await knowledge(npc);
+  assert.ok(witnessed.some((entry) => entry.kind === "belief" && entry.actor_id === npc && entry.topic === topic));
+  assert.ok(witnessed.some((entry) => entry.kind === "speech" && entry.text === speechText));
+  assert.deepEqual(await knowledge(late), []);
+  await mode("/play");
+
+  const saved = await read();
+  const savedImage = image();
+  const save_id = await saveCombined(fixture, saved.head, "request:demo-save");
+  await playAction("first-drop", inventory("drop"));
+  await knownHolder(item, room);
+  await refuse("forged-grant", inventory("grant"), "NEEDS_APPROVAL");
+  await mode("/edit");
+  const grant = await request("grant", inventory("grant"));
+  const fixedGrant = await stage(grant);
+  const grantReview = await fixture.get("/candidate?id=" + fixedGrant.candidate_id);
+  assert.equal(grantReview.status, 200);
+  const grantDiff = await grantReview.text();
+  for (const text of [item, room, "remix:player", "inventory.transfer"]) assert.ok(grantDiff.includes(text), text);
+  assert.equal(outcome.parse(await fixture.call("commit_turn", { ...grant, ...fixedGrant })).status, "NEEDS_APPROVAL");
+  await fixture.approve(fixedGrant);
+  const grantCommit = { ...grant, ...fixedGrant };
+  const granted = receipt.parse(await fixture.call("commit_turn", grantCommit)).receipt;
+  assert.equal(granted.time_cost, 0);
+  assert.deepEqual(receipt.parse(await fixture.call("commit_turn", grantCommit)).receipt, granted);
+  await knownHolder(item, "remix:player");
+  await mode("/play");
+  await playAction("drop-once", inventory("drop"));
+  await knownHolder(item, room);
+  assert.equal(image().checkpoint.clocks.native, vault.clocks?.native);
+  await playAction("take-back", inventory("take"));
+  await mode("/edit");
+  await editPolicy("retain-item", "Keep the Echo token in my possession.", {
+    kind: "invariant", id: "rule:demo-possession", protected: true,
+    scope: { origins: ["remix"], domains: ["inventory"], entity_ids: [item], region_ids: [] },
+    guard: { id: "inventory.possession", enforcement: "structural", parameters: { item, holder: "remix:player" } },
+  });
+  await mode("/play");
+  await refuse("protected-drop", inventory("drop"), "POLICY_CONFLICT");
+  const describe = (id: string, entity_ids: string[], field = "world:description") => ({
+    ...protection(id, field), scope: { origins: ["remix"], domains: ["presentation"], entity_ids, region_ids: [] },
+  });
+  await editPolicy("protect-descriptions", "Protect the room and keeper descriptions.", describe("rule:demo-protected", [room, npc]));
+  const rewrite = "Replace all descriptions.";
+  const broad = await fixture.record((await read()).head, "request:demo-broad", "assignment", rewrite);
+  const replacement = { kind: "assignment", entity_id: room, field: "world:description", value: "A different room." };
+  const recordedAction = { ...broad.action, interpretation: { version, context_digest: broad.compiler.context_digest,
+    clauses: [clause(rewrite, broad.compiler.source_id, "rewrite", rewrite, [replacement, { ...replacement, entity_id: npc }])] } };
+  assert.equal(outcome.parse(await fixture.call("prepare_turn", { version, target: broad.target, action: recordedAction })).status,
+    "POLICY_CONFLICT");
+  await refuse("shortcut", { ...enter, room_id: "remix:bypass" }, "CAPABILITY_MISSING");
+  await editPolicy("replace-protection", "Allow room descriptions to change, protect its private notes, and keep the keeper description protected.", {
+    kind: "supersession", old_rule_id: "rule:demo-protected",
+    replacement: describe("rule:demo-room-private-note", [room], "world:private_note"),
+    retained: [describe("rule:demo-keeper-retained", [npc])],
+  });
+  const amended = image().snapshot.policy.policy_amendment.invariants;
+  assert.ok(!amended.some(({ id }) => id === "rule:demo-protected"));
+  for (const id of ["rule:demo-room-private-note", "rule:demo-keeper-retained"]) {
+    assert.deepEqual(amended.find((entry) => entry.id === id)?.supersedes, ["rule:demo-protected"]);
+  }
+  const described = "The walls answer only in whispers.";
+  await editRoom("update-description", room, described);
+  await editPolicy("disable-items", "Allow no more generated items.", {
+    ...permits[5], id: "rule:demo-stop-items", decision: "deny",
+  });
+  await mode("/play");
+  await refuse("new-item-disabled", { ...keepsake, entity: { ...keepsake.entity, label: "New token" } }, "POLICY_CONFLICT");
+  await knownHolder(item, "remix:player");
+
+  const beforeClaim = image();
+  const checked = z.object({ narration: NarrationCheck }).parse(await inspect({ kind: "narration",
+    generation_id: spoken.visible.generation_id, request_id: spoken.visible.request_id,
+    claims: [{ evidence_id: null, claim: { kind: "overlay.connect", connection: "remix:invented", from: room, to: "remix:elsewhere" } }],
+  })).narration;
+  assert.equal(checked.status, "FALLBACK");
+  assert.deepEqual(checked.defects, [{ index: 0, code: "UNSUPPORTED_CLAIM" }]);
+  assert.deepEqual(image(), beforeClaim);
+  const left = await playAction("leave", leave);
+  assert.equal(left.visible.time_cost, 0);
+  assert.equal(left.visible.bridge?.scene.capsule_id, entered.visible.bridge?.scene.capsule_id);
+  assert.deepEqual(image().native, frozen);
+  await playAction("revisit", enter);
+  const visited = await read();
+  assert.deepEqual(visited.overlay_entities, saved.overlay_entities);
+  assert.ok(visited.facts.some(({ entity_id, value }) => entity_id === room && value === described));
+  await knownHolder(item, "remix:player");
+  const portableImage = image();
+  const portableSave = await saveCombined(fixture, visited.head, "request:demo-portable-save");
+  await mode("/edit");
+  assert.deepEqual(await knowledge(npc), witnessed);
+  const abandoned = await editRoom("abandoned-edit", room, "This should never be published.", false);
+  const inventedCandidate = { ...abandoned, candidate_id: "candidate:" + randomUUID() };
+  assert.equal(outcome.parse(await fixture.call("commit_turn", inventedCandidate)).status, "VALIDATION_FAILED");
+  const restoreArgs = { version, target: { ...(await read()).head, request_id: "request:demo-restore" }, save_id };
+  await reviewRestore(fixture, restoreArgs);
+  assert.equal(outcome.parse(await fixture.call("restore_session", restoreArgs)).status, "RESTORED");
+  const restored = await read();
+  assert.notEqual(restored.head.generation_id, saved.head.generation_id);
+  assert.deepEqual(restored.restored_from, saved.head);
+  assert.equal(restored.mode, "PLAY");
+  assert.deepEqual(restored.facts, saved.facts);
+  assert.deepEqual(restored.clocks, saved.clocks);
+  assert.deepEqual(image().snapshot.policy, savedImage.snapshot.policy);
+  assert.deepEqual(image().snapshot.world, savedImage.snapshot.world);
+  assert.deepEqual(image().native, savedImage.native);
+  assert.equal(outcome.parse(await fixture.call("commit_turn", abandoned)).status, "STALE_REVISION");
+  await playAction("new-branch-item", { ...keepsake, entity: { ...keepsake.entity, label: "New token", holder_id: room } });
+  assert.ok((await read()).overlay_entities?.some(({ label }) => label === "New token"));
+
+  await playAction("return-to-native", leave);
+  const reference = restore(nativePayload.parse(frozen).checkpoint, storyBytes());
+  const expected = send(reference, { kind: "line", text: "roll" });
+  const resumed = await native("resume-roll", "roll");
+  assert.deepEqual(resumed.visible.native_output, [expected.delta]);
+  assert.deepEqual(nativePayload.parse(image().native).checkpoint, capture(reference));
+  await native("menu", "menu");
+  const menu = await read();
+  assert.equal(menu.pending_input, "character");
+  const menuSave = await saveCombined(fixture, menu.head, "request:demo-menu-save");
+  const characterInput = { kind: "character" as const, value: "a" };
+  const continued = await commitFixtureInput(fixture, menu.head, "request:demo-char-first", characterInput);
+  const menuRestore = { version, target: { ...(await read()).head, request_id: "request:demo-menu-restore" }, save_id: menuSave };
+  await reviewRestore(fixture, menuRestore);
+  assert.equal(outcome.parse(await fixture.call("restore_session", menuRestore)).status, "RESTORED");
+  assert.equal((await read()).pending_input, "character");
+  const repeated = await commitFixtureInput(fixture, (await read()).head, "request:demo-char-repeat", characterInput);
+  assert.deepEqual(receipt.parse(repeated.result).receipt.native_output, receipt.parse(continued.result).receipt.native_output);
+
+  const destinationDir = mkdtempSync(join(tmpdir(), "zirp-integrated-portable-"));
+  const destination = await harness(destinationDir, true, undefined, "native-z5", Date.now, true);
+  t.after(async () => {
+    await destination.close();
+    rmSync(destinationDir, { recursive: true, force: true });
+  });
+  const selection = { session_id: ref.session_id, branch_id: ref.branch_id, save_id: portableSave };
+  const exportReview = await fixture.post("/private-export-review", selection);
+  assert.equal(exportReview.status, 200);
+  const download = /download:[0-9a-f-]{36}/u.exec(await exportReview.text())?.[0];
+  assert.ok(download);
+  const exported = await fixture.post("/private-export", { ...selection, download });
+  assert.equal(exported.status, 200);
+  const packageBytes = Buffer.from(await exported.arrayBuffer());
+  const importedStory = await destination.upload("/private-story", storyBytes(), "owner", { "x-upload-purpose": "combined" });
+  assert.equal(importedStory.status, 200, await importedStory.clone().text());
+  const { value: handle } = z.object({ ok: z.literal(true), value: z.string() }).parse(await importedStory.json());
+  const imported = await destination.upload("/private-import", packageBytes, "owner", {
+    "x-story-handle": handle, "x-import-request": randomUUID(),
+  });
+  assert.equal(imported.status, 200, await imported.clone().text());
+  const { value } = z.object({ ok: z.literal(true), value: importedSession }).parse(await imported.json());
+  assert.notEqual(value.head.session_id, saved.head.session_id);
+  assert.notEqual(value.head.generation_id, saved.head.generation_id);
+  const relocated = publishedImage(join(destinationDir, "fixture.sqlite"));
+  assert.deepEqual(relocated.native, portableImage.native);
+  assert.deepEqual(relocated.snapshot.world, portableImage.snapshot.world);
+  assert.deepEqual(relocated.snapshot.policy, portableImage.snapshot.policy);
+  assert.deepEqual(relocated.checkpoint.clocks, portableImage.checkpoint.clocks);
+
+  const otherStory = readFileSync(new URL("../../tests/fixtures/zmachine/heidi/Heidi.z5", import.meta.url));
+  const otherUpload = await destination.upload("/private-story", otherStory, "owner", { "x-upload-purpose": "open" });
+  assert.equal(otherUpload.status, 200);
+  const { value: otherLaunch } = z.object({ ok: z.literal(true), value: z.string() }).parse(await otherUpload.json());
+  const otherDraft = await destination.open(otherLaunch);
+  const otherRef = await activateFixture(destination, otherDraft);
+  const otherView = context.parse(await destination.call("get_turn_context", otherRef)).context;
+  assert.equal(otherView.story_sha256, heidiStory);
+  assert.ok(!otherView.operations.includes("bridge.generate"));
+  const wrongStory = { version, target: { ...otherView.head, request_id: "request:demo-wrong-story" }, action: roomAction };
+  assert.equal(outcome.parse(await destination.call("prepare_turn", wrongStory)).status, "CAPABILITY_MISSING");
+
+  const secondRef = await activateFixture(fixture);
+  const readSecond = async () => context.parse(await fixture.call("get_turn_context", secondRef)).context;
+  const originalSession = await read();
+  const secondSession = await readSecond();
+  assert.notEqual(secondSession.head.session_id, originalSession.head.session_id);
+  const crossSession = { ...commit, target: { ...secondSession.head, request_id: commit.target.request_id } };
+  assert.equal(outcome.parse(await fixture.call("commit_turn", crossSession)).status, "VALIDATION_FAILED");
+  assert.deepEqual(await read(), originalSession);
+  assert.deepEqual(await readSecond(), secondSession);
+
+  const body = readFileSync(tracePath, "utf8");
+  assert.doesNotMatch(body, /https?:\/\/|Bearer|fixture=owner|csrf-owner/u);
+  for (const secret of [launch, grant.target.session_id, grant.target.generation_id, fixedGrant.candidate_id, save_id]) {
+    assert.ok(!body.includes(secret));
+  }
+  const traceSchema = z.object({ tool: z.string(), sequence: z.int().positive(), elapsed_ms: z.int().nonnegative(),
+    arguments: z.object({
+      target: z.object({ request_id: z.string(), generation_id: z.string(), expected_revision: z.int().nonnegative() }).optional(),
+      action: z.object({ kind: z.string() }).optional(),
+    }),
+    result: z.object({ status: z.string(),
+      receipt: z.object({ request_id: z.string(), in_fiction_result: z.string(), time_cost: z.int().nonnegative() }).optional(),
+    }) });
+  const rows = body.trim().split("\n").map((line) => traceSchema.parse(JSON.parse(line)));
+  assert.deepEqual(rows.map(({ sequence }) => sequence), rows.map((_, index) => index + 1));
+  const requests = rows.filter(({ tool, result }) => tool === "commit_turn" && result.receipt !== undefined);
+  assert.ok(requests.length > 20);
+  assert.ok(requests.every(({ arguments: args, result }) => args.target?.request_id === result.receipt?.request_id));
+  t.diagnostic(JSON.stringify({ story: savedImage.checkpoint.story_sha256, policy: canonicalDigest(savedImage.snapshot.policy),
+    runtime: savedImage.checkpoint.runtime_build, adapter: savedImage.checkpoint.adapter_build, mcp_calls: rows.length,
+    clocks_at_pedestal: vault.clocks, saved_clocks: saved.clocks }));
+  if (process.env.ZIRP_PRINT_DEMO_EVIDENCE === "1") {
+    const bridgeActions = new Set(["bridge.generate", "bridge.enter", "bridge.return"]);
+    const excerpts = rows.filter(({ arguments: args, result, tool }) =>
+      tool === "commit_turn" && (bridgeActions.has(args.action?.kind ?? "") ||
+        result.receipt?.in_fiction_result === "failure" || result.status === "STALE_REVISION") ||
+      tool === "restore_session" && result.status === "RESTORED");
+    for (const entry of excerpts) t.diagnostic(JSON.stringify(entry));
+  }
+});
 
 void test("#25 crosses the pedestal with a frozen native checkpoint and an authored room", async (t) => {
   const directory = mkdtempSync(join(tmpdir(), "zirp-pedestal-"));
