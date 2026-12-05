@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import type { Json } from "../contracts.ts";
 import { failure, ok } from "../turn/contracts.ts";
 import {
-  checkpointMemory, checkpointView, entityId, nativeIdentity, nativeStory, objects, validateCheckpoint,
+  checkpointMemory, checkpointView, entityId, nativeIdentity, nativeStory, objects, priorFixtureAdapter, validateCheckpoint,
 } from "./checkpoint.ts";
 import { publicProjection } from "./fixture-rules.ts";
 
@@ -32,22 +32,23 @@ export function lookupFixtureCapability(identity: Identity, operation: string, b
     return failure("CAPABILITY_MISSING", "The pinned native implementation cannot be verified.");
   }
   if (identity.story_sha256 !== nativeStory || identity.runtime_build !== current.runtime_build ||
-      identity.adapter_build !== current.adapter_build || identity.checkpoint_format !== current.checkpoint_format ||
+      (identity.adapter_build !== current.adapter_build && identity.adapter_build !== priorFixtureAdapter) ||
+      identity.checkpoint_format !== current.checkpoint_format ||
       operation !== "inspect.visible_objects" || (boundary !== "line" && boundary !== "character")) {
     return failure("CAPABILITY_MISSING", "This native inspection is outside verified capability coverage.");
   }
   return ok({
-    id: "capability:fixture-visible-object-inspection",
-    operation: "inspect.visible_objects",
-    identity: current,
+    id: "capability:fixture-visible-object-inspection" as const,
+    operation: "inspect.visible_objects" as const,
+    identity: { ...current, adapter_build: identity.adapter_build },
     inspector_build: inspectorBuild,
-    supported_boundaries: ["line", "character"],
-    preconditions: ["validated fixture checkpoint", "owner-authorized committed session", "current-scene visibility"],
-    read_set: ["visible object identity and label", "visible structural parent", "mapped door state"],
+    supported_boundaries: ["line", "character"] as ("line" | "character")[],
+    preconditions: ["validated fixture checkpoint", "owner-authorized committed session", "exact current head", "current-scene visibility"],
+    read_set: ["visible object identity and label", "visible structural parent", "authorized Editor mapped attributes"],
     write_set: [] as string[],
     dependent_effects: [] as string[],
-    recovery: "unchanged checkpoint",
-    evidence: ["engine/tests/native-inspector.test.ts"],
+    recovery: "unchanged checkpoint" as const,
+    evidence: ["engine/tests/native-inspector.test.ts", "engine/tests/fixture-mcp.test.ts"],
   });
 }
 
@@ -68,7 +69,7 @@ type VisibleObject = {
  * authenticated owner and an authorized, current committed session. The output
  * deliberately uses the existing Play visibility projection.
  */
-export function inspectFixtureObjects(identity: Identity, checkpoint: Json, selector?: string) {
+export function inspectFixtureObjects(identity: Identity, checkpoint: Json, selector?: string, editor = false) {
   try {
     // Reject an incompatible story or implementation before decoding its memory.
     const coverage = lookupFixtureCapability(identity, "inspect.visible_objects", "line");
@@ -93,20 +94,20 @@ export function inspectFixtureObjects(identity: Identity, checkpoint: Json, sele
       const structuralParent: Knowledge<string | null> = parent === 0
         ? { state: "known", value: null }
         : visibleIds.has(parentId) ? { state: "known", value: namespacedId(parent) } : unknown;
-      const mappedAttributes = number === objects.door ? { locked: view.locked, open: view.open } : {};
+      const mappedAttributes = editor && number === objects.door ? { locked: view.locked, open: view.open } : {};
       results.push({
         id: namespacedId(number), legacy_id: entry.id, name: entry.name, qualifier: entry.qualifier,
         structural_parent: structuralParent, mapped_attributes: mappedAttributes,
         semantic_role: unknown, unmapped_attributes: unknown, unmapped_properties: unknown,
       });
     }
-    if (selector === undefined) return ok({ capability: actualCoverage.value.id, objects: results });
+    if (selector === undefined) return ok({ capability: actualCoverage.value, objects: results });
     if (!selector.startsWith("native:")) {
       return failure("NEEDS_CLARIFICATION", "Select a visible native object by its exact ID.");
     }
     const selected = results.find(({ id, legacy_id }) => selector === id || selector === legacy_id);
     if (!selected) return failure("VALIDATION_FAILED", "Invalid or unavailable native object.");
-    return ok({ capability: actualCoverage.value.id, objects: [selected] });
+    return ok({ capability: actualCoverage.value, objects: [selected] });
   } catch {
     return failure("VALIDATION_FAILED", "The native checkpoint cannot be inspected.");
   }

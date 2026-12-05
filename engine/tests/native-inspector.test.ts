@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { test } from "node:test";
 import type { Json } from "../src/contracts.ts";
-import { capture, fingerprint, nativeIdentity, nativeStory, objects, openStory, restore, send, storyBytes, validateStoryBytes } from "../src/native/checkpoint.ts";
+import { capture, fingerprint, nativeIdentity, nativeStory, objects, openStory, priorFixtureAdapter, restore, send, storyBytes, validateStoryBytes } from "../src/native/checkpoint.ts";
 import { inspectFixtureObjects, lookupFixtureCapability } from "../src/native/inspector.ts";
 
 const objectId = (number: number) => `native:${nativeStory}:${number}`;
@@ -15,7 +15,12 @@ void test("fixture inspector binds coverage to exact identity and supported inpu
   assert.match(capability.value.inspector_build, /^[a-f0-9]{64}$/u);
   assert.deepEqual(capability.value.write_set, []);
   assert.deepEqual(capability.value.dependent_effects, []);
+  assert.ok(capability.value.preconditions.includes("exact current head"));
+  assert.ok(capability.value.evidence.includes("engine/tests/fixture-mcp.test.ts"));
   assert.equal(lookupFixtureCapability(identity, "inspect.visible_objects", "character").ok, true);
+  const prior = lookupFixtureCapability({ ...identity, adapter_build: priorFixtureAdapter }, "inspect.visible_objects", "line");
+  assert.equal(prior.ok, true);
+  if (prior.ok) assert.equal(prior.value.identity.adapter_build, priorFixtureAdapter);
   for (const changed of [
     { ...identity, story_sha256: "0".repeat(64) },
     { ...identity, runtime_build: "0".repeat(64) },
@@ -127,7 +132,7 @@ void test("fixture inspection reads the vault door state after native actions", 
   adapter.start();
   for (const text of ["seed 42", "take brass key", "north"]) send(adapter, { kind: "line", text });
   const inspectDoor = () => {
-    const result = inspectFixtureObjects(nativeIdentity(), capture(adapter), objectId(objects.door));
+    const result = inspectFixtureObjects(nativeIdentity(), capture(adapter), objectId(objects.door), true);
     assert.equal(result.ok, true);
     if (!result.ok) throw new Error("Door inspection failed");
     return result.value.objects[0]?.mapped_attributes;
