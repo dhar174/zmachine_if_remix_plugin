@@ -33,7 +33,7 @@ The separate Auth0 browser session completed sign-in. The owner approved the upl
 | Initial Chrome plugin settings preflight | Unavailable | 0 fixture calls | None | Authentication update required |
 | Attempt 1 | 6.2 Sol · High | Host displayed a fixture connection error. 0 fixture handler calls, 0 trace rows. | Owner authorized staged upload. ChatGPT launch and initial directive were blocked. | Stopped at the live authentication gate. Final response was observed within 43 seconds of submission. |
 | Attempt 2, fresh batch | 6.2 Sol · High | 4 authenticated fixture calls. | Verified private upload digest, opening, draft, supported and unresolved clauses. | Browser returned `BROWSER_AUTH_REQUIRED` at subset preview. No candidate or active head. |
-| Attempt 3, fresh batch | 6.2 Sol · High | 108 calls through renewed grant preparation | Private Z5 import, approved directive, native gate, generated room and rule, witnessed offer, and combined save | Both transfer previews expired unapproved. Resumption requires a fresh candidate and independent approval. |
+| Attempt 3, fresh batch | 6.2 Sol · High | 110 calls through renewed grant preparation | Private Z5 import, approved directive, native gate, generated room and rule, witnessed offer, and combined save | Three transfer previews expired unapproved. Resumption requires a fresh candidate and independent approval. |
 
 For attempt 1, token counts, exact host latency, and the live policy digest were unavailable. The fixture's structured audit and trace contained zero calls. The disposable SQLite store held one staged upload and zero adventures, drafts, active heads, requests, or saves. Both launcher-owned listeners closed. The staged upload database, trial configuration, trace, and logs were removed. The encrypted Windows credential enrollment was retained for the owner.
 
@@ -89,7 +89,7 @@ The combined save at sequence 96 was `<save-107>` and took 63 ms at the service.
 
 At sequence 99 the Play drop committed in 60 ms. The room held the Penny and the clocks were native 8 and overlay 6 at revision 17. After the authenticated Editor mode switch, sequence 105 staged the exact transfer back to the player in 22 ms. The preview contained a single `inventory.transfer`, no policy amendment, and zero time cost. The approval was still pending at this checkpoint. The persisted holder and both clocks remained unchanged after preparation.
 
-The transfer previews prepared at sequences 105 and 108 both expired without owner approval or a commit. The model requested the second candidate after the owner resumed, and the independent browser loaded its exact diff. The service still recorded revision 17, native clock 8, overlay clock 6, the Penny held by the room, and the earlier combined save. Another preview and independent approval are needed before the transfer can commit.
+The transfer previews prepared at sequences 105, 108, and 110 expired without owner approval or a commit. After each resumption the model staged a fresh candidate, and the independent browser loaded its exact diff. The third preview opened more than three hours after the first preview in the same live game. The service still recorded revision 17, native clock 8, overlay clock 6, the Penny held by the room, and the earlier combined save. Another preview and independent approval are needed before the transfer can commit.
 
 | Acceptance case | Attempt 3 host evidence at the transfer checkpoint |
 | --- | --- |
