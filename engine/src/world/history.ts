@@ -4,6 +4,10 @@ import { canonicalDigest, canonicalJson } from "../contracts.ts";
 import type { CanonicalValue, Json } from "../contracts.ts";
 import type { DurableReceipt, TurnImage } from "../turn/contracts.ts";
 import type { TurnBudget } from "../turn/limits.ts";
+import { nativePayload } from "../native/checkpoint.ts";
+import { nativeInventoryPlanningEntities, projectRelocation, relocationDeclaredEffects, relocationEffects } from "../native/relocation.ts";
+import { previewPolicy } from "../policy/policy-resolver.ts";
+import { hasRelocationEvent, NativeRelocationEvent } from "../native/relocation-contract.ts";
 import { nativeReceiptMatches } from "../native/profiles.ts";
 import { operationTime, proposalOperations } from "../policy/resolver-contracts.ts";
 import type { ResolverProposal } from "../policy/resolver-contracts.ts";
@@ -18,6 +22,7 @@ const prefix = <T extends CanonicalValue>(old: T[], next: T[]) => same(old, next
 // These are the current native and legacy fixture events that can accompany
 // an unchanged world. A world-changing turn uses the overlay route exclusively.
 const legacyEvent = z.discriminatedUnion("kind", [
+  NativeRelocationEvent,
   z.strictObject({ kind: z.literal("assignment"), field: z.string() }),
   z.strictObject({ kind: z.literal("inventory_transfer"), item: z.string() }),
   z.strictObject({ kind: z.literal("native_attempt"), counter: z.int().nonnegative(), draw: z.int().nonnegative() }),
@@ -141,12 +146,31 @@ export function worldTransitionValid(previous: TurnImage | undefined, image: Tur
     ...world.beliefs.slice(prior.beliefs.length), ...newFacts].every(({ source }) => sources.has(source));
 }
 
+function nativeRelocationAllowed(previous: TurnImage, record: DurableReceipt, event: z.infer<typeof NativeRelocationEvent>) {
+  const operation = { kind: "native.relocate" as const, item_id: event.item_id, destination_id: event.to_id };
+  const native = projectRelocation(previous, operation);
+  if (!native.ok) return false;
+  const entities = nativeInventoryPlanningEntities(previous.snapshot.entities,
+    nativePayload.parse(previous.native).checkpoint, relocationEffects);
+  if (!entities.ok) return false;
+  // A portable receipt carries prior provenance. Revalidate its policy
+  // footprint without creating or reusing a historical browser approval.
+  const { head } = previous.snapshot;
+  const observed = previewPolicy({ ...previous.snapshot, mode: "EDITOR", entities: entities.value, native: native.value }, {
+    ...head, version: "1.0.0", request_id: record.receipt.request_id, mode: "EDITOR",
+    operations: [operation], declared_effects: relocationDeclaredEffects, amendment: null,
+  });
+  return observed.ok && observed.preview.route === "native" && observed.preview.time === "none";
+}
+
 export function persistedTransitionValid(previous: TurnImage | undefined, image: TurnImage,
   rows: readonly Json[], record: DurableReceipt | null | undefined, durableDigest?: string): boolean {
   if (!worldTransitionValid(previous, image, rows, record?.receipt.request_id, receiptWorldTurn(record, durableDigest))) return false;
-  if (!record) return !image.checkpoint.bridge || previous !== undefined && sameFrozenNative(previous, image) &&
-    previous.checkpoint.clocks.overlay === image.checkpoint.clocks.overlay;
-  if (!nativeReceiptMatches(previous, image, record.receipt, rows)) return false;
+  if (!record) return !hasRelocationEvent(rows) && (!image.checkpoint.bridge || previous !== undefined && sameFrozenNative(previous, image) &&
+    previous.checkpoint.clocks.overlay === image.checkpoint.clocks.overlay);
+  if (!nativeReceiptMatches(previous, image, record, rows)) return false;
+  const relocation = NativeRelocationEvent.safeParse(rows[0]);
+  if (relocation.success && (!previous || !nativeRelocationAllowed(previous, record, relocation.data))) return false;
   const first = record.world_proposal?.operations[0];
   const transition = first && isBridgeAction(first) ? first.kind : undefined;
   const expected = bridgeReceipt(previous, image, transition);

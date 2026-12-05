@@ -1,9 +1,12 @@
 import { canonicalJson } from "../contracts.ts";
 import type { Json } from "../contracts.ts";
+import { failure } from "../turn/contracts.ts";
 import type { DurableReceipt, TurnImage } from "../turn/contracts.ts";
-import { checkpointView, heidiStory, isNativeStory, nativePayload } from "./checkpoint.ts";
+import { checkpointView, heidiStory, isNativeStory, nativePayload, nativeStory } from "./checkpoint.ts";
 import type { NativeInput } from "./checkpoint.ts";
 import { nativeEffects, observe, observeFixtureReceipt, projectEntities, publicProjection, resolveInput } from "./fixture-rules.ts";
+import { hasRelocationEvent, NativeRelocationEvent, relocationCapability } from "./relocation-contract.ts";
+import { nativeInventoryTransitionConsistent, observeRelocation, relocationCoverage } from "./relocation.ts";
 import { heidiEffects, heidiEntities, heidiProjection, heidiView, observeHeidi, observeHeidiReceipt } from "./heidi-rules.ts";
 
 export const nativeView = (story: string, checkpoint: Json) =>
@@ -15,28 +18,52 @@ export const nativeEntities = (story: string, checkpoint: Json) =>
 export const coveredInput = (story: string, checkpoint: Json, input: NativeInput) =>
   story === heidiStory ? heidiEffects(heidiView(checkpoint), input) : nativeEffects(checkpointView(checkpoint), input);
 export const interpreterInput = (story: string, input: NativeInput) => story === heidiStory ? input : resolveInput(input);
-export const observeNative = (story: string, before: Json, after: Json, input: NativeInput) =>
-  story === heidiStory ? observeHeidi(heidiView(before), heidiView(after), input)
-    : observe(checkpointView(before), checkpointView(after), input);
+export function observeNative(story: string, before: Json, after: Json, input: NativeInput) {
+  if (story === heidiStory) return observeHeidi(heidiView(before), heidiView(after), input);
+  const prior = checkpointView(before);
+  const current = checkpointView(after);
+  if (prior.holder !== current.holder && !nativeInventoryTransitionConsistent(before, after)) {
+    return failure("CAPABILITY_MISSING", "The native key and its container memberships do not agree.");
+  }
+  return observe(prior, current, input);
+}
 
 /** The committed native checkpoints retain the original transcript and the state needed by the profile observer. */
 export function nativeReceiptMatches(previous: TurnImage | undefined, image: TurnImage,
-  receipt: DurableReceipt["receipt"], events: readonly Json[]): boolean {
+  record: DurableReceipt, events: readonly Json[]): boolean {
+  const { receipt } = record;
   const current = image.checkpoint;
   const story = current.story_sha256;
-  if (!isNativeStory(story)) return true;
+  const relocationEvent = hasRelocationEvent(events);
+  if (relocationEvent !== record.capability_ids.includes(relocationCapability)) return false;
+  if (!isNativeStory(story)) return !relocationEvent;
   const nonNativeResult = receipt.native_output.length === 0 && receipt.in_fiction_result === "success";
-  if (!previous) return nonNativeResult && receipt.time_cost === 0;
+  if (!previous) return !relocationEvent && nonNativeResult && receipt.time_cost === 0;
   const old = previous.checkpoint;
   if (old.story_sha256 !== story) return false;
   const nativeElapsed = current.clocks.native - old.clocks.native;
   if (old.native_state.payload_sha256 === current.native_state.payload_sha256) {
-    return nativeElapsed === 0 && nonNativeResult;
+    return !relocationEvent && nativeElapsed === 0 && nonNativeResult;
   }
   const before = nativePayload.safeParse(previous.native);
   const after = nativePayload.safeParse(image.native);
   if (!before.success || !after.success || canonicalJson(before.data.opening) !== canonicalJson(after.data.opening)) return false;
   try {
+    const relocation = NativeRelocationEvent.safeParse(events[0]);
+    if (relocationEvent) {
+      if (story !== nativeStory || !relocation.success) return false;
+      const { item_id, to_id } = relocation.data;
+      const operation = { kind: "native.relocate" as const, item_id, destination_id: to_id };
+      if (old.adapter_build !== current.adapter_build || old.runtime_build !== current.runtime_build ||
+          old.checkpoint_format !== current.checkpoint_format || !relocationCoverage(previous, operation).ok) return false;
+      const observed = observeRelocation(before.data.checkpoint, after.data.checkpoint, operation);
+      return observed.ok && nonNativeResult && receipt.visibility === "owner" && receipt.time_cost === 0 &&
+        canonicalJson(old.clocks) === canonicalJson(current.clocks) && canonicalJson(old.bridge ?? null) === canonicalJson(current.bridge ?? null) &&
+        old.bridge?.owner !== "remix" && old.policy_ref === current.policy_ref &&
+        canonicalJson(receipt.narration_facts) === canonicalJson(observed.value.facts) &&
+        canonicalJson([...events]) === canonicalJson(observed.value.events);
+    }
+    if (story === nativeStory && !nativeInventoryTransitionConsistent(before.data.checkpoint, after.data.checkpoint)) return false;
     const observed = story === heidiStory
       ? observeHeidiReceipt(heidiView(before.data.checkpoint), heidiView(after.data.checkpoint))
       : observeFixtureReceipt(checkpointView(before.data.checkpoint), checkpointView(after.data.checkpoint));
