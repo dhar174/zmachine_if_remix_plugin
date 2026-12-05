@@ -36,6 +36,7 @@ The derived retrieval has a 16 KiB UTF-8 budget, with up to 32 facts, 16 memorie
 | Selector | Arguments and result |
 | --- | --- |
 | `facts` | The visible facts for this head. Optionally supply `focus_entity_id` alongside the query. |
+| `native_objects` | Requires the complete current `expected_head`. On a supported native scene, inspect its visible objects with `{ "kind": "native_objects" }`, or add `object_id` for one exact namespaced or legacy ID. The response includes a capability record, the inspector build digest, and mapped object details. |
 | `fact` | `entity_id` and `field`. `PRESENT` carries a fact and provenance. `ABSENT` requires a complete authorized projection, such as the current inventory for a known native object. `UNRESOLVED` covers incomplete evidence, unknown IDs, and unavailable details. Authenticated Editor mode can explicitly select an owner-visible overlay fact. |
 | `rules` or `rule` | Read applicable rule references. For `rule`, pass the returned `rule_id`. Play uses opaque references. Authenticated Editor inspection can show original IDs and behavior definitions. |
 | `knowledge` | `actor_id`. Play can read the player's own eligible memories. Authenticated Editor inspection can select an actor's recorded witnessed events and beliefs. |
@@ -58,6 +59,8 @@ The `rules` inspection query shows the behavior definitions in authenticated Edi
 ## Seeded fixture profile
 
 The optional `context.native` field has its own `version: "1.0.0"`. Its `opening` contains the original opening output, the authored setup command `SEED 42`, its output and time cost, and the observed startup counter. The `projection` is null while the draft is inactive. After approval, it gives the current room, inventory, visible entities, and the latest native status line. Each entity has a story-bound `id`, `name`, and optional disambiguating `qualifier`. The enclosing context identifies the story, head, and pending input.
+
+When `context.operations` advertises `native.inspect`, the `native_objects` selector returns the current scene's known structural parents without advancing the VM. Authenticated Editor inspection also includes the visible door's mapped locked and open attributes. Play returns no mapped attribute entries, and an omitted attribute is unknown. Semantic roles and unmapped fields remain unknown. Use the returned `native:<story-sha256>:<object-number>` ID for precise inspection. The `legacy_id` remains usable with the existing registered native commands below. A duplicate display name requires clarification or an exact ID. Inspection is unavailable while a remix extension is the active scene, including in Editor mode.
 
 Use one registered command per Play line. For interpreted entity actions, use the visible entity ID in the registered form. For explicit commands, the right column shows the native spellings accepted by the service.
 
