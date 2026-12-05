@@ -251,6 +251,7 @@ void test("authenticated native object inspection is scoped, revision-bound and 
     assert.equal(outcome.parse(await fixture.call("inspect_session", { ...ref, query })).status, "VALIDATION_FAILED");
     assert.equal(outcome.parse(await fixture.call("inspect_session", args(chamber.head), "other")).status, "VALIDATION_FAILED");
     const before = publishedImage(path);
+    const rowsBefore = fixtureRows(path);
     const first = response.parse(await fixture.call("inspect_session", args(chamber.head), "reader")).native_inspection;
     assert.equal(first.capability.identity.story_sha256, nativeStory);
     assert.deepEqual(first.capability.write_set, []);
@@ -260,6 +261,7 @@ void test("authenticated native object inspection is scoped, revision-bound and 
     assert.equal(outcome.parse(await fixture.call("inspect_session",
       args(chamber.head, { object_id: `native:${nativeStory}:35` }))).status, "VALIDATION_FAILED");
     assert.deepEqual(publishedImage(path), before);
+    assert.deepEqual(fixtureRows(path), rowsBefore);
 
     const move = await commitFixtureInput(fixture, chamber.head, "request:inspector-north", { kind: "line", text: "north" });
     assert.equal(outcome.parse(move.result).status, "COMMITTED");

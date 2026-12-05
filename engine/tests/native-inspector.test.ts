@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { test } from "node:test";
 import type { Json } from "../src/contracts.ts";
-import { capture, fingerprint, nativeIdentity, nativeStory, objects, openStory, priorFixtureAdapter, restore, send, storyBytes, validateStoryBytes } from "../src/native/checkpoint.ts";
+import { capture, checkpointView, fingerprint, nativeIdentity, nativeStory, objects, openStory, priorFixtureAdapter, restore, send, storyBytes, validateStoryBytes } from "../src/native/checkpoint.ts";
 import { inspectFixtureObjects, lookupFixtureCapability } from "../src/native/inspector.ts";
 
 const objectId = (number: number) => `native:${nativeStory}:${number}`;
@@ -121,6 +121,7 @@ void test("fixture inspection accepts an actual character prompt without advanci
   send(adapter, { kind: "line", text: "seed 42" });
   send(adapter, { kind: "line", text: "menu" });
   const checkpoint = capture(adapter);
+  assert.equal(checkpointView(checkpoint).pending.kind, "character");
   const before = fingerprint(adapter);
   assert.equal(inspectFixtureObjects(nativeIdentity(), checkpoint).ok, true);
   assert.deepEqual(fingerprint(adapter), before);
