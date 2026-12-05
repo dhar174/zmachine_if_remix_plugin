@@ -90,6 +90,12 @@ Get-Content -Raw -LiteralPath 'validation/probe-confined-native-retry.mjs' | doc
   node --disable-warning=ExperimentalWarning --input-type=module -
 ```
 
+## Separated worker release gaps
+
+The #30 rehearsal passed a native turn and exact receipt replay with a Linux coordinator and separately confined Linux workers at the same runtime identity. Under the test-only CPU fault, relaying integer exit code `137` produced `CAPABILITY_MISSING` with retry hint `none`. The persisted state remained unchanged, and the identical retry and replay succeeded. The production supervisor's termination and retry contract remains open. This is partial A15 evidence. [Separated-worker observations](https://github.com/dhar174/zmachine_if_remix_plugin/blob/343769e0283ec2fb5c2b0393d008ab61001dfa51/docs/security/threat-model.md#separated-linux-native-worker-rehearsal)
+
+The tested Windows Node 24.13.0 and Linux Node 24.23.0 checkpoints had matching seeded VM payloads. Each environment rejected the other's sealed checkpoint at the codec or worker boundary with `E_RUNTIME`. This is partial A34 evidence. Moving a service to a different runtime still needs a separate save-compatibility decision and migration evidence. [Checkpoint identity and tested configurations](https://github.com/dhar174/zmachine_if_remix_plugin/issues/101#worker-only-containers-checkpoint-identity-and-termination-reporting)
+
 ## Qualification procedure audit
 
 The [qualification inventory](../quality/acceptance-qualification.json) retains the ten targets and their case sets and evidence layers. Run `node validation/check-acceptance-traceability.mjs` to verify the trace references and hashes, then `node validation/check-acceptance-qualification.mjs` for the target summary. Pass `--json` to the qualification checker for machine-readable output. The checker verifies local reference existence, external reference syntax, and agreement between the selected candidate, evidence rows, and execution records. Read the pinned reports and independently confirm the actual observations before accepting results. The version 1.0.0 plan remains readable with its original restrictions.
