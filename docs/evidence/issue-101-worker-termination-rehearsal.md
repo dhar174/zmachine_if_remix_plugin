@@ -33,14 +33,52 @@ if ($LASTEXITCODE -ne 0 -or $remaining) { throw 'Setup container remained' }
 'Verified setup container removal.'
 ```
 
+## Cancel a running turn
+
+Start with the image from [Stage the fixed local image](#stage-the-fixed-local-image). From the root of #30 source revision `4dac9185af67c6f800fb7ceed430bc10a8ecd225`, run `npm --prefix engine run build`. The checked coordinator digest below identifies the only compiled file replaced in the rehearsal image. The seeded story and the compiled adapter keep their recorded digests. The replacement image is a test input for coordinator behavior.
+
+```powershell
+$ErrorActionPreference = 'Stop'
+$proofBase = $image
+if ($proofBase -notmatch '^sha256:[0-9a-f]{64}$') { throw 'Stage the source archive image first' }
+$proofService = (Resolve-Path -LiteralPath engine/dist/turn/service.js).Path
+$expected = 'edaabf7ff22638cbbe430eadcc086e07f843f444df69a82d480c55a4ba6f1e8a'
+if ((Get-FileHash -LiteralPath $proofService -Algorithm SHA256).Hash.ToLowerInvariant() -ne $expected) { throw 'Compiled coordinator digest mismatch' }
+$name = 'zirp-101-cancel-stage-' + [guid]::NewGuid().ToString('N')
+$setup = docker create --pull never --network none --name $name --label 'org.zirp.rehearsal=explicit-cancel-only' --entrypoint /usr/local/bin/node $proofBase -e 'process.exit(0)'
+if ($LASTEXITCODE -ne 0 -or $setup -notmatch '^[0-9a-f]{64}$') { throw 'Setup container creation failed' }
+try {
+  docker cp $proofService "${setup}:/fixture/engine/dist/turn/service.js"
+  if ($LASTEXITCODE -ne 0) { throw 'Setup coordinator replacement failed' }
+  $image = docker commit --change 'LABEL org.zirp.rehearsal=explicit-cancel-only' $setup
+  if ($LASTEXITCODE -ne 0 -or $image -notmatch '^sha256:[0-9a-f]{64}$') { throw 'Test-only image commit failed' }
+  docker image inspect --format '{{.Id}} {{.Os}} {{.Architecture}} {{index .Config.Labels "org.zirp.rehearsal"}}' $image
+  if ($LASTEXITCODE -ne 0) { throw 'Test-only image inspect failed' }
+} finally {
+  docker container rm $setup
+  if ($LASTEXITCODE -ne 0) { throw 'Setup container could not be removed' }
+}
+$remaining = @(docker ps -a --filter "id=$setup" --quiet)
+if ($LASTEXITCODE -ne 0 -or $remaining.Count) { throw 'Setup container remained' }
+'Verified setup replacement and container cleanup.'
+```
+
+Set `$mode = 'controlled-cancel'` and run the broker block under [Run the two termination tests](#run-the-two-termination-tests). The test waits for the child to report readiness and checks that SQLite holds the pending claim. The coordinator then cancels the running request and the test broker signals that named test container. Its parent forwards `SIGTERM` to the child and reports the child close result.
+
+On the archive-only baseline, the running request returned `ABORTED` with `same_request`, then the reopened coordinator refused that request with `ABORTED` and `none`. The child reported `{code: null, signal: "SIGTERM"}` and the broker had relayed the close result 188 ms after cancellation. The scope of the defect was the retry advice in the original response. The cancelled request did not publish.
+
+After the scoped fix, both the running request and the reopened coordinator returned `ABORTED` with `none`. The parent again reported the child's `SIGTERM` and the broker had relayed the close result 187 ms after cancellation. The head checkpoint reference, checkpoint IDs, digests and publication flags, and event count stayed unchanged. The cancelled request remained recorded with its stage, claim and receipt cleared. A fresh request committed the brass-key take, cost one native turn and replayed its exact receipt after SQLite reopened. The shared broker block reproduced the cancellation assertions on the corrected image with a 232 ms interval to the relayed close. The separate CPU-limit control on the same corrected image returned `ABORTED` with `same_request` in 1,457 ms, then committed one identical retry and replayed its receipt after reopening SQLite.
+
+The archive-only run used image `sha256:ecca7cb373a26e7716956ccdfed1e843842fe281778f92229d362cbd570d6558`. The corrected image was `sha256:c49103bc0215768c079a12bdfdafecd69279e95d7dd0de1f3a853958b06537e0`. Executing all three PowerShell blocks from this file created a fresh archive image `sha256:597bfa7b5ea00c0e5f3952944e80b91be9403ffadaf7d1632dbf117772b394e3` and corrected image `sha256:b66c1bbec743b798c0ff70e61ed7f277f39a55a19a96f01c2e557722e39e4686`. The fresh controlled run reproduced the same outcome and relayed the child close after 189 ms. The refreshed broker block also passed the `cpu-limit` and `normal-137` controls on the first corrected image, with 1,471 ms and 463 ms fault response times. A post-run inventory verified all four test images and the labeled containers were absent, with the pinned Node base present. The broker's host ran Windows Node 24.13.0 and Docker Engine 29.8.0. Both Linux containers ran Node 24.23.0. The seeded fixture digest was `96c80b804d4400ed1cf4f9e383727c4d7a0f2925e1eac4e6bbe15bd455190c2b` and the adapter digest was `dcd0848a105798679f43c542a8402ea4df28cd1b7ced4aea843f2251430b4e49`. The cancellation uses the coordinator method directly; production supervision still requires bounded handling when its reporting parent disappears.
+
 ## Run the two termination tests
 
-Set `$mode = 'cpu-limit'` and run the following block. Then set `$mode = 'normal-137'` and run it again. Both use one CPU, 192 MiB, zero swap, 64 PIDs, a read-only root, no external network, and no Docker socket. The coordinator alone has a disposable SQLite tmpfs. The injected child code runs a fixed computation under a configured one-second CPU limit or exits normally with code 137. Workers otherwise run the unchanged compiled fixture code.
+Set `$mode = 'cpu-limit'` and run the following block. Then set `$mode = 'normal-137'` and run it again. The controlled cancellation run uses this same block after preparing the corrected image. All modes use one CPU, 192 MiB, zero swap, 64 PIDs, a read-only root, no external network, and no Docker socket. The coordinator alone has a disposable SQLite tmpfs. The injected child code runs a fixed computation under a configured one-second CPU limit or exits normally with code 137. The cancellation case waits at startup for the owner-scoped coordinator call. Workers otherwise run the unchanged compiled fixture code.
 
 ```powershell
 $env:ZIRP_PROBE_DOCKER_EXE = (Get-Command docker -ErrorAction Stop).Source
 $env:ZIRP_PROBE_WORKER_IMAGE = $image
-if ($mode -notin @('cpu-limit','normal-137')) { throw 'Set a supported probe mode' }
+if ($mode -notin @('cpu-limit','normal-137','controlled-cancel')) { throw 'Set a supported probe mode' }
 $env:ZIRP_PROBE_FAILURE_MODE = $mode
 $env:ZIRP_PROBE_RUN_ID = 'zirp101-broker-' + [guid]::NewGuid().ToString('N')
 @'
@@ -52,8 +90,9 @@ const docker=process.env.ZIRP_PROBE_DOCKER_EXE;
 const image=process.env.ZIRP_PROBE_WORKER_IMAGE;
 const runId=process.env.ZIRP_PROBE_RUN_ID;
 const faultMode=process.env.ZIRP_PROBE_FAILURE_MODE;
-assert.ok(['cpu-limit','normal-137'].includes(faultMode));
-const workerSupervisor="const { spawn } = require('node:child_process');\nconst max=1048576;\nconst child=spawn(process.execPath,process.argv.slice(1),{env:{},stdio:['pipe','pipe','pipe']});\nconst stdout=[];const stderr=[];let size=0;let errorSize=0;let overflow=false;\nchild.stdout.on('data',chunk=>{size+=chunk.length;if(size<=max)stdout.push(chunk);else{overflow=true;child.kill();}});\nchild.stderr.on('data',chunk=>{errorSize+=chunk.length;if(errorSize<=16384)stderr.push(chunk);else{overflow=true;child.kill();}});\nchild.stdin.on('error',error=>{if(error.code!=='EPIPE'){overflow=true;child.kill();}});\nchild.once('error',()=>{overflow=true;});\nprocess.stdin.pipe(child.stdin);\nchild.once('close',(code,signal)=>{\n  process.stdout.write(JSON.stringify({kind:'child_close',code,signal,overflow,stdout:Buffer.concat(stdout).toString('base64'),stderr:Buffer.concat(stderr).toString('base64')})+'\\n');\n});";
+assert.ok(['cpu-limit','normal-137','controlled-cancel'].includes(faultMode));
+const controllingCancel=faultMode==='controlled-cancel';
+const workerSupervisor="const { spawn } = require('node:child_process');\nconst max=1048576;\nconst child=spawn(process.execPath,process.argv.slice(1),{env:{},stdio:['pipe','pipe','pipe']});\nconst stdout=[];const stderr=[];let size=0;let errorSize=0;let overflow=false;let ready=false;\nprocess.on('SIGTERM',()=>child.kill('SIGTERM'));\nchild.stdout.on('data',chunk=>{size+=chunk.length;if(size<=max)stdout.push(chunk);else{overflow=true;child.kill();}});\nchild.stderr.on('data',chunk=>{errorSize+=chunk.length;if(errorSize<=16384){stderr.push(chunk);if(!ready&&Buffer.concat(stderr).toString()==='ZIRP_TEST_CHILD_READY\\n'){ready=true;process.stdout.write(JSON.stringify({kind:'ready'})+'\\n');}}else{overflow=true;child.kill();}});\nchild.stdin.on('error',error=>{if(error.code!=='EPIPE'){overflow=true;child.kill();}});\nchild.once('error',()=>{overflow=true;});\nprocess.stdin.pipe(child.stdin);\nchild.once('close',(code,signal)=>{\n  process.stdout.write(JSON.stringify({kind:'child_close',code,signal,overflow,stdout:Buffer.concat(stdout).toString('base64'),stderr:Buffer.concat(stderr).toString('base64')})+'\\n');\n});";
 const limits=['--network','none','--ipc','none','--cgroupns','private','--cpus','1','--memory','192m','--memory-swap','192m',
  '--pids-limit','64','--read-only','--user','1000:1000','--cap-drop','ALL','--security-opt','no-new-privileges'];
 const nativeArgs=['--max-old-space-size=128','--permission','--allow-fs-read=/fixture/engine/dist/',
@@ -71,10 +110,16 @@ import {createInterface} from 'node:readline';
 import {PassThrough} from 'node:stream';
 const write=data=>process.stdout.write(JSON.stringify(data)+'\\n');
 const inFlight=new Map();
+const controllingCancel=${controllingCancel};
+let ready, drained;
+const readyPromise=new Promise(resolve=>{ready=resolve;});
+const drainedPromise=new Promise(resolve=>{drained=resolve;});
 const lines=createInterface({input:process.stdin});
 lines.on('line',line=>{
- const {id,output,error,code,signal}=JSON.parse(line); const child=inFlight.get(id); assert.ok(child);
+ const {kind,id,output,error,code,signal}=JSON.parse(line); const child=inFlight.get(id); assert.ok(child);
+ if(kind==='ready'){assert.equal(id,3);ready();return;}
  inFlight.delete(id); child.stdout.end(Buffer.from(output,'base64')); child.stderr.end(Buffer.from(error,'base64')); child.emit('close',code,signal);
+ if(controllingCancel&&id===3){assert.equal(code,null);assert.equal(signal,'SIGTERM');drained();}
 });
 let sequence=0; let service;
 const original=childProcess.spawn;
@@ -89,7 +134,7 @@ childProcess.spawn=(command,args,options)=>{
 };
 syncBuiltinESMExports();
 function take(result){assert.ok(result.ok,JSON.stringify(result.error));return result.value;}
-function persisted(){const db=new DatabaseSync('/tmp/worker-proof.sqlite',{readOnly:true});try{return {heads:db.prepare('SELECT checkpoint FROM heads').all(),images:db.prepare('SELECT id,digest,published FROM checkpoints ORDER BY id').all(),requests:db.prepare('SELECT receipt,claim FROM requests').all(),events:db.prepare('SELECT COUNT(*) AS count FROM events').get()};}finally{db.close();}}
+function persisted(){const db=new DatabaseSync('/tmp/worker-proof.sqlite',{readOnly:true});try{return {heads:db.prepare('SELECT checkpoint FROM heads').all(),images:db.prepare('SELECT id,digest,published FROM checkpoints ORDER BY id').all(),requests:db.prepare('SELECT cancelled,stage,receipt,claim FROM requests ORDER BY id').all(),events:db.prepare('SELECT COUNT(*) AS count FROM events').get()};}finally{db.close();}}
 try {
  const {openNativeFixture,createNativeFixtureExecutor}=await import('/fixture/engine/dist/native/executor.js');
  const {nativePayload,validateCheckpoint}=await import('/fixture/engine/dist/native/checkpoint.js');
@@ -115,15 +160,52 @@ try {
  const prepared=take(service.prepareTurn(access,envelope,proposal));
  assert.equal(prepared.kind,'prepared');
  const before=persisted();
- const rejectedAt=performance.now(); const rejected=await service.commitTurn(access,envelope,prepared.handle.candidate_id);
- const fault_ms=Math.round(performance.now()-rejectedAt);
- assert.equal(rejected.ok,false); assert.deepEqual(persisted(),before); assert.equal(sequence,3);
- const now=performance.now(); const commit=take(await service.commitTurn(access,envelope,prepared.handle.candidate_id));
- assert.equal(commit.receipt.in_fiction_result,'success'); assert.equal(commit.receipt.time_cost,1);
- service.close(); service=new TurnService('/tmp/worker-proof.sqlite',createNativeFixtureExecutor());
- assert.deepEqual(take(await service.commitTurn(access,envelope,prepared.handle.candidate_id)),commit);
- assert.equal(sequence,5);
- write({kind:'done',coordinator_node:process.version,platform:process.platform,story_sha256,adapter_build,bootstrap_ms,commit_and_replay_ms:Math.round(performance.now()-now),worker_calls:sequence,fault_ms,rejected:rejected.error.status,retry_hint:rejected.error.retry,unchanged_after_fault:true,receipt_replay_after_sqlite_reopen:true});
+ if(controllingCancel){
+  const originalCommit=service.commitTurn(access,envelope,prepared.handle.candidate_id);
+  try{await Promise.race([readyPromise,new Promise((_,reject)=>setTimeout(()=>reject(Error('Child readiness not observed')),6000).unref())]);}
+  catch(error){await originalCommit;throw error;}
+  const running=persisted();
+  assert.equal(running.requests.length,1);
+  assert.ok(running.requests[0].claim);
+  assert.ok(running.requests[0].stage);
+  assert.equal(running.requests[0].cancelled,0);
+  const cancelledAt=performance.now();
+  take(service.cancelTurn(access,envelope,prepared.handle.candidate_id));
+  const rejected=await originalCommit;
+  assert.equal(rejected.ok,false);assert.equal(rejected.error.status,'ABORTED');
+  const fault_ms=Math.round(performance.now()-cancelledAt);
+  await Promise.race([drainedPromise,new Promise((_,reject)=>setTimeout(()=>reject(Error('Child termination not observed')),6000).unref())]);
+  const drained_ms=Math.round(performance.now()-cancelledAt);
+  const after=persisted();
+  assert.deepEqual({...after,requests:before.requests},before);
+  assert.equal(after.requests.length,1);
+  assert.deepEqual({...after.requests[0]},{cancelled:1,stage:null,receipt:null,claim:null});
+  assert.equal(sequence,3);
+  service.close(); service=new TurnService('/tmp/worker-proof.sqlite',createNativeFixtureExecutor());
+  const refused=await service.commitTurn(access,envelope,prepared.handle.candidate_id);
+  assert.equal(refused.ok,false);assert.equal(refused.error.status,'ABORTED');assert.equal(refused.error.retry,'none');
+  assert.equal(sequence,3);
+  const freshEnvelope={...envelope,request_id:'request:after-controlled-cancel'};
+  const freshProposal={...proposal,request_id:freshEnvelope.request_id};
+  const fresh=take(service.prepareTurn(access,freshEnvelope,freshProposal));
+  assert.equal(fresh.kind,'prepared');
+  const now=performance.now(); const commit=take(await service.commitTurn(access,freshEnvelope,fresh.handle.candidate_id));
+  assert.equal(commit.receipt.in_fiction_result,'success'); assert.equal(commit.receipt.time_cost,1);
+  service.close(); service=new TurnService('/tmp/worker-proof.sqlite',createNativeFixtureExecutor());
+  assert.deepEqual(take(await service.commitTurn(access,freshEnvelope,fresh.handle.candidate_id)),commit);
+  assert.equal(sequence,5);
+  write({kind:'done',coordinator_node:process.version,platform:process.platform,story_sha256,adapter_build,bootstrap_ms,commit_and_replay_ms:Math.round(performance.now()-now),worker_calls:sequence,fault_ms,rejected:rejected.error.status,in_flight_retry_hint:rejected.error.retry,cancelled_request_replay:refused.error.status,cancelled_request_retry_hint:refused.error.retry,drained_ms,checked_game_state_unchanged:true,cancelled_stage_and_claim_cleared:true,fresh_receipt_replay_after_sqlite_reopen:true});
+ }else{
+  const rejectedAt=performance.now(); const rejected=await service.commitTurn(access,envelope,prepared.handle.candidate_id);
+  const fault_ms=Math.round(performance.now()-rejectedAt);
+  assert.equal(rejected.ok,false); assert.deepEqual(persisted(),before); assert.equal(sequence,3);
+  const now=performance.now(); const commit=take(await service.commitTurn(access,envelope,prepared.handle.candidate_id));
+  assert.equal(commit.receipt.in_fiction_result,'success'); assert.equal(commit.receipt.time_cost,1);
+  service.close(); service=new TurnService('/tmp/worker-proof.sqlite',createNativeFixtureExecutor());
+  assert.deepEqual(take(await service.commitTurn(access,envelope,prepared.handle.candidate_id)),commit);
+  assert.equal(sequence,5);
+  write({kind:'done',coordinator_node:process.version,platform:process.platform,story_sha256,adapter_build,bootstrap_ms,commit_and_replay_ms:Math.round(performance.now()-now),worker_calls:sequence,fault_ms,rejected:rejected.error.status,retry_hint:rejected.error.retry,unchanged_after_fault:true,receipt_replay_after_sqlite_reopen:true});
+ }
 } catch(error) {write({kind:'failure',message:error.message});process.exitCode=1;}
 finally {service?.close();lines.close();process.stdin.pause();}
 `;
@@ -133,23 +215,50 @@ function launch(name,flags,entry) {
 }
 (async()=>{
  const coordinator=launch(runId+'-coordinator',['--tmpfs','/tmp:rw,nosuid,nodev,noexec,size=16m,mode=1777'],['--disable-warning=ExperimentalWarning','--input-type=module','-e',coordinatorProgram]);
- const active=new Map(); const times=[]; const outcomes=[]; let result, failure; let stderr='';
+ const active=new Map(); const times=[]; const outcomes=[]; const signalDeliveries=[]; let result, failure; let stderr='';
  coordinator.stderr.setEncoding('utf8');
  coordinator.stderr.on('data',chunk=>{if(stderr.length<4096)stderr+=chunk;});
  createInterface({input:coordinator.stdout}).on('line',line=>{
    let request; try{request=JSON.parse(line);}catch{failure='coordinator transport was not structured';coordinator.stdin.end();return;}
    if(request.kind==='done'){result=request;coordinator.stdin.end();return;}
    if(request.kind==='failure'){failure=request.message;coordinator.stdin.end();return;}
+   if(request.kind==='cancel'){
+     if(request.id!==3||!active.has(3)||signalDeliveries.length!==0){failure='unexpected cancel request';coordinator.stdin.end();return;}
+     const ownedName=runId+'-worker-3';
+     if(!controllingCancel){failure='unexpected cancellation';coordinator.stdin.end();return;}
+     const signal=spawn(docker,['kill','--signal','TERM',ownedName],{stdio:['ignore','pipe','pipe'],windowsHide:true});
+     signalDeliveries.push(new Promise(resolve=>{
+       let stdout='',stderr='';
+       signal.stdout.setEncoding('utf8').on('data',chunk=>{stdout+=chunk;});
+       signal.stderr.setEncoding('utf8').on('data',chunk=>{stderr+=chunk;});
+       signal.once('error',error=>resolve({error:error.message}));
+       signal.once('close',code=>resolve({code,stdout:stdout.trim(),stderr}));
+     }));
+     return;
+   }
    if(request.kind!=='worker'||!Number.isInteger(request.id)||request.id!==times.length+active.size+1||typeof request.input!=='string'||request.input.length>1398112){failure='worker request out of bounds';coordinator.stdin.end();return;}
    const bytes=Buffer.from(request.input,'base64');
    if(bytes.length>1048576){failure='worker request out of bounds';coordinator.stdin.end();return;}
    const start=performance.now();
    const injected=request.id===3;
-   const testImport='--import=data:text/javascript,'+encodeURIComponent(faultMode==='cpu-limit'?'const until=Date.now()+6000;while(Date.now()<until){}':'process.exit(137)');
+   const injections={
+     'controlled-cancel':"process.stderr.write('ZIRP_TEST_CHILD_READY\\n');await new Promise(resolve=>setTimeout(resolve,10000));",
+     'cpu-limit':'const until=Date.now()+6000;while(Date.now()<until){}',
+     'normal-137':'process.exit(137)'
+   };
+   const testImport='--import=data:text/javascript,'+encodeURIComponent(injections[faultMode]);
    const worker=launch(runId+'-worker-'+request.id,['--ulimit',injected?'cpu=1:1':'cpu=2:2','--ulimit','core=0:0'],['-e',workerSupervisor,'--',...(injected?[testImport,...nativeArgs]:nativeArgs)]);
    active.set(request.id,worker);
    const output=[];const errors=[];let length=0;
    worker.stdout.on('data',chunk=>{length+=chunk.length;if(length<=1430000)output.push(chunk);else failure='worker response out of bounds';});
+   createInterface({input:worker.stdout}).on('line',line=>{
+     let frame;
+     try{frame=JSON.parse(line);}catch{failure='invalid worker frame';coordinator.stdin.end();return;}
+     if(frame.kind==='ready'){
+       if(!controllingCancel||request.id!==3||!active.has(3)){failure='unexpected ready frame';coordinator.stdin.end();return;}
+       coordinator.stdin.write(JSON.stringify({kind:'ready',id:3})+'\n');
+     }
+   });
    worker.stderr.on('data',chunk=>{if(errors.length<8)errors.push(chunk);});
    worker.on('close',(code)=>{
      active.delete(request.id);times.push(Math.round(performance.now()-start));
@@ -157,7 +266,10 @@ function launch(name,flags,entry) {
      try {
        assert.equal(code,0,launcherError);
        assert.equal(launcherError,'');
-       const result=JSON.parse(Buffer.concat(output).toString('utf8'));
+       const frames=Buffer.concat(output).toString('utf8').trim().split('\n').map(line=>JSON.parse(line));
+       if(injected&&controllingCancel)assert.deepEqual(frames.shift(),{kind:'ready'});
+       assert.equal(frames.length,1);
+       const [result]=frames;
        assert.equal(result.kind,'child_close');
        assert.equal(result.overflow,false);
        assert.ok((Number.isInteger(result.code)&&result.code>=0&&result.code<=255&&result.signal===null) ||
@@ -170,10 +282,24 @@ function launch(name,flags,entry) {
    worker.stdin.end(bytes);
  });
  const code=await new Promise((done,reject)=>{coordinator.once('close',done);coordinator.once('error',reject);});
- assert.equal(code,0,failure||stderr);assert.ok(!failure,failure);assert.ok(result,stderr);assert.equal(active.size,0);assert.equal(times.length,5);assert.deepEqual(outcomes[2],faultMode==='cpu-limit'?{code:null,signal:'SIGKILL'}:{code:137,signal:null});
+ assert.equal(code,0,failure||stderr);assert.ok(!failure,failure);assert.ok(result,stderr);assert.equal(active.size,0);assert.equal(times.length,5);
+ const expectedOutcomes={
+   'controlled-cancel':{code:null,signal:'SIGTERM'},
+   'cpu-limit':{code:null,signal:'SIGKILL'},
+   'normal-137':{code:137,signal:null}
+ };
+ assert.deepEqual(outcomes[2],expectedOutcomes[faultMode]);
  assert.ok(outcomes.filter((_,index)=>index!==2).every(({code,signal})=>code===0&&signal===null));
- assert.equal(result.rejected,faultMode==='cpu-limit'?'ABORTED':'CAPABILITY_MISSING');
- assert.equal(result.retry_hint,faultMode==='cpu-limit'?'same_request':'none');
+ if(controllingCancel){
+   assert.equal(result.rejected,'ABORTED');
+   assert.equal(result.in_flight_retry_hint,'none');
+   assert.equal(result.cancelled_request_retry_hint,'none');
+   assert.deepEqual(await Promise.all(signalDeliveries),[{code:0,stdout:runId+'-worker-3',stderr:''}]);
+ }else{
+   assert.equal(result.rejected,faultMode==='cpu-limit'?'ABORTED':'CAPABILITY_MISSING');
+   assert.equal(result.retry_hint,faultMode==='cpu-limit'?'same_request':'none');
+   assert.equal(signalDeliveries.length,0);
+ }
  console.log(JSON.stringify({...result,worker_container_wall_ms:times,fault_mode:faultMode,typed_worker_outcomes:outcomes,coordinator_has_no_docker_mount:true,worker_has_no_coordinator_mount:true}));
 })().catch(error=>{console.error(error);process.exitCode=1;});
 '@ | node --disable-warning=ExperimentalWarning -
@@ -184,7 +310,7 @@ if ($LASTEXITCODE -ne 0 -or $remaining.Count) { throw 'At least one temporary wo
 if ($testExit -ne 0) { exit $testExit }
 ```
 
-In the `cpu-limit` run on Linux Node 24.23.0, the child was observed as `{code: null, signal: "SIGKILL"}` and the coordinator returned `ABORTED` with retry hint `same_request`. The configured limit and fixed workload support a CPU-limit explanation. The parent recorded the signal itself. In `normal-137`, the child outcome was `{code: 137, signal: null}` and the coordinator returned `CAPABILITY_MISSING` with retry hint `none`. Both preserved the published state and replayed the exact successful retry receipt after SQLite reopened. The first pair used image `sha256:69d100554f1469a8663418e6f0f45061b7284b3d6fa07b85a173810c94961474` and recorded fault response times of 1,404 ms and 409 ms. The rerun of the published blocks used image `sha256:2129eac89d200b35d38b221c83ff54d18ec80256801bb84104334d4f9a7bba94` and recorded 1,412 ms and 413 ms with the same outcomes. Removal of all test containers and both untagged test images was verified.
+In the `cpu-limit` run on Linux Node 24.23.0, the child was observed as `{code: null, signal: "SIGKILL"}` and the coordinator returned `ABORTED` with retry hint `same_request`. The configured limit and fixed workload support a CPU-limit explanation. The parent recorded the signal itself. In `normal-137`, the child outcome was `{code: 137, signal: null}` and the coordinator returned `CAPABILITY_MISSING` with retry hint `none`. Both kept the inspected head and checkpoint fields, receipt and claim fields, and event count unchanged. Each replayed its exact successful retry receipt after SQLite reopened. The first pair used image `sha256:69d100554f1469a8663418e6f0f45061b7284b3d6fa07b85a173810c94961474` and recorded fault response times of 1,404 ms and 409 ms. The rerun of the published blocks used image `sha256:2129eac89d200b35d38b221c83ff54d18ec80256801bb84104334d4f9a7bba94` and recorded 1,412 ms and 413 ms with the same outcomes. Removal of all test containers and both untagged test images was verified.
 
 After collecting the result and confirming no containers reference the exact test image, check its `org.zirp.rehearsal` label and remove that untagged image by its ID. Preserve the existing base image. Treat the image ID produced by each new run as a separate observed identity.
 
