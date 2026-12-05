@@ -4,6 +4,7 @@ import { mkdtempSync, readFileSync, rmSync, rmdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { scanPluginPrivacy } from "./plugin-privacy-scan.mjs";
 
 const root = fileURLToPath(new URL("../../", import.meta.url));
 const sourceRevision = process.argv[2];
@@ -67,6 +68,7 @@ function verify() {
     if (JSON.stringify(archiveFiles) !== JSON.stringify(trackedFiles)) {
       throw new Error("Archive files differ from the tracked plugin tree.");
     }
+    const scannedFiles = [];
     for (const entry of archiveFiles) {
       const sourcePath = entry.slice("zmachine-if-remix/".length);
       const sourceBytes = runBytes("git", ["show", `${commit}:${sourcePath}`]);
@@ -74,6 +76,7 @@ function verify() {
       if (!sourceBytes.equals(archiveBytes)) {
         throw new Error(`Archive content differs from the committed file: ${sourcePath}`);
       }
+      scannedFiles.push({ path: sourcePath, content: sourceBytes });
     }
 
     result = {
@@ -82,6 +85,7 @@ function verify() {
       archive_files: archiveFiles,
       archives_identical: true,
       contents_match_commit: true,
+      bounded_privacy_scan: scanPluginPrivacy(scannedFiles),
     };
   } finally {
     rmSync(first, { force: true });
