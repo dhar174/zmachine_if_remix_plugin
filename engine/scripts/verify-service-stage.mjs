@@ -1,11 +1,11 @@
 import assert from "node:assert/strict";
-import { spawn, spawnSync } from "node:child_process";
-import { createHash, generateKeyPairSync, sign } from "node:crypto";
-import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
-import { createConnection, createServer } from "node:net";
+import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
+import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { runCompiledRestore } from "./compiled-restore-rehearsal.mjs";
 
 const root = fileURLToPath(new URL("../../", import.meta.url));
 const revision = process.argv[2];
@@ -32,112 +32,6 @@ function command(program, args, cwd = root, foreground = false) {
     throw new Error(`${program} wrote to stderr: ${result.stderr.trim()}`);
   }
   return result.stdout;
-}
-
-async function freePort() {
-  const socket = createServer();
-  await new Promise((resolve, reject) => {
-    socket.once("error", reject);
-    socket.listen(0, "127.0.0.1", resolve);
-  });
-  const address = socket.address();
-  assert.ok(address && typeof address === "object");
-  await new Promise((resolve, reject) => socket.close((error) => error ? reject(error) : resolve()));
-  return address.port;
-}
-
-async function waitForClose(closed) {
-  let timer;
-  try {
-    return await Promise.race([
-      closed,
-      new Promise((_, reject) => { timer = setTimeout(() => reject(new Error("Fixture shutdown timed out.")), 5000); }),
-    ]);
-  } finally {
-    clearTimeout(timer);
-  }
-}
-
-async function checkServer(stage, scratch) {
-  const port = await freePort();
-  const origin = `http://127.0.0.1:${port}`;
-  const issuer = "https://identity.invalid/";
-  const audience = "https://identity.invalid/resource";
-  const { publicKey, privateKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
-  const jwk = { ...publicKey.export({ format: "jwk" }), kid: "local-test", alg: "RS256", use: "sig" };
-  const config = {
-    listen_port: port, database_file: join(scratch, "fixture.sqlite"), profile: "native-z5",
-    auth: {
-      issuer, audience, public_origin: origin, authorization_endpoint: issuer + "authorize",
-      token_endpoint: issuer + "token", browser_client_id: "local-test",
-      subjects: ["local-test-owner"], jwks: { keys: [jwk] },
-    },
-  };
-  const configPath = join(scratch, "config.json");
-  writeFileSync(configPath, JSON.stringify(config));
-  const child = spawn(process.execPath, ["--no-warnings", join(stage, "engine/dist/mcp/start.js"), configPath], {
-    cwd: stage, stdio: ["ignore", "pipe", "pipe"], windowsHide: true,
-  });
-  let stderr = "";
-  child.stderr.setEncoding("utf8");
-  child.stderr.on("data", (chunk) => { stderr += chunk; });
-  const closed = new Promise((resolve) => child.once("close", (code, signal) => resolve({ code, signal })));
-  try {
-    await new Promise((resolve, reject) => {
-      const timer = setTimeout(() => reject(new Error("Fixture startup timed out.")), 15_000);
-      let output = "";
-      child.once("error", (error) => { clearTimeout(timer); reject(error); });
-      child.once("exit", () => { clearTimeout(timer); reject(new Error("Fixture exited before readiness.")); });
-      child.stdout.setEncoding("utf8");
-      child.stdout.on("data", (chunk) => {
-        output += chunk;
-        if (output.includes("Fixture native-z5 listening on loopback port")) {
-          clearTimeout(timer);
-          resolve();
-        }
-      });
-    });
-    const metadata = await fetch(origin + "/.well-known/oauth-protected-resource", { signal: AbortSignal.timeout(5000) });
-    assert.equal(metadata.status, 200);
-    assert.equal((await metadata.json()).resource, audience);
-    const denied = await fetch(origin + "/mcp", { signal: AbortSignal.timeout(5000) });
-    assert.equal(denied.status, 401);
-
-    const encode = (value) => Buffer.from(JSON.stringify(value)).toString("base64url");
-    const now = Math.floor(Date.now() / 1000);
-    const payload = encode({ iss: issuer, aud: audience, sub: "local-test-owner", iat: now, exp: now + 300,
-      scope: "probe:read probe:import probe:stage probe:commit" });
-    const signed = encode({ alg: "RS256", kid: "local-test", typ: "JWT" }) + "." + payload;
-    const bearer = signed + "." + sign("RSA-SHA256", Buffer.from(signed), privateKey).toString("base64url");
-    const response = await fetch(origin + "/mcp", {
-      method: "POST", signal: AbortSignal.timeout(5000),
-      headers: { authorization: "Bearer " + bearer, accept: "application/json, text/event-stream", "content-type": "application/json" },
-      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list", params: {} }),
-    });
-    assert.equal(response.status, 200);
-    const body = await response.text();
-    const json = response.headers.get("content-type")?.includes("text/event-stream")
-      ? body.split("\n").find((line) => line.startsWith("data:"))?.slice(5) : body;
-    assert.ok(json);
-    const names = JSON.parse(json).result.tools.map((tool) => tool.name).sort();
-    assert.deepEqual(names, ["commit_turn", "get_turn_context", "inspect_session", "open_story_session",
-      "prepare_turn", "restore_session", "save_session", "set_input_mode"]);
-    if (stderr.trim()) throw new Error("Fixture wrote to stderr: " + stderr.trim());
-  } finally {
-    child.kill();
-    try {
-      await waitForClose(closed);
-    } catch {
-      child.kill("SIGKILL");
-      await waitForClose(closed);
-    }
-  }
-  await new Promise((resolve, reject) => {
-    const probe = createConnection({ host: "127.0.0.1", port });
-    probe.setTimeout(1000, () => { probe.destroy(); reject(new Error("Listener shutdown check timed out.")); });
-    probe.once("connect", () => { probe.destroy(); reject(new Error("The test listener is still open.")); });
-    probe.once("error", (error) => error.code === "ECONNREFUSED" ? resolve() : reject(error));
-  });
 }
 
 async function main() {
@@ -178,7 +72,7 @@ async function main() {
     const npmArgs = (args) => process.platform === "win32" ? ["/d", "/c", "npm.cmd", ...args] : args;
     command(npm, npmArgs(["ci", "--no-audit", "--no-fund"]), engine, true);
     command(npm, npmArgs(["run", "build"]), engine, true);
-    await checkServer(stage, scratch);
+    const compiledRestore = await runCompiledRestore(stage, scratch);
     const nativeCheck = `
       import assert from "node:assert/strict";
       import { createNativeFixtureExecutor, openNativeFixture } from "./dist/native/executor.js";
@@ -200,7 +94,8 @@ async function main() {
     assert.match(restoreTest, /^# fail 0$/mu);
     result = { source_revision: revision, archive_sha256: createHash("sha256").update(bytes).digest("hex"),
       archive_files: files.length, archives_identical: true, compiled_startup_and_authenticated_catalog: "passed",
-      listener_closed: true, compiled_native_checkpoint_recapture: "passed", source_test_native_combined_restore: "passed" };
+      listener_closed: true, compiled_native_checkpoint_recapture: "passed", compiled_restore: compiledRestore,
+      source_test_native_combined_restore: "passed" };
   } finally {
     rmSync(checkedScratch, { recursive: true, force: true });
   }
