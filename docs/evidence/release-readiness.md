@@ -71,6 +71,18 @@ node --test engine/scripts/compiled-restore-rehearsal.test.mjs engine/scripts/ve
 
 This is a disposable loopback rehearsal, not acceptance of #29. The preview remains subject to its own review and checks. Repeat the native edit, combined restore, rights and security checks on the composed hardened candidate and its actual package. This rehearsal did not exercise a ChatGPT host or a physical mobile device.
 
+## Provisional hardened source rehearsal
+
+The checker at `15db00222efcf74a95512cecff113ef74fcbb3fb` separately staged provisional source `33a144c8fda27148008a99b2886795ff817ee842` on Windows with Node 24.13.0 and npm 11.12.1. This input includes the native relocation implementation and the proposed native-worker filesystem guard. Its two 78-file source archives were identical, with SHA-256 `f654078db3ed6bb259896a3027b4e6821168448615642e2a696b75dcac4cdeb7`. The engine lockfile SHA-256 was `8f1b4412f263522b80c7ca390518c29b037fae2e73ff72ad83d7880353420ec0` and the fixture SHA-256 was `96c80b804d4400ed1cf4f9e383727c4d7a0f2925e1eac4e6bbe15bd455190c2b`.
+
+The extracted stage passed the clean install and build, compiled startup and authenticated catalog, native checkpoint recapture, and the separate source-level combined line and character restore test. The opt-in compiled-service path also passed the browser-approved native key relocation, receipt and replay checks, native inventory checks, combined restoration of the pre-edit state, and character-prompt restore and continuation. Its adapter build was `dcd0848a105798679f43c542a8402ea4df28cd1b7ced4aea843f2251430b4e49`. The listener closed and the checker reported the temporary stage removed. The install emitted the ESLint deprecation warning and Node emitted its experimental SQLite warning.
+
+```text
+node engine/scripts/verify-service-stage.mjs 33a144c8fda27148008a99b2886795ff817ee842 --native-relocation
+```
+
+The lockfile differs from the earlier `f3e91bd` preview. A comparison of its lock entries found the same four production package entries with identical metadata, while development dependencies changed. This is not a production-only installed dependency or notice inventory for `33a144c`; regenerate that inventory against the final artifact. The rehearsal exercises the guarded worker during the listed flows; separate security tests and review are needed to establish the guard's enforcement. This input is provisional, has not been accepted as the composed release candidate, and supplies no new actual-host or device evidence.
+
 ## Rights and privacy inventory
 
 | Component | Current evidence | Remaining work |
