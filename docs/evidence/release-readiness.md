@@ -19,7 +19,7 @@ An isolated Windows rehearsal used merged source revision `3ae02a65f78f39df51533
 
 The extracted stage passed `npm ci --no-audit --no-fund` and the engine build. The compiled fixture entry point started on a newly chosen loopback port, returned OAuth metadata, rejected an anonymous MCP request, and returned the eight-tool catalog to an ephemeral locally signed test token. The listener then closed. The compiled adapter opened the seeded story and verified a fresh-worker checkpoint recapture. Its story digest was `96c80b804d4400ed1cf4f9e383727c4d7a0f2925e1eac4e6bbe15bd455190c2b`, its adapter build was `90ec55a92dd8e0761e7b00cb2238b473e35e1319b01623010368e104ac20ca7b`, and its native clock was 1.
 
-Separately, the staged source-level authenticated MCP regression for native combined line and character saves passed 1/1. It checks restore and continuation against the pinned native VM through the test harness. The compiled-process check covered startup and catalog discovery, and the compiled-adapter check covered native checkpoint recapture. A combined save and restore through the compiled entry point remains unverified by this rehearsal.
+Separately, the staged source-level authenticated MCP regression for native combined line and character saves passed 1/1. It checks restore and continuation against the pinned native VM through the test harness. This first compiled-process check covered startup and catalog discovery. The compiled-adapter check covered native checkpoint recapture.
 
 The first stage omitted a test helper and failed before the restore regression ran. Its temporary directory was removed. After adding the helper to the explicit stage inventory, the complete rehearsal passed and removed its stage. A separate test deliberately failed the clean install and verified that no service-stage directory remained. The install emitted an ESLint deprecation warning and Node reported its experimental SQLite warning.
 
@@ -30,9 +30,31 @@ node engine/scripts/verify-service-stage.mjs 3ae02a65f78f39df515330b66bc6343904e
 node --test engine/scripts/verify-service-stage.test.mjs
 ```
 
-The first command requires Git, Node, npm, tar, and package-registry access. It builds in a fresh temporary directory and uses synthetic loopback authentication. It removes the archives, database, configuration, and installed dependencies after the run. Repeat the checks on the final hardened candidate and separately review the resulting service artifact and dependency set.
+The first command requires Git, Node, npm, tar, and package-registry access. A checker containing the later compiled restore rehearsal also requires OpenSSL. It builds in a fresh temporary directory and uses synthetic loopback authentication. It removes the archives, database, configuration, and installed dependencies after the run. Repeat the checks on the final hardened candidate and separately review the resulting service artifact and dependency set.
 
 The [operator runbook](../contracts/issue-32-operator-runbook.md) covers setup, receipts, private-data handling, backup, rollback, and troubleshooting. On Windows Node 24, its SQLite backup and integrity-check commands copied and reread a disposable synthetic database. A second attempt rejected the existing backup and left its hash unchanged. This API check does not establish a fixture-session recovery.
+
+## Compiled-service restore rehearsal
+
+After merging [#28](https://github.com/dhar174/zmachine_if_remix_plugin/issues/28), the isolated checker at `a366ff2e37d632fb7abc46533049c6936ad9b5e2` staged source revision `03a1e21ab8e5cddcfd96fd818110e60ee78a9b22`. Two 76-file source archives matched byte-for-byte with SHA-256 `a8b501f01feeadb55d80ea7a3bc5eb788ccce87d7fbd4f7f3c617071d473d945`. Clean `npm ci --no-audit --no-fund`, the engine build, the compiled native recapture, and the separate source-level native line and character restore test passed.
+
+The compiled `start.js` used a temporary local HTTPS identity provider, an ephemeral signing key, and a one-day loopback certificate trusted by the test child. The test exercised the login callback, PKCE verifier and nonce, an authenticated browser session, and the signed MCP identity. It reached all eight tools. An initial assignment stayed in draft after an unapproved commit, then committed after the exact browser preview was approved. Save and commit replays returned the same results.
+
+At a real native character prompt, the test saved the combined state, selected a character, and requested restore. A bearer token without the browser session received HTTP 401 for the review page. An invalid CSRF value received HTTP 403 and left the committed image unchanged. After browser approval, restore returned `RESTORED` in a fresh generation. The saved clocks, facts, policy, remix world, and native checkpoint matched. A stale head was denied. Repeating the character input produced the same native output and captured native image.
+
+The compiled restore test and its injected post-startup failure test passed alongside the failed-install cleanup test, 3/3. Both local listeners were checked closed and the disposable stage was removed. The first certificate attempt failed because the host's inherited OpenSSL configuration pointed to a missing file. The checker now supplies its own disposable configuration. The successful run used OpenSSL 3.2.4. These checks use test identities and synthetic fixture data on Windows. The final hardened release artifact and its supported hosts still require qualification.
+
+The corresponding plugin tree produced two matching six-file archives at SHA-256 `ec8d553d944791935f925ccf21f33e7e02e2e4282474222b7a519df1275b95ee`. The focused plugin package test passed 1/1. A bounded scan of the six committed files found no private-key markers, JWT-shaped values, API-key-shaped values, local user paths, token-bearing URL shapes, or story/save/database file extensions. The reusable scanner at `b71f98da24e8a8d06a6d37923b431e8479ce5206` passed its synthetic-positive and ordinary-file test 1/1. An initial manual Windows-path pattern failed its self-check and was corrected before the reported scan. These indicators cover specific shapes. Final artifact content, notices, rights, and privacy review remain open.
+
+Reproduce this stage with Git, Node, npm, tar, and OpenSSL available. On Windows, the checker also looks for the OpenSSL executable bundled with Git. `ZIRP_TEST_OPENSSL` can point to an existing local executable. The TLS key, certificate, configuration, and database remain in the disposable stage.
+
+```text
+node engine/scripts/verify-plugin-archive.mjs 03a1e21ab8e5cddcfd96fd818110e60ee78a9b22
+node engine/scripts/verify-service-stage.mjs 03a1e21ab8e5cddcfd96fd818110e60ee78a9b22
+node --test engine/scripts/compiled-restore-rehearsal.test.mjs engine/scripts/verify-service-stage.test.mjs engine/scripts/plugin-privacy-scan.test.mjs
+```
+
+The direct test command uses the current checkout's compiled `engine/dist`. Build that checkout first and record its revision. The service-stage command builds its own copy from the supplied commit.
 
 ## Rights and privacy inventory
 

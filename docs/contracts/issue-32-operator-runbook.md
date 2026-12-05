@@ -4,19 +4,19 @@ This runbook covers the bounded fixture service and the local issue #32 rehearsa
 
 ## Prepare a local rehearsal
 
-1. Use a clean checkout with the intended full source revision, Node and npm versions recorded. The service staging rehearsal requires Git, Node, npm, `tar`, and registry access. Its temporary stage contains the seeded diagnostic story and test-only configuration.
+1. Use a clean checkout with the intended full source revision, Node and npm versions recorded. The service staging rehearsal requires Git, Node, npm, `tar`, OpenSSL, and registry access. Its temporary stage contains the seeded diagnostic story, a test-only configuration, and short-lived test keys and certificate.
 2. Run the archive and service checks from the checkout root. The example revisions reproduce the recorded #32 inputs. Record the checker revision as well as the source revision passed to it.
 
    ```text
-   node engine/scripts/verify-plugin-archive.mjs c8c6c799497952e67048707d3b656e654f6e37e4
-   node engine/scripts/verify-service-stage.mjs 3ae02a65f78f39df515330b66bc6343904e8b18b
-   node --test engine/scripts/verify-service-stage.test.mjs
+   node engine/scripts/verify-plugin-archive.mjs 03a1e21ab8e5cddcfd96fd818110e60ee78a9b22
+   node engine/scripts/verify-service-stage.mjs 03a1e21ab8e5cddcfd96fd818110e60ee78a9b22
+   node --test engine/scripts/verify-service-stage.test.mjs engine/scripts/plugin-privacy-scan.test.mjs
    ```
 
-3. Check each exit status and the printed result. The service checker must report identical archives, compiled startup and authenticated catalog success, listener closure, compiled native checkpoint recapture, a passing source-level combined restore test, and temporary-stage removal. The archive hash depends on the selected commit. The recorded service-stage hash is `90e67f93055a307c691dc0716b8f70fadcb05886c3efb1b9541e71b9b255c591`.
-4. Record any warnings and failures. The recorded install emitted an ESLint deprecation warning and Node emitted its experimental SQLite warning. The checker creates a short-lived signing key for its loopback identity and a disposable SQLite database. It does not need the owner's Auth0 account, a tunnel, or a ChatGPT installation.
+3. Check each exit status and the printed result. The service checker must report identical archives, compiled startup and authenticated catalog success, listener closure, compiled native checkpoint recapture, browser-approved compiled restore and character replay, a passing source-level combined restore test, and temporary-stage removal. The archive hash depends on the selected commit. The recorded service-stage hash for the example is `a8b501f01feeadb55d80ea7a3bc5eb788ccce87d7fbd4f7f3c617071d473d945`. Review any nonzero bounded plugin privacy indicator and complete the separate artifact audit.
+4. Record any warnings and failures. The recorded install emitted an ESLint deprecation warning and Node emitted its experimental SQLite warning. The checker generates a loopback identity provider, signing key, TLS certificate and disposable SQLite database. On Windows it can use the OpenSSL executable bundled with Git. Set `ZIRP_TEST_OPENSSL` to an existing executable if needed.
 
-The compiled service check reaches metadata and tool discovery. The compiled adapter check opens and recaptures the seeded native checkpoint. The combined save and restore regression uses the staged source-level authenticated test harness. A combined save and restore through the compiled service entry point still needs the separate check described below.
+The compiled service check exercises the separate browser approval route and a combined restore at a native character prompt. The compiled adapter also opens and recaptures the seeded native checkpoint. A separate staged source-level regression covers native line and character restores. See the [compiled-service evidence](../evidence/release-readiness.md#compiled-service-restore-rehearsal) for the tested revisions and scope.
 
 ## Configure an authorized private fixture
 
@@ -75,8 +75,8 @@ For a rollback, stop the current coordinator and preserve its current database s
 | MCP returns `QUERY_NOT_SUPPORTED` or `REQUEST_LIMIT` | Use `/mcp` without query parameters and respect the service request bound. |
 | Native worker or interpreter result is unexpected | Retain the exact revision, fixture digest, request and receipt privately. Compare against the bounded fixture evidence before retrying. |
 
-## Compiled-service combined restore gap
+## Compiled-service combined restore
 
-The staged source regression uses a test-authenticated `fixtureServer` and its own browser stub. The authentication test separately injects a fake token fetcher into `createFixtureAuth`. Those helpers are local to their test files, and the compiled `start.js` entry point constructs authentication with its normal fetcher. A signed MCP token alone cannot establish the separate browser session needed for directive and restore approval.
+The checker runs the actual compiled entry point against a disposable loopback HTTPS identity provider. The child trusts the generated test certificate through `NODE_EXTRA_CA_CERTS`. The test verifies the login callback, PKCE and nonce, browser approval, combined save and restore, restored character continuation, denial of an unauthenticated review and invalid CSRF, and stale-head rejection. It checks that both listeners close. The package stage and keys are then removed.
 
-For a future compiled-entry-point check, start a disposable loopback HTTPS identity provider with a test CA trusted only by that child process. Use an ephemeral signing key and configure the staged service with that provider's issuer, endpoints, public key, and a synthetic owner. Exercise the real login callback, PKCE and nonce handling to establish the browser session. Activate a directive with an exact browser approval, save a combined image, advance the native VM, approve and perform the restore, and compare the fresh generation, saved state, clocks, pending input, and native continuation. Verify unauthenticated and stale requests are denied. Close both test listeners and remove the disposable identity, database, and staged package. Run this against the final package and record the exact source, artifact, runtime, and adapter identities.
+Repeat the check on the final packaged hardened revision and record its source, artifact, runtime, and adapter identities. The test identity is local to the rehearsal. Actual client qualification follows the host procedure in the [release readiness report](../evidence/release-readiness.md#host-qualification-procedure).
