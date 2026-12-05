@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { OwnerId } from "../src/contracts.ts";
-import { capture, checkpointView, nativeIdentity, nativePayload, openStory, priorInspectionAdapter, send, storyBytes } from "../src/native/checkpoint.ts";
+import { capture, checkpointView, nativeIdentity, nativePayload, nativeStory, objects, openStory, priorInspectionAdapter, send, storyBytes, validateCheckpoint } from "../src/native/checkpoint.ts";
 import { createNativeFixtureExecutor, openNativeFixture } from "../src/native/executor.ts";
+import { nativeEntities } from "../src/native/profiles.ts";
 import { applyRelocation, brassKeyRelocation, nativeInventoryMatches, nativeInventoryTransitionConsistent, observeRelocation, relocationCoverage } from "../src/native/relocation.ts";
 import { take } from "./turn-fixture.ts";
 
@@ -36,6 +37,26 @@ void test("#29 requires agreement between a key parent and both container lists"
   assert.equal(nativeInventoryMatches(21, new Map([[21, [30]], [27, [21, 31]]])), true);
   assert.equal(nativeInventoryMatches(21, new Map([[21, []], [27, [21, 31]]])), false);
   assert.equal(nativeInventoryMatches(21, new Map([[21, [30]], [27, [21, 30, 31]]])), false);
+});
+
+void test("#29 rejects an unsupported key holder at the codec-valid restore boundary", async () => {
+  const owner = OwnerId.parse("owner:native-relocation");
+  const image = take(await openNativeFixture(owner));
+  const adapter = openStory(storyBytes());
+  adapter.start();
+  send(adapter, { kind: "line", text: "seed 42" });
+  const vm = adapter.__g1bInternals().vm as ReturnType<typeof adapter.__g1bInternals>["vm"] & { remove_obj(item: number): void };
+  vm.remove_obj(objects.key);
+  const checkpoint = capture(adapter);
+  validateCheckpoint(checkpoint);
+  assert.equal(checkpointView(checkpoint).holder, 0);
+  const unsupported = {
+    ...image, native: { ...nativePayload.parse(image.native), checkpoint },
+    snapshot: { ...image.snapshot, entities: [...image.snapshot.entities.filter(({ origin }) => origin === "remix"),
+      ...nativeEntities(nativeStory, checkpoint)] },
+  };
+  assert.equal(createNativeFixtureExecutor().verifyRestore(image).ok, true);
+  assert.equal(createNativeFixtureExecutor().verifyRestore(unsupported).ok, false);
 });
 
 void test("#29 fails closed at mismatched builds and character input", async () => {
