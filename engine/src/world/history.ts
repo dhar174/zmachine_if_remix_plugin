@@ -60,7 +60,7 @@ export function worldTransitionValid(previous: TurnImage | undefined, image: Tur
         !same(previous.snapshot.world_dependencies ?? [], image.snapshot.world_dependencies ?? [])) return false;
     if (durableDigest !== undefined && (digest !== durableDigest || proposal.session_id !== head.session_id ||
         proposal.branch_id !== head.branch_id || proposal.generation_id !== head.generation_id)) return false;
-    const regions = action.kind === "bridge.author" && !previous.snapshot.regions.includes(pedestalRegion)
+    const regions = !priorBridge && !previous.snapshot.regions.includes(pedestalRegion)
       ? [...previous.snapshot.regions, pedestalRegion] : previous.snapshot.regions;
     const replay = bridgeTransition(previous, proposal, digest, mode, action);
     return replay !== undefined && same(replay.bridge, nextBridge) && same(replay.world, world) &&

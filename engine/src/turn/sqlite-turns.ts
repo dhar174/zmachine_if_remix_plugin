@@ -265,7 +265,7 @@ export class SQLiteTurns {
            OR (json_type(c.body, '$.snapshot.world') IS NOT json_type(prior.body, '$.snapshot.world')
              AND NOT (json_type(prior.body, '$.snapshot.world') IS NULL
                AND json_type(c.body, '$.snapshot.world') IS 'object'
-               AND json_extract(r.receipt,'$.world_proposal.operations[0].kind') IS 'bridge.author'))))
+               AND coalesce(json_extract(r.receipt,'$.world_proposal.operations[0].kind') IN ('bridge.author','bridge.generate'),0)))))
         OR (r.id IS NULL AND l.parent IS NOT NULL AND l.origin IS NULL)
         OR (r.id IS NOT NULL AND (r.receipt IS NULL OR
           json_extract(r.receipt,'$.receipt.post_checkpoint') IS NOT a.id OR
