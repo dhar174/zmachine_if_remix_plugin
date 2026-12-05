@@ -33,7 +33,7 @@ The separate Auth0 browser session completed sign-in. The owner approved the upl
 | Initial Chrome plugin settings preflight | Unavailable | 0 fixture calls | None | Authentication update required |
 | Attempt 1 | 6.2 Sol · High | Host displayed a fixture connection error. 0 fixture handler calls, 0 trace rows. | Owner authorized staged upload. ChatGPT launch and initial directive were blocked. | Stopped at the live authentication gate. Final response was observed within 43 seconds of submission. |
 | Attempt 2, fresh batch | 6.2 Sol · High | 4 authenticated fixture calls. | Verified private upload digest, opening, draft, supported and unresolved clauses. | Browser returned `BROWSER_AUTH_REQUIRED` at subset preview. No candidate or active head. |
-| Attempt 3, fresh batch | 6.2 Sol · High | Authenticated reads, prepare, commit, and replay | Private Z5 import, original opening, independently approved directive, native gate | In progress. Pedestal reached by the authored route. |
+| Attempt 3, fresh batch | 6.2 Sol · High | 105 calls through the staged Editor grant | Private Z5 import, approved directive, native gate, generated room and rule, witnessed offer, and combined save | In progress at the independent approval for the one-time Editor transfer. |
 
 For attempt 1, token counts, exact host latency, and the live policy digest were unavailable. The fixture's structured audit and trace contained zero calls. The disposable SQLite store held one staged upload and zero adventures, drafts, active heads, requests, or saves. Both launcher-owned listeners closed. The staged upload database, trial configuration, trace, and logs were removed. The encrypted Windows credential enrollment was retained for the owner.
 
@@ -70,6 +70,24 @@ The model first compiled an incomplete directive. Its attempt to replace the int
 | 40 | Open vault door | 7 | 1 | Door opened | 796 |
 | 44 | Traverse open door | 8 | 1 | Records Vault at native 8, overlay 0, line input | 802 |
 | 48 | Generate The Hush Between | 9 | 0 | Room exists. Player remains by the native pedestal. | 59 |
+
+| Seq. | Live overlay commit | Revision | Cost | Result | Service ms |
+| ---: | --- | ---: | ---: | --- | ---: |
+| 53 | Enter The Hush Between | 10 | 0 | Entered the same generated room, with native input paused at the pedestal | 48 |
+| 58 | Generate Iona Vell | 11 | 1 overlay | Local archivist created in The Hush Between | 56 |
+| 63 | Generate The Hush Penny | 12 | 1 overlay | Local non-container item generated with Iona as its holder | 51 |
+| 68 | Install witnessed-speech rule | 13 | 0 | Exact speech plus unknown-topic and eligible-offer conditions. Attributed belief and offer effects. | 54 |
+| 73 | Tell Iona “We are old friends.” | 14 | 1 overlay | Speech, witnessed belief and pending offer recorded | 57 |
+| 78 | Accept Iona's offer | 15 | 1 overlay | Same keepsake transferred to the player in a separate turn | 60 |
+| 83 | Generate Tamsin Rook | 16 | 1 overlay | Late-arriving courier created | 101 |
+
+The model supplied the room, character, item, and structured rule through the current MCP actions. In the tool trace, the room is `<remix-55>`, the archivist is `<remix-70>`, the keepsake is `<remix-76>`, and the topic is `<topic-79>`. The native checkpoint payload stayed equal to the pedestal baseline through creation, entry, and entity generation. Native clock 8 remained fixed while the overlay clock reached 2.
+
+The speech receipt's three events and the persisted world link Iona's attributed belief to the exact words and show Iona as a listener and the giver of the pending offer. Iona still held the keepsake until the separate acceptance. After acceptance the offer was consumed and the player's holder fact was active for the same item. Tamsin was absent from the speech event and held no belief on that topic. Play relationship queries and authenticated Editor relationship queries returned `UNRESOLVED`. The host distinguished the witnessed statement, pending offer, and unchanged objective relationship. Inspection held both clocks and revision 16 steady.
+
+The combined save at sequence 96 was `<save-107>` and took 63 ms at the service. Its checkpoint is revision 16, policy revision 1, native clock 8 and overlay clock 5. It preserves the pedestal VM payload, the player holding the Hush Penny, and one witnessed belief. The player was in the generated room when the save was made.
+
+At sequence 99 the Play drop committed in 60 ms. The room held the Penny and the clocks were native 8 and overlay 6 at revision 17. After the authenticated Editor mode switch, sequence 105 staged the exact transfer back to the player in 22 ms. The preview contained a single `inventory.transfer`, no policy amendment, and zero time cost. The approval was still pending at this checkpoint. The persisted holder and both clocks remained unchanged after preparation.
 
 This finding applies to the existing installation on the checked account. Workspace eligibility and configurable write tools are described by [OpenAI's connection requirements](https://help.openai.com/en/articles/12584461-connecting-custom-mcp-servers-in-chatgpt). The Issue #22 trial is historical evidence for the private route. Both live A41 spoiler trials retain their recorded #26 waiver. [Prior transfer trial](g3-private-transfers.md) · [A41 disposition](g4-grounded-context-and-narration.md#a41-acceptance-disposition)
 
