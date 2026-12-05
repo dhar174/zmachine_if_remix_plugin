@@ -2337,11 +2337,11 @@
           "artifact": "docs/evidence/acceptance-report.md#separated-worker-release-gaps",
           "source_artifact": "https://github.com/dhar174/zmachine_if_remix_plugin/blob/4ab71e3109d7b21bf765ece6b597a8caa349d4ed/docs/evidence/issue-101-worker-termination-rehearsal.md#recovery-before-the-launcher-records-the-container-id",
           "source_artifact_revision": "4ab71e3109d7b21bf765ece6b597a8caa349d4ed",
-          "procedure": "Run the exact integrated package through the local broker. Exit after launching the worker and before recording its container ID, then recover using only the SQLite launch journal.",
+          "procedure": "Run the exact integrated package through the local broker. Exit after launching the worker and before recording its container ID. Give the replacement only the journal path and verify that it locates and removes the worker through the runtime using the saved lease.",
           "execution_ids": [
             "issue101-integrated-durable-launch-recovery"
           ],
-          "result": "After the broker recovered the worker from the launch intent, the identical failed request committed once and both owners' exact receipts replayed after reopening SQLite. Reopening the separate launch journal also replayed cleanup without another worker termination.",
+          "result": "After the replacement discovered and removed the worker using the journaled lease, the identical failed request committed once and both owners' exact receipts replayed after reopening SQLite. Reopening the separate launch journal also replayed cleanup without another worker termination.",
           "limitations": [
             "The surviving harness invoked recovery with the journal path. Automatic supervisor restart, concurrent recovery, and interruption after worker removal and before journal update remain open."
           ]
@@ -2703,7 +2703,7 @@
           "artifact": "docs/evidence/acceptance-report.md#separated-worker-release-gaps",
           "source_artifact": "https://github.com/dhar174/zmachine_if_remix_plugin/blob/4ab71e3109d7b21bf765ece6b597a8caa349d4ed/docs/evidence/issue-101-worker-termination-rehearsal.md#recovery-before-the-launcher-records-the-container-id",
           "source_artifact_revision": "4ab71e3109d7b21bf765ece6b597a8caa349d4ed",
-          "procedure": "Run the exact integrated package through the local broker. Exit after launching the worker and before recording its container ID, then recover using only the SQLite launch journal.",
+          "procedure": "Run the exact integrated package through the local broker. Exit after launching the worker and before recording its container ID. Give the replacement only the journal path and verify that it locates and removes the worker through the runtime using the saved lease.",
           "execution_ids": [
             "issue101-integrated-durable-launch-recovery"
           ],
