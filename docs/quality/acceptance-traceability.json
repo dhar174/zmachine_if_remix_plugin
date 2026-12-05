@@ -978,6 +978,30 @@
       "status": "partial",
       "evidence": [
         {
+          "evidence_id": "A15-issue101-integrated-worker-memory-recovery",
+          "layer": "fault_concurrency",
+          "disposition": "partial",
+          "tested_revision": "a92d59bf4db86c1dbc09da3a4d7500465898dc99",
+          "fixture_sha256": "96c80b804d4400ed1cf4f9e383727c4d7a0f2925e1eac4e6bbe15bd455190c2b",
+          "policy_sha256": null,
+          "runtime_revision": null,
+          "adapter_revision": "dcd0848a105798679f43c542a8402ea4df28cd1b7ced4aea843f2251430b4e49",
+          "model": null,
+          "skill_release": null,
+          "artifact_revision": null,
+          "artifact": "docs/evidence/acceptance-report.md#separated-worker-release-gaps",
+          "source_artifact": "https://github.com/dhar174/zmachine_if_remix_plugin/blob/83d4a8aa7c31e660baf9f039537fa89450a1339f/docs/evidence/issue-101-worker-termination-rehearsal.md#worker-memory-limit-recovery-across-two-sessions",
+          "source_artifact_revision": "83d4a8aa7c31e660baf9f039537fa89450a1339f",
+          "procedure": "Run the pinned two-owner memory-limit rehearsal with the exact service archive and bounded test broker. Compare cgroup events, the signal, persisted state, and receipt replay.",
+          "execution_ids": [
+            "issue101-integrated-worker-memory-recovery"
+          ],
+          "result": "The fault worker's cgroup recorded one new OOM kill in each run, and the parent reported the child's SIGKILL separately from its exit code. The compiled coordinator returned ABORTED with same_request.",
+          "limitations": [
+            "Local synthetic fixtures exercised the compiled coordinator through a test broker. Production supervision and actual client qualification remain open."
+          ]
+        },
+        {
           "evidence_id": "A15-issue101-typed-worker-termination",
           "layer": "fault_concurrency",
           "disposition": "partial",
@@ -2299,6 +2323,30 @@
           ]
         },
         {
+          "evidence_id": "A25-issue101-integrated-worker-memory-recovery",
+          "layer": "fault_concurrency",
+          "disposition": "partial",
+          "tested_revision": "a92d59bf4db86c1dbc09da3a4d7500465898dc99",
+          "fixture_sha256": "96c80b804d4400ed1cf4f9e383727c4d7a0f2925e1eac4e6bbe15bd455190c2b",
+          "policy_sha256": null,
+          "runtime_revision": null,
+          "adapter_revision": "dcd0848a105798679f43c542a8402ea4df28cd1b7ced4aea843f2251430b4e49",
+          "model": null,
+          "skill_release": null,
+          "artifact_revision": null,
+          "artifact": "docs/evidence/acceptance-report.md#separated-worker-release-gaps",
+          "source_artifact": "https://github.com/dhar174/zmachine_if_remix_plugin/blob/83d4a8aa7c31e660baf9f039537fa89450a1339f/docs/evidence/issue-101-worker-termination-rehearsal.md#worker-memory-limit-recovery-across-two-sessions",
+          "source_artifact_revision": "83d4a8aa7c31e660baf9f039537fa89450a1339f",
+          "procedure": "Run the pinned two-owner memory-limit rehearsal with the exact service archive and bounded test broker. Compare cgroup events, the signal, persisted state, and receipt replay.",
+          "execution_ids": [
+            "issue101-integrated-worker-memory-recovery"
+          ],
+          "result": "The same request ID in two independent owner sessions retained scope isolation. An identical retry committed the affected turn once, and the exact receipts replayed after SQLite reopened.",
+          "limitations": [
+            "Local synthetic fixtures exercised the compiled coordinator through a test broker. Production supervision and actual client qualification remain open."
+          ]
+        },
+        {
           "evidence_id": "A25-issue101-integrated-concurrent-recovery",
           "layer": "fault_concurrency",
           "disposition": "partial",
@@ -2567,6 +2615,30 @@
             "Issue #30 remains open and final qualification includes issue #29."
           ],
           "source_artifact_revision": "2800d726144a57945f3f078b13730181431ccb8e"
+        },
+        {
+          "evidence_id": "A28-issue101-integrated-worker-memory-recovery",
+          "layer": "fault_concurrency",
+          "disposition": "partial",
+          "tested_revision": "a92d59bf4db86c1dbc09da3a4d7500465898dc99",
+          "fixture_sha256": "96c80b804d4400ed1cf4f9e383727c4d7a0f2925e1eac4e6bbe15bd455190c2b",
+          "policy_sha256": null,
+          "runtime_revision": null,
+          "adapter_revision": "dcd0848a105798679f43c542a8402ea4df28cd1b7ced4aea843f2251430b4e49",
+          "model": null,
+          "skill_release": null,
+          "artifact_revision": null,
+          "artifact": "docs/evidence/acceptance-report.md#separated-worker-release-gaps",
+          "source_artifact": "https://github.com/dhar174/zmachine_if_remix_plugin/blob/83d4a8aa7c31e660baf9f039537fa89450a1339f/docs/evidence/issue-101-worker-termination-rehearsal.md#worker-memory-limit-recovery-across-two-sessions",
+          "source_artifact_revision": "83d4a8aa7c31e660baf9f039537fa89450a1339f",
+          "procedure": "Run the pinned two-owner memory-limit rehearsal with the exact service archive and bounded test broker. Compare cgroup events, the signal, persisted state, and receipt replay.",
+          "execution_ids": [
+            "issue101-integrated-worker-memory-recovery"
+          ],
+          "result": "The affected head, checkpoint rows, request row, and event rows stayed fixed after a cgroup memory kill. The other session committed while the first request's claim was active.",
+          "limitations": [
+            "Local synthetic fixtures exercised the compiled coordinator through a test broker. Production supervision and actual client qualification remain open."
+          ]
         },
         {
           "evidence_id": "A28-issue101-integrated-concurrent-recovery",
@@ -5908,6 +5980,68 @@
       "test_stores_and_container_removed": true,
       "synthetic_payloads_retained": false,
       "source_report": "https://github.com/dhar174/zmachine_if_remix_plugin/blob/1c89e456b5fa686ccf5660918a6d925890956f0c/docs/evidence/release-readiness.md#signed-combined-save-runtime-boundary"
+    },
+    {
+      "id": "issue101-integrated-worker-memory-recovery",
+      "disposition": "passed",
+      "tested_revision": "a92d59bf4db86c1dbc09da3a4d7500465898dc99",
+      "fixture_sha256": "96c80b804d4400ed1cf4f9e383727c4d7a0f2925e1eac4e6bbe15bd455190c2b",
+      "policy_sha256": null,
+      "runtime_revision": null,
+      "adapter_revision": "dcd0848a105798679f43c542a8402ea4df28cd1b7ced4aea843f2251430b4e49",
+      "model": null,
+      "skill_release": null,
+      "artifact_revision": "83d4a8aa7c31e660baf9f039537fa89450a1339f",
+      "observed_on": "2026-12-05",
+      "service_archive_sha256": "876bcc47b1fb1aa5d41c9afd2bd160cacefd7cd0f7f8743ea4b7a6eb96f77381",
+      "local_driver_sha256": "b6dff183d476c4dc4cabe7202dfaa6fb4367bbeda0028d913c10edbfe17ff93",
+      "environment": {
+        "platform": "linux",
+        "node": "24.23.0",
+        "broker_node": "24.13.0",
+        "docker_engine": "29.8.0",
+        "npm": "11.12.1",
+        "image_base": "sha256:6bf06de8117fff9f34ff54aa84eac04906fef1af102cf31f1f685697afca887d",
+        "memory_max_bytes": 201326592,
+        "swap_max_bytes": 0,
+        "cpu_process_limit_seconds": 2
+      },
+      "fault": {
+        "child_exit_code": null,
+        "child_signal": "SIGKILL",
+        "status": "ABORTED",
+        "retry_hint": "same_request"
+      },
+      "trials": [
+        {
+          "healthy_commit_ms": 1670,
+          "fault_result_ms": 3035,
+          "memory_events_local_delta": {
+            "max": 19,
+            "oom": 1,
+            "oom_kill": 1
+          },
+          "test_image": "sha256:7d768f351b56cdd16c3057debadea8a08b4e641872670da0090f75d116a165c1"
+        },
+        {
+          "healthy_commit_ms": 1736,
+          "fault_result_ms": 3015,
+          "memory_events_local_delta": {
+            "max": 36,
+            "oom": 1,
+            "oom_kill": 1
+          },
+          "test_image": "sha256:2a8f3bc9aa48630f5b02babe9dac03000126274f0577e574e7f6754d0834c87d"
+        }
+      ],
+      "healthy_committed_while_fault_claim_active": true,
+      "failed_head_checkpoint_request_and_event_rows_preserved": true,
+      "identical_retry_published_once": true,
+      "both_exact_receipts_replayed_after_sqlite_reopen": true,
+      "worker_launches_each": 9,
+      "max_active_workers": 2,
+      "cleanup_verified": true,
+      "source_report": "https://github.com/dhar174/zmachine_if_remix_plugin/blob/83d4a8aa7c31e660baf9f039537fa89450a1339f/docs/evidence/issue-101-worker-termination-rehearsal.md#worker-memory-limit-recovery-across-two-sessions"
     },
     {
       "id": "issue101-integrated-concurrent-worker-recovery",
