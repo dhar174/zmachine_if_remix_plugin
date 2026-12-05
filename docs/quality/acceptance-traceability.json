@@ -3569,6 +3569,30 @@
       "status": "partial",
       "evidence": [
         {
+          "evidence_id": "A34-issue32-windows-node-version-save-boundary",
+          "layer": "native_adapter",
+          "disposition": "partial",
+          "tested_revision": "a92d59bf4db86c1dbc09da3a4d7500465898dc99",
+          "fixture_sha256": "96c80b804d4400ed1cf4f9e383727c4d7a0f2925e1eac4e6bbe15bd455190c2b",
+          "policy_sha256": null,
+          "runtime_revision": null,
+          "adapter_revision": "dcd0848a105798679f43c542a8402ea4df28cd1b7ced4aea843f2251430b4e49",
+          "model": null,
+          "skill_release": null,
+          "artifact_revision": null,
+          "artifact": "docs/evidence/acceptance-report.md#separated-worker-release-gaps",
+          "source_artifact": "https://github.com/dhar174/zmachine_if_remix_plugin/blob/79a100381ba109561fe7ec4b2f4d0e313d3e872a/docs/evidence/release-readiness.md#signed-saves-across-windows-node-versions",
+          "source_artifact_revision": "79a100381ba109561fe7ec4b2f4d0e313d3e872a",
+          "procedure": "Run the two bidirectional signed combined-save trials on the same Windows x64 machine with the exact integrated package under Node 24.13.0 and 26.0.0. Compare rejected state and compatible continuation on each runtime.",
+          "execution_ids": [
+            "issue32-windows-node-version-save-boundary"
+          ],
+          "result": "Each runtime rejected its peer's signed checkpoint with underlying E_RUNTIME and import result VALIDATION_FAILED with none. The inspected SQLite rows stayed unchanged in both directions. Same-runtime controls imported on the original staged uploads and matched saved character continuation.",
+          "limitations": [
+            "The same Windows x64 machine and one exact seeded package with a synthetic owner. The test varies the paired Node and V8 identities and does not qualify migration or actual hosts."
+          ]
+        },
+        {
           "evidence_id": "A34-issue32-integrated-signed-save-runtime-boundary",
           "layer": "native_adapter",
           "disposition": "partial",
@@ -5752,6 +5776,74 @@
       "shutdown_store_counts": { "private_uploads": 0, "private_stories": 0, "session_heads": 0, "requests": 0 },
       "cleanup": { "route_closed": true, "files_removed": false, "retained_files": 10 },
       "source_report": "https://github.com/dhar174/zmachine_if_remix_plugin/blob/3b2addba44d2fe14d9d7cabe1277f2eaf3675b26/docs/evidence/release-readiness.md#december-5-licensed-package-discovery"
+    },
+    {
+      "id": "issue32-windows-node-version-save-boundary",
+      "disposition": "passed",
+      "tested_revision": "a92d59bf4db86c1dbc09da3a4d7500465898dc99",
+      "fixture_sha256": "96c80b804d4400ed1cf4f9e383727c4d7a0f2925e1eac4e6bbe15bd455190c2b",
+      "policy_sha256": null,
+      "runtime_revision": null,
+      "adapter_revision": "dcd0848a105798679f43c542a8402ea4df28cd1b7ced4aea843f2251430b4e49",
+      "model": null,
+      "skill_release": null,
+      "artifact_revision": "79a100381ba109561fe7ec4b2f4d0e313d3e872a",
+      "observed_on": "2026-12-05",
+      "runtime_build": "d225d898a0c93b7efc020549d16bda391561632c3cc5b06dc62119d498863454",
+      "service_archive_sha256": "876bcc47b1fb1aa5d41c9afd2bd160cacefd7cd0f7f8743ea4b7a6eb96f77381",
+      "driver_sha256": "92357161532c93a6db418ae1160165fcfa4288d220341cd5035e7c9392e29a06",
+      "npm": "11.12.1",
+      "trials": 2,
+      "platform": "win32",
+      "architecture": "x64",
+      "sqlite_rows_compared": [
+        "heads",
+        "checkpoints",
+        "turn requests",
+        "events",
+        "import receipts",
+        "retained stories",
+        "staged uploads"
+      ],
+      "directions": [
+        {
+          "platform": "win32",
+          "architecture": "x64",
+          "peer_node": "26.0.0",
+          "node": "24.13.0",
+          "peer_v8": "14.6.202.33-node.19",
+          "v8": "13.6.233.17-node.37",
+          "signature_and_same_owner_story_verified": true,
+          "underlying_codec": "E_RUNTIME",
+          "import_status": "VALIDATION_FAILED",
+          "import_retry": "none",
+          "inspected_sqlite_rows_unchanged": true,
+          "foreign_import_replayed_as_denial": true,
+          "same_upload_compatible_import_succeeded": true,
+          "new_generation": true,
+          "compatible_character_replay_matched": true
+        },
+        {
+          "platform": "win32",
+          "architecture": "x64",
+          "peer_node": "24.13.0",
+          "node": "26.0.0",
+          "peer_v8": "13.6.233.17-node.37",
+          "v8": "14.6.202.33-node.19",
+          "signature_and_same_owner_story_verified": true,
+          "underlying_codec": "E_RUNTIME",
+          "import_status": "VALIDATION_FAILED",
+          "import_retry": "none",
+          "inspected_sqlite_rows_unchanged": true,
+          "foreign_import_replayed_as_denial": true,
+          "same_upload_compatible_import_succeeded": true,
+          "new_generation": true,
+          "compatible_character_replay_matched": true
+        }
+      ],
+      "test_stores_removed": true,
+      "synthetic_payloads_retained": false,
+      "source_report": "https://github.com/dhar174/zmachine_if_remix_plugin/blob/79a100381ba109561fe7ec4b2f4d0e313d3e872a/docs/evidence/release-readiness.md#signed-saves-across-windows-node-versions"
     },
     {
       "id": "issue32-integrated-signed-save-runtime-boundary",
