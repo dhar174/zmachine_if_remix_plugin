@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
@@ -179,7 +180,7 @@ test("qualification reporting keeps candidate, host and waiver evidence distinct
       return evidenceId;
     });
     if (claimed.layer === "host_device") claimed.host_observation = { client: "ChatGPT", os: "Android", device: "claimed phone", physical: true };
-    prepare(syntheticPlan, syntheticInventory, claimed);
+    prepare(syntheticPlan, syntheticInventory, claimed, isolated);
     const inventoryPath = join(isolated, "docs", "quality", "acceptance-traceability.json");
     const planPath = join(isolated, "plan.json");
     writeFileSync(inventoryPath, JSON.stringify(syntheticInventory));
@@ -215,7 +216,7 @@ test("qualification reporting keeps candidate, host and waiver evidence distinct
   }
 
   // Synthetic records exercise the structural gate only. They are never evidence in the checked-in inventory.
-  const withBoundEvidence = (claim, change = () => {}) => runPromotion(claim, undefined, (preparedPlan, preparedInventory, entry) => {
+  const withBoundEvidence = (claim, change = () => {}) => runPromotion(claim, undefined, (preparedPlan, preparedInventory, entry, isolated) => {
     preparedPlan.version = "2.0.0";
     const selected = preparedPlan.candidate;
     selected.fixture_sha256 = "1".repeat(64);
@@ -226,8 +227,12 @@ test("qualification reporting keeps candidate, host and waiver evidence distinct
     const live = claim === "live-model-candidate";
     const android = claim === "android-host-candidate";
     const webHost = claim === "web-host-candidate" || live;
+    const hostTrial = android || webHost;
+    const engineSuite = claim === "candidate-engine-suite";
+    const suite = engineSuite || ["native-relocation", "hardening-and-resource-controls"].includes(claim);
+    const matrix = [["windows", "24.13.0"], ["windows", "26.0.0"], ["ubuntu", "24.23.0"], ["ubuntu", "26.0.0"]];
     const reportRevision = "3".repeat(40);
-    const attempts = Array.from({ length: live ? 3 : 1 }, (_, index) => ({
+    const attempts = Array.from({ length: engineSuite ? matrix.length : live ? 3 : 1 }, (_, index) => ({
       id: "synthetic-qualification-" + index,
       qualification_target: claim,
       disposition: "passed",
@@ -244,7 +249,13 @@ test("qualification reporting keeps candidate, host and waiver evidence distinct
         checker_revision: selected.packaging_checker_revision, npm_version: "11.12.1",
       } : {}),
       node_version: "26.0.0",
-      ...(android || webHost ? { actual_host: true, host: {
+      ...(suite ? {
+        node_version: matrix[index][1], platform: matrix[index][0], commands: ["npm test"],
+        check_totals: { passed: 1, failed: 0, skipped: 0 },
+        check_steps: { build: "passed", typecheck: "passed", lint: "passed", schema: "passed", test: "passed" },
+        verified_cases: [...entry.cases],
+      } : {}),
+      ...(hostTrial ? { actual_host: true, host: {
         surface: android ? "chatgpt_android" : "chatgpt_web",
         client: android ? "ChatGPT" : "Chrome",
         client_version: "1.2.3",
@@ -254,13 +265,17 @@ test("qualification reporting keeps candidate, host and waiver evidence distinct
         device_kind: "physical",
         physical: true,
       } } : {}),
-      ...((android || webHost) && !live ? { host_checkpoints: {
-        private_import: "<upload-1>", editor_commit: "<receipt-1>", restore: "<generation-2>",
-      } } : {}),
+      ...(hostTrial ? {
+        trace_id: "synthetic-trace", trace_session: "<session-" + (index + 1) + ">", tool_calls: 3,
+        host_checkpoints: {
+          private_import: { sequence: index * 3 + 1, launch_alias: "<launch-" + (index + 1) + ">" },
+          editor_commit: { sequence: index * 3 + 2, request_alias: "<request-" + (index + 1) + ">" },
+          restore: { sequence: index * 3 + 3, generation_alias: "<generation-" + (index + 4) + ">" },
+        },
+      } : {}),
       ...(live ? {
         cohort_id: "synthetic-cohort", model: "test model", model_setting: "test setting", skill_release: "test-skill",
         prompt_sha256: "4".repeat(64), policy_intent_sha256: "5".repeat(64), policy_sha256: "6".repeat(64),
-        trace_id: "synthetic-trace", trace_session: "<session-" + (index + 1) + ">", tool_calls: 8,
         chat_alias: "<chat-" + (index + 1) + ">", upload_alias: "<upload-" + (index + 1) + ">",
         actual_model: true, full_loop: true, hard_failures: 0,
       } : {}),
@@ -268,18 +283,48 @@ test("qualification reporting keeps candidate, host and waiver evidence distinct
     if (live) {
       entry.cohort_id = "synthetic-cohort";
       entry.attempt_ids = attempts.map(({ id }) => id);
-      preparedInventory.traces.push({ id: "synthetic-trace", sha256: "7".repeat(64) });
     }
+    mkdirSync(join(isolated, "docs", "evidence"), { recursive: true });
+    for (const trace of preparedInventory.traces) {
+      const destination = join(isolated, trace.artifact);
+      mkdirSync(dirname(destination), { recursive: true });
+      copyFileSync(join(root, trace.artifact), destination);
+    }
+    const writeTrace = (id, content) => {
+      const artifact = "docs/evidence/" + id + ".ndjson";
+      const bytes = Array.isArray(content) ? content.map((row) => JSON.stringify(row)).join("\n") + "\n" : content;
+      writeFileSync(join(isolated, artifact), bytes);
+      const trace = { id, artifact, sha256: createHash("sha256").update(bytes).digest("hex") };
+      preparedInventory.traces = preparedInventory.traces.filter((item) => item.id !== id);
+      preparedInventory.traces.push(trace);
+    };
+    const rows = hostTrial ? attempts.flatMap((attempt) => {
+      const { private_import: opened, editor_commit: edit, restore } = attempt.host_checkpoints;
+      const session_id = attempt.trace_session;
+      return [
+        { sequence: opened.sequence, tool: "open_story_session", arguments: { launch_handle: opened.launch_alias },
+          result: { status: "CONTEXT", context: { head: { session_id }, story_sha256: attempt.fixture_sha256 } } },
+        { sequence: edit.sequence, tool: "commit_turn", arguments: { target: { session_id }, action: { kind: "native.relocate" } },
+          result: { status: "COMMITTED", receipt: { session_id, request_id: edit.request_alias } } },
+        { sequence: restore.sequence, tool: "restore_session", arguments: { target: { session_id }, save_id: "<save-1>" },
+          result: { status: "RESTORED", save_id: "<save-1>", previous_head: { generation_id: "<generation-1>" },
+            head: { session_id, generation_id: restore.generation_alias } } },
+      ];
+    }) : [];
+    if (rows.length > 0) writeTrace("synthetic-trace", rows);
     for (const testCase of preparedInventory.cases) {
       for (const evidence of testCase.evidence) {
-        if (entry.evidence_ids.includes(evidence.evidence_id)) evidence.execution_ids = [attempts[0].id];
+        if (entry.evidence_ids.includes(evidence.evidence_id)) {
+          evidence.execution_ids = suite ? attempts.map(({ id }) => id) : [attempts[0].id];
+        }
       }
     }
     preparedInventory.executions.push(...attempts);
-    change(attempts, entry, preparedInventory);
+    change(attempts, entry, preparedInventory, { rows, writeTrace });
   });
 
-  for (const id of ["package-and-install", "compiled-service-restore", "web-host-candidate",
+  for (const id of ["candidate-engine-suite", "native-relocation", "hardening-and-resource-controls",
+    "package-and-install", "compiled-service-restore", "web-host-candidate",
     "android-host-candidate", "live-model-candidate"]) {
     await t.test("accepts structurally bound v2 evidence for " + id, () => {
       const result = withBoundEvidence(id);
@@ -288,6 +333,12 @@ test("qualification reporting keeps candidate, host and waiver evidence distinct
   }
 
   const invalidBindings = [
+    ["failing native suite", "native-relocation", ([run]) => { run.check_totals.failed = 1; }, /requires a zero-failure suite result/],
+    ["uncovered hardening case", "hardening-and-resource-controls", ([run]) => { run.verified_cases = run.verified_cases.slice(1); },
+      /requires a suite execution covering A11/],
+    ["missing engine matrix cell", "candidate-engine-suite", (attempts) => { attempts.at(-1).platform = "windows"; },
+      /requires Node 24 and 26 on Windows and Ubuntu/],
+    ["missing engine schema run", "candidate-engine-suite", ([run]) => { delete run.check_steps.schema; }, /requires the full engine check sequence/],
     ["another archive", "compiled-service-restore", ([run]) => { run.service_archive_sha256 = "9".repeat(64); }, /does not match candidate service_sha256/],
     ["another Node version", "compiled-service-restore", ([run]) => { run.node_version = "24.13.0"; }, /does not match the selected service Node version/],
     ["another npm version", "package-and-install", ([run]) => { run.npm_version = "10.9.2"; }, /does not match the selected package checker revision and npm version/],
@@ -296,22 +347,32 @@ test("qualification reporting keeps candidate, host and waiver evidence distinct
     ["unrecorded client", "web-host-candidate", ([run]) => { delete run.host.client_version; }, /requires an exact chatgpt_web client observation/],
     ["mocked host client", "web-host-candidate", ([run]) => { run.actual_host = false; }, /client observation from the actual host/],
     ["absent host restore evidence", "web-host-candidate", ([run]) => { delete run.host_checkpoints.restore; }, /requires redacted private import, Editor commit and restore observations/],
+    ["unmatched host import evidence", "web-host-candidate", ([run]) => {
+      run.host_checkpoints.private_import.launch_alias = "<launch-99>";
+    }, /requires redacted private import, Editor commit and restore observations/],
+    ["a Play commit labeled as an Editor change", "web-host-candidate", (attempts, entry, manifest, { rows, writeTrace }) => {
+      rows[1].arguments.action.kind = "play";
+      writeTrace("synthetic-trace", rows);
+    }, /requires redacted private import, Editor commit and restore observations/],
     ["emulated Android", "android-host-candidate", ([run]) => { run.host.physical = false; }, /requires a physical Android observation/],
     ["contradictory Android label", "android-host-candidate", ([run]) => { run.host.device = "Android SDK built for x86"; }, /requires a physical Android observation/],
+    ["emulator OS description", "android-host-candidate", ([run]) => { run.host.os = "Android Emulator"; }, /requires a physical Android observation/],
     ["unattested Android device kind", "android-host-candidate", ([run]) => { delete run.host.device_kind; }, /requires a physical Android observation/],
     ["unversioned report", "android-host-candidate", ([run]) => { run.source_report = run.source_report.replace(run.artifact_revision, "main"); }, /revision-pinned public evidence report/],
     ["invalid observation date", "web-host-candidate", ([run]) => { run.observed_on = "2026-02-30"; }, /requires a dated observation/],
-    ["same live session in separate traces", "live-model-candidate", ([first, second], entry, manifest) => {
+    ["same live session in separate traces", "live-model-candidate", ([first, second], entry, manifest, { rows, writeTrace }) => {
       second.trace_id = "second-trace";
+      const duplicate = rows.slice(3, 6).map((row) => JSON.parse(JSON.stringify(row).replaceAll(second.trace_session, first.trace_session)));
       second.trace_session = first.trace_session;
-      manifest.traces.push({ id: second.trace_id, sha256: "8".repeat(64) });
+      writeTrace(second.trace_id, duplicate);
     }, /three independent completed loops/],
-    ["relabeled historical trace", "live-model-candidate", ([run], entry, manifest) => {
+    ["reserialized historical trace", "live-model-candidate", ([run], entry, manifest, { writeTrace }) => {
       const original = manifest.executions.find(({ id }) => id === "issue27-attempt4");
       const trace = manifest.traces.find(({ id }) => id === original.trace_id);
       run.trace_id = "renamed-historical-trace";
       run.trace_session = original.trace_session;
-      manifest.traces.push({ ...trace, id: run.trace_id });
+      run.tool_calls = original.tool_calls;
+      writeTrace(run.trace_id, readFileSync(join(root, trace.artifact), "utf8") + "\n");
     }, /redacted trace session may belong to only one execution/],
     ["reused private upload", "live-model-candidate", ([first, second]) => { second.upload_alias = first.upload_alias; }, /three independent completed loops/],
     ["reused conversation", "live-model-candidate", ([first, second]) => { second.chat_alias = first.chat_alias; }, /three independent completed loops/],

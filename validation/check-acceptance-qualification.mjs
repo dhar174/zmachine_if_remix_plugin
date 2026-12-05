@@ -1,4 +1,5 @@
-import { existsSync, readFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { dirname, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -67,17 +68,50 @@ for (const field of ["plugin_sha256", "service_sha256", "runtime_build", "adapte
 }
 const executions = new Map();
 const traces = new Map((inventory.traces ?? []).map((trace) => [trace.id, trace]));
+const traceRowsByExecution = new Map();
+
+function canonicalJson(value) {
+  if (Array.isArray(value)) return value.map(canonicalJson);
+  if (value && typeof value === "object") {
+    return Object.fromEntries(Object.keys(value).sort().map((key) => [key, canonicalJson(value[key])]));
+  }
+  return value;
+}
+
+const sha256 = (value) => createHash("sha256").update(value).digest("hex");
+const sessionFor = (row) => row.arguments?.session_id ?? row.arguments?.target?.session_id ??
+  row.result?.context?.head?.session_id ?? row.result?.receipt?.session_id ?? row.result?.head?.session_id;
+const parsedTraces = new Map();
+function loadTrace(id) {
+  if (parsedTraces.has(id)) return parsedTraces.get(id);
+  const trace = traces.get(id);
+  if (!nonempty(trace?.artifact) || !exactDigest(trace.sha256)) return [];
+  const evidenceRoot = resolve(root, "docs", "evidence") + sep;
+  const location = resolve(root, trace.artifact);
+  if (!location.startsWith(evidenceRoot) || !existsSync(location) || !realpathSync(location).startsWith(evidenceRoot)) return [];
+  const bytes = readFileSync(location);
+  if (sha256(bytes) !== trace.sha256) return [];
+  const rows = bytes.toString("utf8").trim().split(/\r?\n/).map((line) => JSON.parse(line));
+  if (!rows.every((row, index) => Number.isInteger(row.sequence) && (!index || row.sequence === rows[index - 1].sequence + 1))) return [];
+  parsedTraces.set(id, rows);
+  return rows;
+}
+
 if (bindsExecutions) {
   const traceSessions = new Set();
   for (const execution of inventory.executions ?? []) {
     check(nonempty(execution.id) && !executions.has(execution.id), "Execution IDs must be unique nonempty strings");
     executions.set(execution.id, execution);
     if (execution.trace_id) {
-      const traceDigest = traces.get(execution.trace_id)?.sha256;
-      const sessionKey = JSON.stringify([traceDigest, execution.trace_session]);
-      check(exactDigest(traceDigest) && nonempty(execution.trace_session), "Execution " + execution.id + " lacks a trace session");
-      check(!traceSessions.has(sessionKey), "A redacted trace session may belong to only one execution");
-      traceSessions.add(sessionKey);
+      const sessionRows = loadTrace(execution.trace_id).filter((row) => sessionFor(row) === execution.trace_session);
+      const hasSession = nonempty(execution.trace_session) && sessionRows.length > 0 && sessionRows.length === execution.tool_calls;
+      check(hasSession, "Execution " + execution.id + " lacks a matching hash-verified trace session");
+      if (hasSession) {
+        const sessionKey = sha256(JSON.stringify(canonicalJson(sessionRows)));
+        check(!traceSessions.has(sessionKey), "A redacted trace session may belong to only one execution");
+        traceSessions.add(sessionKey);
+        traceRowsByExecution.set(execution.id, sessionRows);
+      }
     }
   }
 }
@@ -97,7 +131,7 @@ function checkHost(execution, expectedSurface, label) {
   check(execution.actual_host === true && observedClient,
     label + " requires an exact " + expectedSurface + " client observation from the actual host");
   if (expectedSurface === "chatgpt_android") {
-    const emulated = /\b(?:emulat\w*|simulat\w*|virtual device|android sdk built for)\b/i.test(host?.device);
+    const emulated = hostFields.some((field) => /\b(?:emulat\w*|simulat\w*|virtual device|android sdk built for)\b/i.test(host?.[field]));
     check(host?.physical === true && host.device_kind === "physical" && /^android(?:\s|$)/i.test(host.os) && !emulated,
       label + " requires a physical Android observation without an emulator identity");
   }
@@ -105,18 +139,41 @@ function checkHost(execution, expectedSurface, label) {
 
 function checkHostCommitEvidence(execution, label) {
   const checkpoints = execution.host_checkpoints;
-  check(matchesAlias(checkpoints?.private_import, /^<upload-[1-9]\d*>$/) &&
-    matchesAlias(checkpoints?.editor_commit, /^<receipt-[1-9]\d*>$/) &&
-    matchesAlias(checkpoints?.restore, /^<generation-[1-9]\d*>$/),
+  const rows = traceRowsByExecution.get(execution.id) ?? [];
+  const imported = rows.find((row) => row.sequence === checkpoints?.private_import?.sequence);
+  const edit = rows.find((row) => row.sequence === checkpoints?.editor_commit?.sequence);
+  const restore = rows.find((row) => row.sequence === checkpoints?.restore?.sequence);
+  const editKind = edit?.arguments?.action?.kind;
+  const intentionalEdit = ["native.relocate", "bridge.author"].includes(editKind) ||
+    (editKind === "directive" && edit?.arguments?.target?.expected_revision > 0);
+  check(imported?.tool === "open_story_session" && imported.result?.status === "CONTEXT" &&
+    imported.result.context?.story_sha256 === execution.fixture_sha256 &&
+    matchesAlias(checkpoints.private_import.launch_alias, /^<launch-[1-9]\d*>$/) &&
+    imported.arguments?.launch_handle === checkpoints.private_import.launch_alias &&
+    edit?.tool === "commit_turn" && edit.result?.status === "COMMITTED" && intentionalEdit &&
+    matchesAlias(checkpoints.editor_commit.request_alias, /^<request-[1-9]\d*>$/) &&
+    edit.result.receipt?.request_id === checkpoints.editor_commit.request_alias &&
+    restore?.tool === "restore_session" && restore.result?.status === "RESTORED" &&
+    matchesAlias(checkpoints.restore.generation_alias, /^<generation-[1-9]\d*>$/) &&
+    matchesAlias(restore.arguments?.save_id, /^<save-[1-9]\d*>$/) && restore.result.save_id === restore.arguments.save_id &&
+    restore.result.head?.generation_id === checkpoints.restore.generation_alias &&
+    matchesAlias(restore.result.previous_head?.generation_id, /^<generation-[1-9]\d*>$/) &&
+    restore.result.previous_head?.generation_id !== checkpoints.restore.generation_alias &&
+    imported.sequence < edit.sequence && edit.sequence < restore.sequence,
   label + " requires redacted private import, Editor commit and restore observations");
 }
 
-function checkPackagedExecution(target, execution, attemptIds) {
+function checkDatedExecution(target, execution) {
   const label = target.id + " execution " + execution.id;
   check(execution.qualification_target === target.id, label + " is assigned to a different qualification target");
   check(execution.tested_revision === candidate.source_revision && hasPinnedReport(execution),
     label + " requires the selected source and a revision-pinned public evidence report");
   check(exactDate(execution.observed_on), label + " requires a dated observation");
+  return label;
+}
+
+function checkPackagedExecution(target, execution, attemptIds) {
+  const label = checkDatedExecution(target, execution);
   const identities = [
     ["fixture_sha256", "fixture_sha256"],
     ["runtime_build", "runtime_build"],
@@ -151,14 +208,28 @@ function checkPackagedExecution(target, execution, attemptIds) {
     check([...hostSurfaces.values()].includes(observedSurface), label + " requires an actual ChatGPT surface");
     checkHost(execution, observedSurface, label);
     if (execution.disposition === "passed") {
-      const trace = traces.get(execution.trace_id);
       check(execution.actual_model === true && execution.full_loop === true && exactDigest(execution.policy_sha256) &&
-        Number.isInteger(execution.tool_calls) && execution.tool_calls > 0 &&
-        exactDigest(trace?.sha256) && matchesAlias(execution.trace_session, /^<session-[1-9]\d*>$/) &&
+        traceRowsByExecution.has(execution.id) && matchesAlias(execution.trace_session, /^<session-[1-9]\d*>$/) &&
         matchesAlias(execution.chat_alias, /^<chat-[1-9]\d*>$/) && matchesAlias(execution.upload_alias, /^<upload-[1-9]\d*>$/),
       label + " requires a completed actual-model loop and tool and policy evidence in a redacted trace");
+      checkHostCommitEvidence(execution, label);
     }
   }
+}
+
+function citedExecutions(target) {
+  const referenced = new Set();
+  for (const id of target.evidence_ids ?? []) {
+    const executionIds = evidence.get(id)?.execution_ids;
+    check(Array.isArray(executionIds) && executionIds.length > 0 && new Set(executionIds).size === executionIds.length,
+      target.id + " evidence " + id + " requires distinct execution references");
+    for (const executionId of Array.isArray(executionIds) ? executionIds : []) {
+      const execution = executions.get(executionId);
+      check(execution?.disposition === target.status, target.id + " evidence " + id + " cites an execution without the claimed outcome");
+      if (execution) referenced.add(execution);
+    }
+  }
+  return referenced;
 }
 
 function checkPackagedEvidence(target) {
@@ -196,17 +267,45 @@ function checkPackagedEvidence(target) {
     }
   }
   const checked = new Set(cohort.map((entry) => entry.id));
-  for (const id of target.evidence_ids ?? []) {
-    const executionIds = evidence.get(id)?.execution_ids;
-    check(Array.isArray(executionIds) && executionIds.length > 0 && new Set(executionIds).size === executionIds.length,
-      target.id + " evidence " + id + " requires distinct execution references");
-    for (const executionId of Array.isArray(executionIds) ? executionIds : []) {
-      const execution = executions.get(executionId);
-      check(execution?.disposition === target.status, target.id + " evidence " + id + " cites an execution without the claimed outcome");
-      if (execution && !checked.has(executionId)) {
-        checkPackagedExecution(target, execution, attemptIds);
-        checked.add(executionId);
+  for (const execution of citedExecutions(target)) {
+    if (!checked.has(execution.id)) checkPackagedExecution(target, execution, attemptIds);
+  }
+}
+
+function checkSuiteEvidence(target) {
+  const matrix = new Set();
+  for (const execution of citedExecutions(target)) {
+    const label = checkDatedExecution(target, execution);
+    const totals = execution.check_totals ?? {};
+    check(["passed", "failed", "skipped"].every((field) => Number.isInteger(totals[field]) && totals[field] >= 0),
+      label + " requires exact suite totals");
+    check(exactToolVersion(execution.node_version) && nonempty(execution.platform) &&
+      Array.isArray(execution.commands) && execution.commands.length > 0 && execution.commands.every(nonempty),
+    label + " requires the Node version, platform and executed commands");
+    const covered = execution.verified_cases;
+    check(Array.isArray(covered) && covered.length > 0 && new Set(covered).size === covered.length &&
+      covered.every((id) => target.cases?.includes(id)), label + " requires its covered acceptance cases");
+    if (target.status === "passed") {
+      check(totals.passed > 0 && totals.failed === 0, label + " requires a zero-failure suite result");
+      if (target.id === "candidate-engine-suite") {
+        check(["build", "typecheck", "lint", "schema", "test"].every((step) => execution.check_steps?.[step] === "passed"),
+          label + " requires the full engine check sequence");
+        matrix.add(execution.platform + ":" + execution.node_version?.split(".")[0]);
       }
+    } else {
+      check(totals.failed > 0, label + " requires an observed suite failure");
+    }
+  }
+  if (target.status === "passed") {
+    for (const id of target.cases ?? []) {
+      const records = cases.get(id)?.evidence ?? [];
+      check(records.some((record) => target.evidence_ids?.includes(record.evidence_id) && record.execution_ids?.some((executionId) =>
+        Array.isArray(executions.get(executionId)?.verified_cases) && executions.get(executionId).verified_cases.includes(id))),
+      target.id + " requires a suite execution covering " + id);
+    }
+    if (target.id === "candidate-engine-suite") {
+      check(["windows:24", "windows:26", "ubuntu:24", "ubuntu:26"].every((cell) => matrix.has(cell)),
+        target.id + " requires Node 24 and 26 on Windows and Ubuntu");
     }
   }
 }
@@ -269,8 +368,10 @@ for (const target of qualification.targets ?? []) {
         `${target.id} evidence does not prove the selected candidate`);
     }
   }
-  if (bindsExecutions && packagedTargets.has(target.id) && ["passed", "failed"].includes(target.status)) {
-    checkPackagedEvidence(target);
+  if (bindsExecutions && ["passed", "failed"].includes(target.status) && targetContracts.has(target.id) &&
+    target.id !== "spoiler-trials-issue26") {
+    if (packagedTargets.has(target.id)) checkPackagedEvidence(target);
+    else checkSuiteEvidence(target);
   }
   if (target.status === "passed") {
     check(target.procedure_state === "available" && target.inputs?.every((input) => ["available", "optional"].includes(input.state)),
