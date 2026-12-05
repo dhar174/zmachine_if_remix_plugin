@@ -421,3 +421,18 @@ One replacement acquired the launch's recovery claim with a conditional SQLite u
 The unaffected owner committed while the other owner's request still held its claim. The affected requests returned `ABORTED` with `same_request`, preserved their inspected head, checkpoint, request, and event rows, and committed once on identical retry. The original receipts for both owners replayed after the coordinator's SQLite database reopened. The launch journals, test containers, and disposable images were removed.
 
 The local driver `g6-worker-competing-recovery.mjs` has SHA-256 `43fbcb5099648647ce1add8dcca3f18f7ab66e897cf20eb2c0062ae75e421710` and takes the same exact service archive and public npm tarball directory. The harness chose the abandonment and replacement ordering. These runs cover two overlapping recovery attempts for one still-running test worker. Automatic recovery and takeover after a process dies while holding an acquired recovery claim remain open in the production supervisor.
+
+## Takeover after a recovery claimant exits
+
+Two runs used the same integrated service archive, pinned base image, Linux Node 24.23.0 coordinator and workers, and confinement limits. The first replacement acquired the durable recovery claim, recorded its token and process ID, and exited with code 83 before sending a termination. The surviving Windows test harness waited for that exact child process to exit. It gave the successor the journal path and the observed exited process ID.
+
+The successor required the journaled claimant to match the observed process and conditionally replaced both its token and process ID. Before calling Docker, it tried the same cleanup update with the former claimant's token and process ID. SQLite updated zero rows, leaving its new claim active and cleanup pending. The successor verified the exact worker was still running, issued one termination, checked absence by ID and lease, and recorded completion under its new claim. Reopening the journal returned the cleanup record without another termination.
+
+| Run | Launch through takeover, cleanup, and journal replay | Healthy turn committed | Failed turn returned `ABORTED` | Disposable image |
+| --- | ---: | ---: | ---: | --- |
+| First | 2,189 ms | 1,880 ms | 5,002 ms | `sha256:5fcb67a2b2cb086b8ca3811a35dda860dacf0e35189e41a559197d6a8bd09476` |
+| Repeat | 2,121 ms | 1,954 ms | 5,001 ms | `sha256:5429298c67f13fe17c8c854d576124d350b469ddd4bb6cfe19ee6af73385753a` |
+
+The healthy owner committed while the affected request's claim was active. Both affected requests returned `ABORTED` with `same_request`, preserved the inspected head, checkpoint, request, and event rows, and committed once on identical retry. Both owners' exact receipts replayed after the coordinator's SQLite database reopened. The test removed its launch journals, containers, and disposable images.
+
+The local `g6-worker-claim-takeover.mjs` driver has SHA-256 `319f8b9d93e98061d04e3ce73407bb7506c6883d82c1f1cfdc3e04387d77b595` and takes the same exact service archive and public npm tarball directory. The harness observed the actual exit of the child it had launched and chose when to invoke takeover. The rejected late write was a deliberate SQLite update using the former claim. Automatic proof that a claimant has exited and handling of out-of-date worker results or external termination requests remain open for the configured supervisor.
