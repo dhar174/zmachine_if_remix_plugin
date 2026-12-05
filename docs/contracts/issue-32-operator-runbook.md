@@ -78,6 +78,16 @@ For a rollback, stop the current coordinator and preserve its current database s
 
 The packaged Windows and Linux trials rejected each other's signed combined saves even with matching owner, story, runtime build, and adapter build. The native checkpoint records the platform, architecture, Node version, and V8 identity as well. The same Windows x64 machine also rejected signed imports in both directions between Node 24.13.0 and Node 26.0.0. Before moving a service or upgrading its Node runtime, verify restore in the destination or preserve an environment with the save's producing identity. [Windows Node version trials](../evidence/release-readiness.md#signed-saves-across-windows-node-versions) · [Windows and Linux trials](../evidence/release-readiness.md#signed-combined-save-runtime-boundary)
 
+### Reproduce the Windows Node upgrade check
+
+Use Windows x64 with Node 24.13.0, the Node 26.0.0 executable, npm 11.12.1, and an existing npm cache containing the four locked production dependencies. Run this from the repository root with the exact retained [integrated service archive](../evidence/release-readiness.md#integrated-g6-package-rehearsal).
+
+```text
+node --disable-warning=ExperimentalWarning engine/scripts/verify-windows-node-portability.mjs <service-archive.tar> <npm-cli.js> <node-26.0.0.exe>
+```
+
+The driver checks the archive digest before extracting it, installs dependencies offline, and creates temporary stores using the seeded fixture and a disposable signing key. Read both directions in the final JSON. Each incompatible transfer should return `VALIDATION_FAILED` with `retry: none` and leave the inspected rows unchanged. The matching-runtime controls should continue the saved character prompt, and the temporary stores should be removed. [Observed Windows results](../evidence/release-readiness.md#signed-saves-across-windows-node-versions)
+
 ## Troubleshooting
 
 | Observation | Response |
