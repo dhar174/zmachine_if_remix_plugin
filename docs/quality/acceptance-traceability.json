@@ -4144,6 +4144,31 @@
           "limitations": [
             "Actual Android and other host imports were not part of this batch."
           ]
+        },
+        {
+          "evidence_id": "A40-issue32-licensed-web-discovery",
+          "layer": "host_device",
+          "disposition": "partial",
+          "tested_revision": "0a8d28734b133fd683c789532b565c2fe904dd0c",
+          "artifact_revision": "e655fd400a30a1e0ea7b1932a3249e172f63ada8",
+          "artifact": "docs/evidence/acceptance-report.md#component-and-earlier-host-intake",
+          "source_artifact": "https://github.com/dhar174/zmachine_if_remix_plugin/blob/e655fd400a30a1e0ea7b1932a3249e172f63ada8/docs/evidence/release-readiness.md#december-5-licensed-package-discovery",
+          "source_artifact_revision": "e655fd400a30a1e0ea7b1932a3249e172f63ada8",
+          "procedure": "Use the issue #32 host qualification procedure on the licensed service, then request the private upload page in a fresh signed-in ChatGPT web conversation. Verify the owner sign-in gate and count uploads and tool audit entries.",
+          "fixture_sha256": "96c80b804d4400ed1cf4f9e383727c4d7a0f2925e1eac4e6bbe15bd455190c2b",
+          "policy_sha256": null,
+          "runtime_revision": null,
+          "adapter_revision": null,
+          "model": "6.2 Sol · High",
+          "skill_release": "1.0.1",
+          "execution_ids": [
+            "issue32-licensed-web-discovery"
+          ],
+          "result": "The existing installation displayed four skills and eight tool controls. The model supplied the private upload page link. The page requested owner sign-in, with zero authenticated service invocations and zero uploads at the checkpoint.",
+          "limitations": [
+            "Installation of the companion plugin archive, private import, and shared-state behavior remain unexercised in this trial.",
+            "Desktop and physical Android remain unverified."
+          ]
         }
       ],
       "fixture_sha256": null,
@@ -5091,6 +5116,29 @@
       "lockfile_sha256": "8f1b4412f263522b80c7ca390518c29b037fae2e73ff72ad83d7880353420ec0",
       "checker_tests_passed": 7,
       "source_report": "https://github.com/dhar174/zmachine_if_remix_plugin/blob/11f278694a53c13088c5637aa29ba608047553b3/docs/evidence/release-readiness.md"
+    },
+    {
+      "id": "issue32-licensed-web-discovery",
+      "tested_revision": "0a8d28734b133fd683c789532b565c2fe904dd0c",
+      "artifact_revision": "e655fd400a30a1e0ea7b1932a3249e172f63ada8",
+      "disposition": "partial",
+      "fixture_sha256": "96c80b804d4400ed1cf4f9e383727c4d7a0f2925e1eac4e6bbe15bd455190c2b",
+      "policy_sha256": null,
+      "runtime_revision": null,
+      "adapter_revision": null,
+      "model": "6.2 Sol · High",
+      "skill_release": "1.0.1",
+      "environment": {
+        "client": "ChatGPT web",
+        "browser": "Chrome 158.0.8127.108",
+        "os": "Windows 10.0.26340.0",
+        "node": "26.0.0",
+        "tunnel_client": "0.0.21"
+      },
+      "service_archive_sha256": "ed84120f58bf0d79c8f3d234f458cb89c0a2fa967f895f7e021e4ab3e2d3abdd",
+      "tool_calls": 0,
+      "tool_controls_visible": 8,
+      "source_report": "https://github.com/dhar174/zmachine_if_remix_plugin/blob/e655fd400a30a1e0ea7b1932a3249e172f63ada8/docs/evidence/release-readiness.md#december-5-licensed-package-discovery"
     }
   ],
   "issue27": {
