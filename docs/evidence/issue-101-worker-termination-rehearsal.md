@@ -376,3 +376,18 @@ An inspection process confirmed the container was still running after the launch
 Both affected requests returned `ABORTED` with `same_request` and left the inspected head, checkpoint, request, and event rows unchanged. An identical retry committed one native turn. Reopening SQLite recovered both exact receipts without a worker launch. All launched test containers and trial images were removed, and the pinned stock base was retained.
 
 The local `g6-worker-orphan-recovery.mjs` driver has SHA-256 `3b2aee9432e6370d3f081c001526f2e702306032c778ada3c37e392e26c9b886`. It takes the exact service archive and verified public npm tarball directory. The still-running harness provided the lost launch's ID and invoked the replacement process. Automatic restart, recovery from a durable launch registry when the harness also disappears, and production supervisor qualification remain open.
+
+## Recovery before the launcher records the container ID
+
+Two more runs used the same exact integrated service archive, pinned base image, resource limits, Linux Node 24.23.0 coordinator and worker, and Windows Node 24.13.0 host broker. The disposable test launcher committed a launch intent to a separate SQLite WAL database with `synchronous=FULL`, then created a detached worker. The launcher exited with code 86 before recording or returning the container ID. No process-local worker identity was handed to a replacement.
+
+The surviving test harness invoked a replacement with only the journal path. The replacement reopened the journal, verified the intent was still in its starting state with a null container ID, and used the saved run and lease to discover one running container. It verified the exact container name, image, run and lease labels, worker role, and containment settings before ending that worker. The compiled coordinator stayed running. The replacement recorded the discovered identity and cleanup in the journal. A second replacement reopened the same journal, verified that the worker was absent, and returned the prior cleanup state without issuing another termination.
+
+| Run | Launch through cleanup and journal replay | Healthy turn committed | Failed turn returned `ABORTED` | Disposable image |
+| --- | ---: | ---: | ---: | --- |
+| First | 1,522 ms | 1,905 ms | 5,002 ms | `sha256:eca763b8a1a1f0e84475b4c04e4ecb41c9ff5f86fd18f870f02bccb8a18b05b5` |
+| Repeat | 1,530 ms | 1,801 ms | 5,000 ms | `sha256:a084a413645f6d7d4510dfca2af871fce2047d0f1850c1ea069b39360c565126` |
+
+Both affected requests returned `ABORTED` with `same_request` and preserved their inspected head, checkpoint, request, and event rows. The other owner committed while the affected request still held its claim. An identical retry published one turn, and both exact receipts replayed after the coordinator's own SQLite database reopened. The harness removed both trials' separate launch journals, labeled containers, and disposable images.
+
+The local `g6-worker-durable-recovery.mjs` driver has SHA-256 `86ca1b4a669149d86bc9a5f613ebba95520cd3413344fd354d0df53ac3e3aa22` and takes the same exact service archive and public npm tarball directory. This exercises a deliberate launcher exit after creation and before recording its container ID. It leaves automatic restart, concurrent recovery, and a crash between worker removal and a durable cleanup record for production qualification.
