@@ -72,6 +72,8 @@ The December 5 A40 discovery checkpoint for licensed composition `0a8d28734b133f
 
 All 42 cases now have partial evidence. Their remaining case-specific gaps stay open in the inventory, including A20's native NPC dialogue conflict.
 
+The exact integrated service archive also passed two offline Linux rehearsals on Node 24.23.0. The compiled loopback test exercised browser approval, a native relocation, combined restore, character replay, and stale-head denial. All extracted files and installed notices matched, and the containers recorded zero additional OOM kills. This supplies separate partial Linux package evidence for A31, A33, and A39. The rehearsal used a synthetic identity and the current worker launcher. [Integrated Linux package results](https://github.com/dhar174/zmachine_if_remix_plugin/blob/1340ecfa9d80270c0b4265227e03772f6c981c0d/docs/evidence/release-readiness.md#offline-linux-package-rehearsal)
+
 The traceability inventory remains at version 1.0.0 and records component evidence for each case. Case-level passes require a case-specific completion contract that identifies the required evidence layers and applicable host trials. Qualification version 2.0.0 binds future candidate results to individual package, compiled-service, model and host executions. The original #27 five-attempt cohort and both unrun #26 waivers remain fixed historical records.
 
 ## Confined native-worker retry

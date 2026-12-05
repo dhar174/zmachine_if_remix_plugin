@@ -2893,6 +2893,30 @@
           ]
         },
         {
+          "evidence_id": "A31-issue32-integrated-g6-linux-package",
+          "layer": "native_adapter",
+          "disposition": "partial",
+          "tested_revision": "a92d59bf4db86c1dbc09da3a4d7500465898dc99",
+          "fixture_sha256": "96c80b804d4400ed1cf4f9e383727c4d7a0f2925e1eac4e6bbe15bd455190c2b",
+          "policy_sha256": null,
+          "runtime_revision": null,
+          "adapter_revision": "dcd0848a105798679f43c542a8402ea4df28cd1b7ced4aea843f2251430b4e49",
+          "model": null,
+          "skill_release": null,
+          "artifact_revision": null,
+          "artifact": "docs/evidence/acceptance-report.md#component-and-earlier-host-intake",
+          "source_artifact": "https://github.com/dhar174/zmachine_if_remix_plugin/blob/1340ecfa9d80270c0b4265227e03772f6c981c0d/docs/evidence/release-readiness.md#offline-linux-package-rehearsal",
+          "source_artifact_revision": "1340ecfa9d80270c0b4265227e03772f6c981c0d",
+          "procedure": "Run the pinned integrated service archive offline in the local Linux container and exercise compiled loopback browser approval, native relocation, and combined restore.",
+          "execution_ids": [
+            "issue32-integrated-g6-linux-offline-package"
+          ],
+          "result": "The integrated archive's compiled Linux service restored the saved combined image and continued the character input. The same case passed in the second offline run.",
+          "limitations": [
+            "Synthetic loopback identity in a single local Linux container. Production worker supervision, actual client behavior, and candidate acceptance remain open."
+          ]
+        },
+        {
           "evidence_id": "A31-issue32-confined-linux-clean-restore",
           "layer": "native_adapter",
           "disposition": "partial",
@@ -3230,6 +3254,30 @@
           "result": "Restoring the earlier package's combined save under the integrated coordinator created a fresh generation and restored the saved clocks, policy, remix world, and native checkpoint.",
           "limitations": [
             "Local compiled service or coordinator on the seeded fixture. Candidate selection and actual ChatGPT host qualification remain open."
+          ]
+        },
+        {
+          "evidence_id": "A33-issue32-integrated-g6-linux-package",
+          "layer": "native_adapter",
+          "disposition": "partial",
+          "tested_revision": "a92d59bf4db86c1dbc09da3a4d7500465898dc99",
+          "fixture_sha256": "96c80b804d4400ed1cf4f9e383727c4d7a0f2925e1eac4e6bbe15bd455190c2b",
+          "policy_sha256": null,
+          "runtime_revision": null,
+          "adapter_revision": "dcd0848a105798679f43c542a8402ea4df28cd1b7ced4aea843f2251430b4e49",
+          "model": null,
+          "skill_release": null,
+          "artifact_revision": null,
+          "artifact": "docs/evidence/acceptance-report.md#component-and-earlier-host-intake",
+          "source_artifact": "https://github.com/dhar174/zmachine_if_remix_plugin/blob/1340ecfa9d80270c0b4265227e03772f6c981c0d/docs/evidence/release-readiness.md#offline-linux-package-rehearsal",
+          "source_artifact_revision": "1340ecfa9d80270c0b4265227e03772f6c981c0d",
+          "procedure": "Run the pinned integrated service archive offline in the local Linux container and exercise compiled loopback browser approval, native relocation, and combined restore.",
+          "execution_ids": [
+            "issue32-integrated-g6-linux-offline-package"
+          ],
+          "result": "The integrated archive's Linux compiled service refused the stale head after the combined restore.",
+          "limitations": [
+            "Synthetic loopback identity in a single local Linux container. Production worker supervision, actual client behavior, and candidate acceptance remain open."
           ]
         },
         {
@@ -4201,6 +4249,30 @@
           "result": "The integrated Windows package ran authenticated local MCP discovery, exact browser approval, native relocation, combined restore, and character replay on Node 24 and 26.",
           "limitations": [
             "Local compiled service or coordinator on the seeded fixture. Candidate selection and actual ChatGPT host qualification remain open."
+          ]
+        },
+        {
+          "evidence_id": "A39-issue32-integrated-g6-linux-package",
+          "layer": "native_adapter",
+          "disposition": "partial",
+          "tested_revision": "a92d59bf4db86c1dbc09da3a4d7500465898dc99",
+          "fixture_sha256": "96c80b804d4400ed1cf4f9e383727c4d7a0f2925e1eac4e6bbe15bd455190c2b",
+          "policy_sha256": null,
+          "runtime_revision": null,
+          "adapter_revision": "dcd0848a105798679f43c542a8402ea4df28cd1b7ced4aea843f2251430b4e49",
+          "model": null,
+          "skill_release": null,
+          "artifact_revision": null,
+          "artifact": "docs/evidence/acceptance-report.md#component-and-earlier-host-intake",
+          "source_artifact": "https://github.com/dhar174/zmachine_if_remix_plugin/blob/1340ecfa9d80270c0b4265227e03772f6c981c0d/docs/evidence/release-readiness.md#offline-linux-package-rehearsal",
+          "source_artifact_revision": "1340ecfa9d80270c0b4265227e03772f6c981c0d",
+          "procedure": "Run the pinned integrated service archive offline in the local Linux container and exercise compiled loopback browser approval, native relocation, and combined restore.",
+          "execution_ids": [
+            "issue32-integrated-g6-linux-offline-package"
+          ],
+          "result": "The offline-installed integrated Linux service used the compiled MCP catalog, synthetic browser approval, native relocation, and combined restore.",
+          "limitations": [
+            "Synthetic loopback identity in a single local Linux container. Production worker supervision, actual client behavior, and candidate acceptance remain open."
           ]
         },
         {
@@ -5398,6 +5470,56 @@
       "lockfile_sha256": "8f1b4412f263522b80c7ca390518c29b037fae2e73ff72ad83d7880353420ec0",
       "checker_tests_passed": 7,
       "source_report": "https://github.com/dhar174/zmachine_if_remix_plugin/blob/11f278694a53c13088c5637aa29ba608047553b3/docs/evidence/release-readiness.md"
+    },
+    {
+      "tested_revision": "a92d59bf4db86c1dbc09da3a4d7500465898dc99",
+      "fixture_sha256": "96c80b804d4400ed1cf4f9e383727c4d7a0f2925e1eac4e6bbe15bd455190c2b",
+      "policy_sha256": null,
+      "runtime_revision": null,
+      "adapter_revision": "dcd0848a105798679f43c542a8402ea4df28cd1b7ced4aea843f2251430b4e49",
+      "model": null,
+      "skill_release": null,
+      "id": "issue32-integrated-g6-linux-offline-package",
+      "disposition": "passed",
+      "artifact_revision": "1340ecfa9d80270c0b4265227e03772f6c981c0d",
+      "observed_on": "2026-12-05",
+      "source_tree": "667da21b36dcd45def4f8166e2c8faa07f41592a",
+      "checker_revision": "a92d59bf4db86c1dbc09da3a4d7500465898dc99",
+      "service_archive_sha256": "876bcc47b1fb1aa5d41c9afd2bd160cacefd7cd0f7f8743ea4b7a6eb96f77381",
+      "environment": {
+        "platform": "linux",
+        "arch": "amd64",
+        "node": "24.23.0",
+        "node_openssl": "3.5.9",
+        "host_openssl": "3.2.4",
+        "docker_engine": "29.8.0",
+        "npm": "11.12.1",
+        "image": "sha256:6bf06de8117fff9f34ff54aa84eac04906fef1af102cf31f1f685697afca887d",
+        "cpus": 1,
+        "memory_mib": 192,
+        "swap_mib": 0,
+        "pids_limit": 64,
+        "loopback_only": true
+      },
+      "offline_driver_sha256": "36f5201d8b6ae7c003c59b90c89ce6b3dbf7a4843816c5a41ab6a2b665e6b375",
+      "modified_test_harness_sha256": "53583b00b29b74850a0684cacb194b17c68c2ccde12ca257a6b2e77cb073a77c",
+      "archive_files_verified": 83,
+      "public_tarballs_verified": 5,
+      "rehearsals": [
+        {
+          "elapsed_ms": 13258,
+          "oom_kill_delta": 0
+        },
+        {
+          "elapsed_ms": 11402,
+          "oom_kill_delta": 0
+        }
+      ],
+      "offline_install_and_notices_matched": true,
+      "compiled_browser_approval_native_relocation_restore_and_character_replay": "passed",
+      "stale_head_denied": true,
+      "disposable_listeners_container_and_tls_removed": true,
+      "source_report": "https://github.com/dhar174/zmachine_if_remix_plugin/blob/1340ecfa9d80270c0b4265227e03772f6c981c0d/docs/evidence/release-readiness.md#offline-linux-package-rehearsal"
     },
     {
       "id": "issue32-preview-node26",
