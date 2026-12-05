@@ -13,12 +13,14 @@ const text = (max: number) => z.string().min(1).max(max).refine((value) => value
 
 export const BridgeAction = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("bridge.author"), ...anchor, label: text(256), description: text(2048) }),
+  z.strictObject({ kind: z.literal("bridge.generate"), ...anchor, label: text(256), description: text(2048) }),
   z.strictObject({ kind: z.literal("bridge.enter"), ...anchor, ...room }),
   z.strictObject({ kind: z.literal("bridge.return"), ...anchor }),
 ]);
 export type BridgeAction = z.infer<typeof BridgeAction>;
 export function isBridgeAction<T extends { kind: string }>(value: T): value is T & BridgeAction {
-  return value.kind === "bridge.author" || value.kind === "bridge.enter" || value.kind === "bridge.return";
+  return value.kind === "bridge.author" || value.kind === "bridge.generate" ||
+    value.kind === "bridge.enter" || value.kind === "bridge.return";
 }
 
 const capsuleId = z.string().regex(/^capsule:[a-f0-9]{64}$/u);
@@ -37,7 +39,7 @@ export const BridgeScene = z.strictObject({
 });
 export const BridgeReceipt = z.strictObject({
   scene: BridgeScene,
-  transition: z.enum(["bridge.author", "bridge.enter", "bridge.return"]).optional(),
+  transition: z.enum(["bridge.author", "bridge.generate", "bridge.enter", "bridge.return"]).optional(),
   previous_owner: z.enum(["native", "remix"]),
   clocks: z.strictObject({ native: tick, overlay: tick, native_delta: tick, overlay_delta: tick }),
 });

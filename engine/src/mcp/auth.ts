@@ -12,11 +12,13 @@ const https = z.url().refine((s) => {
   return url.protocol === "https:" && !url.username && !url.password && !url.hash;
 });
 const scopeList = Object.values(scopes);
+const defaultAuthAgeSeconds = 900;
 export const authConfig = z.strictObject({
   issuer: https, audience: https, public_origin: z.url(),
   authorization_endpoint: https, token_endpoint: https,
   browser_client_id: z.string().min(1).max(256),
   client_secret_env: z.string().regex(/^[A-Z][A-Z0-9_]*$/u).optional(),
+  private_demo_max_age_seconds: z.int().min(defaultAuthAgeSeconds).max(28_800).optional(),
   subjects: z.array(z.string().min(1).max(256)).min(1).max(10),
   jwks: z.strictObject({ keys: z.array(z.record(z.string(), z.unknown())).min(1).max(10) }),
 });
@@ -64,6 +66,10 @@ export function createFixtureAuth(input: unknown, clock = Date.now, fetcher = fe
       new URL(config.token_endpoint).origin !== new URL(config.issuer).origin) {
     throw new Error("Invalid fixture authentication origin or issuer endpoints.");
   }
+  if (config.private_demo_max_age_seconds !== undefined && (origin.hostname !== "127.0.0.1" || config.subjects.length !== 1)) {
+    throw new Error("The private demo lifetime requires a loopback browser origin and one owner.");
+  }
+  const maxAgeSeconds = config.private_demo_max_age_seconds ?? defaultAuthAgeSeconds;
   if (config.jwks.keys.some((key) => ["d", "k", "p", "q", "dp", "dq", "qi", "oth"].some((name) => name in key))) {
     throw new Error("Fixture authentication requires public verification keys.");
   }
@@ -78,12 +84,12 @@ export function createFixtureAuth(input: unknown, clock = Date.now, fetcher = fe
     const now = clock();
     for (const table of [flows, sessions]) for (const [id, record] of table) if (record.until <= now) table.delete(id);
   };
-  const verify = async (raw: string, audience: string) => {
+  const verify = async (raw: string, audience: string, maxIssuedAgeSeconds: number) => {
     const now = clock();
     const { payload } = await jwtVerify(raw, keys, { issuer: config.issuer, audience, currentDate: new Date(now),
       algorithms: ["RS256", "ES256"], requiredClaims: ["sub", "exp", "iat"] });
     if (!payload.sub || !config.subjects.includes(payload.sub) || payload.iat === undefined || payload.exp === undefined ||
-        payload.iat < now / 1000 - 900 || payload.iat > now / 1000 + 5) throw new Error("Invalid fixture principal.");
+        payload.iat < now / 1000 - maxIssuedAgeSeconds || payload.iat > now / 1000 + 5) throw new Error("Invalid fixture principal.");
     return { sub: payload.sub, exp: payload.exp, scope: payload.scope, nonce: payload.nonce, azp: payload.azp };
   };
   const reply = (response: ServerResponse, status: number) => {
@@ -97,7 +103,7 @@ export function createFixtureAuth(input: unknown, clock = Date.now, fetcher = fe
       const raw = request.headers.authorization;
       if (!raw || !/^Bearer [^ ]+$/u.test(raw)) return undefined;
       try {
-        const claims = await verify(raw.slice(7), config.audience);
+        const claims = await verify(raw.slice(7), config.audience, maxAgeSeconds);
         if (typeof claims.scope !== "string") return undefined;
         return { owner: ownerOf(config.issuer, claims.sub), scopes: new Set(claims.scope.split(" ")) };
       } catch {
@@ -139,13 +145,17 @@ export function createFixtureAuth(input: unknown, clock = Date.now, fetcher = fe
           body.set("client_secret", secret);
         }
         const upstream = await fetcher(config.token_endpoint, { method: "POST", body, redirect: "error", signal: AbortSignal.timeout(5000) });
-        const claims = await verify(token.parse(await responseJson(upstream)).id_token, config.browser_client_id);
+        const claims = await verify(token.parse(await responseJson(upstream)).id_token, config.browser_client_id, defaultAuthAgeSeconds);
         if (claims.nonce !== flow.nonce || (claims.azp !== undefined && claims.azp !== config.browser_client_id)) return reply(response, 401);
         if (sessions.size >= 20) return reply(response, 429);
+        const now = clock();
+        const until = Math.min(now + maxAgeSeconds * 1000, claims.exp * 1000);
+        if (until <= now) return reply(response, 401);
+        const cookieAge = Math.ceil((until - now) / 1000);
         const handle = random();
-        sessions.set(handle, { owner: ownerOf(config.issuer, claims.sub), csrf: random(), until: Math.min(clock() + 900_000, claims.exp * 1000) });
+        sessions.set(handle, { owner: ownerOf(config.issuer, claims.sub), csrf: random(), until });
         response.writeHead(302, { location: "/session", "set-cookie": [
-          "fixture_session=" + handle + "; Max-Age=900; " + flags, "fixture_flow=; Max-Age=0; " + flags,
+          "fixture_session=" + handle + "; Max-Age=" + cookieAge + "; " + flags, "fixture_flow=; Max-Age=0; " + flags,
         ] });
         response.end();
       } catch {

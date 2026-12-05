@@ -251,7 +251,7 @@ function bridgeFootprints(snapshot: ResolverSnapshot, proposal: ResolverProposal
     action, direct, permissionReads, effects: expandWorldDependencies(snapshot, direct), route: "bridged" as const,
     capability_ids: [pedestalCapability],
   });
-  if (action.kind === "bridge.author") {
+  if (action.kind === "bridge.author" || action.kind === "bridge.generate") {
     return [
       make([surface(room, "entity:record", "identity", "write"),
         surface(room, "world:description", "presentation", "write")], "generate.location"),

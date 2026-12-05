@@ -40,23 +40,31 @@ void test("signed Auth0-shaped bearer verification enforces issuer, audience, li
   req.socket.destroy();
 });
 
-void test("browser code, PKCE and nonce bind a separate session to the verified MCP owner", async () => {
+async function verifyBrowserFixture(privateDemoSeconds?: number, tokenSeconds = 27_000) {
   const issuer = "https://issuer.test/";
-  const origin = "https://fixture.test";
-  const audience = origin + "/resource";
+  const origin = privateDemoSeconds === undefined ? "https://fixture.test" : "http://127.0.0.1:3213";
+  const audience = "https://fixture.test/resource";
   const browserAudience = "fixture-browser";
   const now = 1_800_000_000;
+  const sessionSeconds = Math.min(privateDemoSeconds ?? 900, tokenSeconds);
+  let clock = now;
   const { privateKey, publicKey } = await generateKeyPair("ES256");
   const jwk = await exportJWK(publicKey);
   let nonce: string | null = null;
   let challenge: string | null = null;
-  const sign = (aud: string, claims: Record<string, unknown>) =>
+  const sign = (aud: string, claims: Record<string, unknown>, lifetime = tokenSeconds) =>
     new SignJWT(claims).setIssuer(issuer).setAudience(aud).setSubject("fixture-owner")
-      .setIssuedAt(now).setExpirationTime(now + 60).setProtectedHeader({ alg: "ES256", kid: "fixture-browser-key" }).sign(privateKey);
-  const auth = createFixtureAuth({
+      .setIssuedAt(now).setExpirationTime(now + lifetime).setProtectedHeader({ alg: "ES256", kid: "fixture-browser-key" }).sign(privateKey);
+  const config = {
     issuer, audience, public_origin: origin, authorization_endpoint: issuer + "authorize", token_endpoint: issuer + "oauth/token",
     browser_client_id: browserAudience, subjects: ["fixture-owner"], jwks: { keys: [{ ...jwk, kid: "fixture-browser-key" }] },
-  }, () => now * 1000, async (url, options) => {
+    ...(privateDemoSeconds === undefined ? {} : { private_demo_max_age_seconds: privateDemoSeconds }),
+  };
+  if (privateDemoSeconds !== undefined) {
+    assert.throws(() => createFixtureAuth({ ...config, public_origin: "https://fixture.test" }), /loopback/iu);
+    assert.throws(() => createFixtureAuth({ ...config, subjects: ["fixture-owner", "other-owner"] }), /one owner/iu);
+  }
+  const auth = createFixtureAuth(config, () => clock * 1000, async (url, options) => {
     assert.equal(url, issuer + "oauth/token");
     assert.equal(options?.redirect, "error");
     assert.ok(options.body instanceof URLSearchParams);
@@ -95,17 +103,46 @@ void test("browser code, PKCE and nonce bind a separate session to the verified 
     const confirmed = await fetch(callback, { redirect: "manual", headers: { cookie: flow } });
     assert.equal(confirmed.status, 302);
     const cookie = confirmed.headers.getSetCookie().find((value) => value.startsWith("fixture_session="));
-    assert.ok(cookie?.includes("HttpOnly") && cookie.includes("Secure"));
+    assert.ok(cookie);
+    assert.ok(cookie.includes("HttpOnly") && cookie.includes("SameSite=Lax"));
+    assert.equal(cookie.includes("Secure"), privateDemoSeconds === undefined);
+    assert.ok(cookie.includes(`Max-Age=${sessionSeconds};`));
     assert.equal((await fetch(callback, { redirect: "manual", headers: { cookie: flow } })).status, 401);
-    const session = await fetch(base + "/session", { headers: { cookie: cookie?.split(";")[0] ?? "" } });
+    const browserHeaders = { cookie: cookie.split(";")[0] ?? "" };
+    const session = await fetch(base + "/session", { headers: browserHeaders });
     assert.equal(session.status, 200);
     const req = new IncomingMessage(new Socket());
     req.headers.authorization = "Bearer " + await sign(audience, { scope: scopes.read });
     const mcp = await auth.authenticate(req);
     assert.ok(mcp);
     assert.equal(z.object({ owner: z.string() }).parse(await session.json()).owner, mcp.owner);
+    clock = now + 901;
+    const afterFifteenMinutes = await fetch(base + "/session", { headers: browserHeaders });
+    assert.equal(afterFifteenMinutes.status, privateDemoSeconds === undefined ? 401 : 200);
+    assert.equal(Boolean(await auth.authenticate(req)), privateDemoSeconds !== undefined);
+    if (privateDemoSeconds !== undefined) {
+      clock = now + sessionSeconds - 1;
+      assert.equal((await fetch(base + "/session", { headers: browserHeaders })).status, 200);
+    }
+    clock = now + sessionSeconds;
+    assert.equal((await fetch(base + "/session", { headers: browserHeaders })).status, 401);
+    clock = now + tokenSeconds;
+    assert.equal(await auth.authenticate(req), undefined);
+    if (privateDemoSeconds !== undefined) {
+      req.headers.authorization = "Bearer " + await sign(audience, { scope: scopes.read }, privateDemoSeconds + 600);
+      clock = now + privateDemoSeconds - 1;
+      assert.ok(await auth.authenticate(req));
+      clock = now + privateDemoSeconds + 1;
+      assert.equal(await auth.authenticate(req), undefined);
+    }
     req.socket.destroy();
   } finally {
     await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
   }
+}
+
+void test("browser code, PKCE and nonce bind a separate session to the verified MCP owner", () => verifyBrowserFixture());
+void test("eight-hour private demo authentication respects local age and signed expiration", async () => {
+  await verifyBrowserFixture(28_800);
+  await verifyBrowserFixture(28_800, 30_000);
 });
