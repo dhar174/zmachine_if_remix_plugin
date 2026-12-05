@@ -391,3 +391,18 @@ The surviving test harness invoked a replacement with only the journal path. The
 Both affected requests returned `ABORTED` with `same_request` and preserved their inspected head, checkpoint, request, and event rows. The other owner committed while the affected request still held its claim. An identical retry published one turn, and both exact receipts replayed after the coordinator's own SQLite database reopened. The harness removed both trials' separate launch journals, labeled containers, and disposable images.
 
 The local `g6-worker-durable-recovery.mjs` driver has SHA-256 `86ca1b4a669149d86bc9a5f613ebba95520cd3413344fd354d0df53ac3e3aa22` and takes the same exact service archive and public npm tarball directory. This exercises a deliberate launcher exit after creation and before recording its container ID. It leaves automatic restart, concurrent recovery, and a crash between worker removal and a durable cleanup record for production qualification.
+
+## Recovery after removal and before recording cleanup
+
+Two further runs used the same integrated service archive, pinned base image, coordinator and worker identities, and resource limits. A replacement verified the worker against the journaled launch intent and durably wrote `removing` with the exact container ID before issuing termination. It confirmed Docker no longer listed the worker by ID or lease, then exited with test code 85 before writing the final cleanup record.
+
+The next replacement got only the journal path from the surviving harness. It observed the durable `removing` record, independently confirmed the worker was absent by ID and lease, and recorded `reaped` without issuing a termination. Another recovery pass reopened the journal and confirmed completion. The compiled coordinator stayed up and the healthy owner committed while the affected request still held its SQLite claim.
+
+| Run | Launch through cleanup and journal replay | Healthy turn committed | Failed turn returned `ABORTED` | Disposable image |
+| --- | ---: | ---: | ---: | --- |
+| First | 1,980 ms | 1,893 ms | 5,001 ms | `sha256:4b9021ce708f520b3c749d58dc3321976b7559c36b54fa400e0c4fca0dcb96ce` |
+| Repeat | 1,966 ms | 1,930 ms | 5,000 ms | `sha256:c197bcc3885422a91846f237a7c74ad7194d29c68339b445753a69344b545de5` |
+
+Both affected requests returned `ABORTED` with `same_request`, preserved their inspected head, checkpoint, request, and event rows, and committed once on identical retry. The exact receipts for both owners replayed after the coordinator's SQLite database reopened. The launch journals, labeled test containers, and disposable images were removed.
+
+The local `g6-worker-removal-recovery.mjs` driver has SHA-256 `fdfa9202265635fc59320a26d8a427294b534aff7dca6598c6be576ad9bfd350` and takes the same archive and public tarball directory. The harness selected the process order for both intentional exits. The runs cover the worker-already-absent path after removal. They leave automatic restart, concurrent recovery, and recovery when a `removing` worker is still present for the configured supervisor's qualification.
