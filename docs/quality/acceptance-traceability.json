@@ -871,6 +871,31 @@
             "The result applies to the pinned native fixture.",
             "The exact policy digest was not captured for this intake."
           ]
+        },
+        {
+          "evidence_id": "A15-issue30-coordinator",
+          "layer": "deterministic_engine",
+          "disposition": "partial",
+          "tested_revision": "6a50cc8ce9011a5aea8e16fa8e3b8db193474b25",
+          "artifact_revision": null,
+          "artifact": "docs/evidence/acceptance-draft-branches-2026-12-05.md#trust-boundary-controls",
+          "source_artifact": "https://github.com/dhar174/zmachine_if_remix_plugin/blob/2800d726144a57945f3f078b13730181431ccb8e/docs/security/threat-model.md",
+          "procedure": "From engine run the coordinator resource and process-kill command in the cited immutable hardening report.",
+          "fixture_sha256": null,
+          "policy_sha256": null,
+          "runtime_revision": null,
+          "adapter_revision": null,
+          "model": null,
+          "skill_release": null,
+          "execution_ids": [
+            "issue30-coordinator"
+          ],
+          "result": "Cancellation, time and size bounds preserved the committed head in synthetic coordinator checks.",
+          "limitations": [
+            "The result covers the declared synthetic scenarios.",
+            "Issue #30 remains open and final qualification includes issue #29."
+          ],
+          "source_artifact_revision": "2800d726144a57945f3f078b13730181431ccb8e"
         }
       ],
       "fixture_sha256": null,
@@ -955,6 +980,31 @@
             "The policy-permitted native-edit condition and issue #28 capability catalog remain to be established.",
             "The exact policy digest was not captured for this intake."
           ]
+        },
+        {
+          "evidence_id": "A17-issue28-inspector-draft",
+          "layer": "native_adapter",
+          "disposition": "partial",
+          "tested_revision": "2a36c402203d563ec93e72d0841c02b4d7982871",
+          "artifact_revision": null,
+          "artifact": "docs/evidence/acceptance-draft-branches-2026-12-05.md#exact-story-inspector",
+          "source_artifact": "https://github.com/dhar174/zmachine_if_remix_plugin/blob/9c4906d2f40ee05015234101c1a908ae0a825fc6/docs/capabilities/seeded-fixture-inspector.md",
+          "procedure": "From engine run node --test tests/native-inspector.test.ts and node --test --test-name-pattern='authenticated native object inspection' tests/fixture-mcp.test.ts.",
+          "fixture_sha256": "96c80b804d4400ed1cf4f9e383727c4d7a0f2925e1eac4e6bbe15bd455190c2b",
+          "policy_sha256": null,
+          "runtime_revision": "6ac63e6b61144d4353a168df16c4ad5c22526f88",
+          "adapter_revision": "d2db44d991a9baf29069424400c00e606984960db73e51601c4f82c477faf078",
+          "model": null,
+          "skill_release": null,
+          "execution_ids": [
+            "issue28-inspector-draft"
+          ],
+          "result": "The exact-fixture registry returned CAPABILITY_MISSING for native teleport, relocation and personality operations.",
+          "limitations": [
+            "The policy-permitted native-edit scenario remains untested.",
+            "The source report uses scripted authenticated MCP and direct adapter checks."
+          ],
+          "source_artifact_revision": "9c4906d2f40ee05015234101c1a908ae0a825fc6"
         }
       ],
       "fixture_sha256": null,
@@ -963,7 +1013,7 @@
       "adapter_revision": null,
       "model": null,
       "skill_release": null,
-      "qualification_gap": "The policy-permitted native-edit condition and issue #28 capability catalog remain to be established."
+      "qualification_gap": "The policy-permitted native-edit condition and issue #28 capability catalog remain to be established. The policy-permitted native-edit scenario remains untested."
     },
     {
       "id": "A18",
@@ -996,6 +1046,31 @@
           "limitations": [
             "The same-title replacement scenario was not established by this observation."
           ]
+        },
+        {
+          "evidence_id": "A18-issue28-inspector-draft",
+          "layer": "native_adapter",
+          "disposition": "partial",
+          "tested_revision": "2a36c402203d563ec93e72d0841c02b4d7982871",
+          "artifact_revision": null,
+          "artifact": "docs/evidence/acceptance-draft-branches-2026-12-05.md#exact-story-inspector",
+          "source_artifact": "https://github.com/dhar174/zmachine_if_remix_plugin/blob/9c4906d2f40ee05015234101c1a908ae0a825fc6/docs/capabilities/seeded-fixture-inspector.md",
+          "procedure": "From engine run node --test tests/native-inspector.test.ts and node --test --test-name-pattern='authenticated native object inspection' tests/fixture-mcp.test.ts.",
+          "fixture_sha256": "96c80b804d4400ed1cf4f9e383727c4d7a0f2925e1eac4e6bbe15bd455190c2b",
+          "policy_sha256": null,
+          "runtime_revision": "6ac63e6b61144d4353a168df16c4ad5c22526f88",
+          "adapter_revision": "d2db44d991a9baf29069424400c00e606984960db73e51601c4f82c477faf078",
+          "model": null,
+          "skill_release": null,
+          "execution_ids": [
+            "issue28-inspector-draft"
+          ],
+          "result": "A same-release and serial fixture with changed bytes and digest was refused by the inspector capability.",
+          "limitations": [
+            "The result covers the seeded fixture and registered capability.",
+            "The source report uses scripted authenticated MCP and direct adapter checks."
+          ],
+          "source_artifact_revision": "9c4906d2f40ee05015234101c1a908ae0a825fc6"
         }
       ],
       "fixture_sha256": null,
@@ -1004,7 +1079,7 @@
       "adapter_revision": null,
       "model": null,
       "skill_release": null,
-      "qualification_gap": "The #27 scripted bridge rejected a wrong story digest. Same-title replacement behavior and the #28 exact-story catalog remain to be qualified."
+      "qualification_gap": "The #27 scripted bridge rejected a wrong story digest. Same-title replacement behavior and the #28 exact-story catalog remain to be qualified. The result covers the seeded fixture and registered capability."
     },
     {
       "id": "A19",
@@ -1038,6 +1113,31 @@
             "Story-scoped identities and issue #28's inspector remain to be qualified.",
             "The exact policy digest was not captured for this intake."
           ]
+        },
+        {
+          "evidence_id": "A19-issue28-inspector-draft",
+          "layer": "native_adapter",
+          "disposition": "partial",
+          "tested_revision": "2a36c402203d563ec93e72d0841c02b4d7982871",
+          "artifact_revision": null,
+          "artifact": "docs/evidence/acceptance-draft-branches-2026-12-05.md#exact-story-inspector",
+          "source_artifact": "https://github.com/dhar174/zmachine_if_remix_plugin/blob/9c4906d2f40ee05015234101c1a908ae0a825fc6/docs/capabilities/seeded-fixture-inspector.md",
+          "procedure": "From engine run node --test tests/native-inspector.test.ts and node --test --test-name-pattern='authenticated native object inspection' tests/fixture-mcp.test.ts.",
+          "fixture_sha256": "96c80b804d4400ed1cf4f9e383727c4d7a0f2925e1eac4e6bbe15bd455190c2b",
+          "policy_sha256": null,
+          "runtime_revision": "6ac63e6b61144d4353a168df16c4ad5c22526f88",
+          "adapter_revision": "d2db44d991a9baf29069424400c00e606984960db73e51601c4f82c477faf078",
+          "model": null,
+          "skill_release": null,
+          "execution_ids": [
+            "issue28-inspector-draft"
+          ],
+          "result": "The same-name tokens had distinct story-scoped IDs, an ambiguous name required clarification, and exact IDs selected the intended visible object.",
+          "limitations": [
+            "The test is read-only and does not qualify mutation.",
+            "The source report uses scripted authenticated MCP and direct adapter checks."
+          ],
+          "source_artifact_revision": "9c4906d2f40ee05015234101c1a908ae0a825fc6"
         }
       ],
       "fixture_sha256": null,
@@ -1046,7 +1146,7 @@
       "adapter_revision": null,
       "model": null,
       "skill_release": null,
-      "qualification_gap": "Story-scoped identities and issue #28's inspector remain to be qualified."
+      "qualification_gap": "Story-scoped identities and issue #28's inspector remain to be qualified. The test is read-only and does not qualify mutation."
     },
     {
       "id": "A20",
@@ -1056,15 +1156,41 @@
         "issue": 28,
         "scope": "capability/identity limits, with #29 mutation negatives"
       },
-      "status": "not_run",
-      "evidence": [],
+      "status": "partial",
+      "evidence": [
+        {
+          "evidence_id": "A20-issue28-inspector-draft",
+          "layer": "native_adapter",
+          "disposition": "partial",
+          "tested_revision": "2a36c402203d563ec93e72d0841c02b4d7982871",
+          "artifact_revision": null,
+          "artifact": "docs/evidence/acceptance-draft-branches-2026-12-05.md#exact-story-inspector",
+          "source_artifact": "https://github.com/dhar174/zmachine_if_remix_plugin/blob/9c4906d2f40ee05015234101c1a908ae0a825fc6/docs/capabilities/seeded-fixture-inspector.md",
+          "procedure": "From engine run node --test tests/native-inspector.test.ts and node --test --test-name-pattern='authenticated native object inspection' tests/fixture-mcp.test.ts.",
+          "fixture_sha256": "96c80b804d4400ed1cf4f9e383727c4d7a0f2925e1eac4e6bbe15bd455190c2b",
+          "policy_sha256": null,
+          "runtime_revision": "6ac63e6b61144d4353a168df16c4ad5c22526f88",
+          "adapter_revision": "d2db44d991a9baf29069424400c00e606984960db73e51601c4f82c477faf078",
+          "model": null,
+          "skill_release": null,
+          "execution_ids": [
+            "issue28-inspector-draft"
+          ],
+          "result": "The capability registry returned CAPABILITY_MISSING for native personality takeover.",
+          "limitations": [
+            "The scenario with a conflicting active native NPC dialogue routine remains unexercised.",
+            "The source report uses scripted authenticated MCP and direct adapter checks."
+          ],
+          "source_artifact_revision": "9c4906d2f40ee05015234101c1a908ae0a825fc6"
+        }
+      ],
       "fixture_sha256": null,
       "policy_sha256": null,
       "runtime_revision": null,
       "adapter_revision": null,
       "model": null,
       "skill_release": null,
-      "qualification_gap": "Attach and review case-specific reproducible evidence at the tested revision."
+      "qualification_gap": "The scenario with a conflicting active native NPC dialogue routine remains unexercised."
     },
     {
       "id": "A21",
@@ -1098,6 +1224,31 @@
             "The tested rule grammar and synthetic world are bounded.",
             "The exact policy digest was not captured for this intake."
           ]
+        },
+        {
+          "evidence_id": "A21-issue30-world",
+          "layer": "deterministic_engine",
+          "disposition": "partial",
+          "tested_revision": "6a50cc8ce9011a5aea8e16fa8e3b8db193474b25",
+          "artifact_revision": null,
+          "artifact": "docs/evidence/acceptance-draft-branches-2026-12-05.md#trust-boundary-controls",
+          "source_artifact": "https://github.com/dhar174/zmachine_if_remix_plugin/blob/2800d726144a57945f3f078b13730181431ccb8e/docs/security/threat-model.md",
+          "procedure": "From engine run the bounded-world resource command in the cited immutable hardening report.",
+          "fixture_sha256": null,
+          "policy_sha256": null,
+          "runtime_revision": null,
+          "adapter_revision": null,
+          "model": null,
+          "skill_release": null,
+          "execution_ids": [
+            "issue30-world"
+          ],
+          "result": "World checks enforced rule depth, operation and evaluation bounds and rolled back timed-out publication.",
+          "limitations": [
+            "The result covers the declared synthetic rule scenarios.",
+            "Issue #30 remains open and final qualification includes issue #29."
+          ],
+          "source_artifact_revision": "2800d726144a57945f3f078b13730181431ccb8e"
         }
       ],
       "fixture_sha256": null,
@@ -1250,6 +1401,31 @@
             "The result covers the seeded fixture projection.",
             "The exact policy digest was not captured for this intake."
           ]
+        },
+        {
+          "evidence_id": "A23-issue28-inspector-draft",
+          "layer": "native_adapter",
+          "disposition": "partial",
+          "tested_revision": "2a36c402203d563ec93e72d0841c02b4d7982871",
+          "artifact_revision": null,
+          "artifact": "docs/evidence/acceptance-draft-branches-2026-12-05.md#exact-story-inspector",
+          "source_artifact": "https://github.com/dhar174/zmachine_if_remix_plugin/blob/9c4906d2f40ee05015234101c1a908ae0a825fc6/docs/capabilities/seeded-fixture-inspector.md",
+          "procedure": "From engine run node --test tests/native-inspector.test.ts and node --test --test-name-pattern='authenticated native object inspection' tests/fixture-mcp.test.ts.",
+          "fixture_sha256": "96c80b804d4400ed1cf4f9e383727c4d7a0f2925e1eac4e6bbe15bd455190c2b",
+          "policy_sha256": null,
+          "runtime_revision": "6ac63e6b61144d4353a168df16c4ad5c22526f88",
+          "adapter_revision": "d2db44d991a9baf29069424400c00e606984960db73e51601c4f82c477faf078",
+          "model": null,
+          "skill_release": null,
+          "execution_ids": [
+            "issue28-inspector-draft"
+          ],
+          "result": "Successful and denied inspection preserved checkpoints, continuation, clocks and durable rows in the focused tests.",
+          "limitations": [
+            "Continuation comparison excludes undo depth, and no live-host run was performed.",
+            "The source report uses scripted authenticated MCP and direct adapter checks."
+          ],
+          "source_artifact_revision": "9c4906d2f40ee05015234101c1a908ae0a825fc6"
         }
       ],
       "fixture_sha256": null,
@@ -1258,7 +1434,7 @@
       "adapter_revision": null,
       "model": null,
       "skill_release": null,
-      "qualification_gap": "The result covers the seeded fixture projection."
+      "qualification_gap": "The result covers the seeded fixture projection. Continuation comparison excludes undo depth, and no live-host run was performed."
     },
     {
       "id": "A24",
@@ -1508,6 +1684,56 @@
             "The tested crash points and fixtures are bounded.",
             "The exact policy digest was not captured for this intake."
           ]
+        },
+        {
+          "evidence_id": "A28-issue30-coordinator",
+          "layer": "deterministic_engine",
+          "disposition": "partial",
+          "tested_revision": "6a50cc8ce9011a5aea8e16fa8e3b8db193474b25",
+          "artifact_revision": null,
+          "artifact": "docs/evidence/acceptance-draft-branches-2026-12-05.md#trust-boundary-controls",
+          "source_artifact": "https://github.com/dhar174/zmachine_if_remix_plugin/blob/2800d726144a57945f3f078b13730181431ccb8e/docs/security/threat-model.md",
+          "procedure": "From engine run the coordinator resource and process-kill command in the cited immutable hardening report.",
+          "fixture_sha256": null,
+          "policy_sha256": null,
+          "runtime_revision": null,
+          "adapter_revision": null,
+          "model": null,
+          "skill_release": null,
+          "execution_ids": [
+            "issue30-coordinator"
+          ],
+          "result": "Before-publication process death preserved the previous synthetic coordinator state.",
+          "limitations": [
+            "The tested kill points are bounded.",
+            "Issue #30 remains open and final qualification includes issue #29."
+          ],
+          "source_artifact_revision": "2800d726144a57945f3f078b13730181431ccb8e"
+        },
+        {
+          "evidence_id": "A28-issue30-native-interruption",
+          "layer": "native_adapter",
+          "disposition": "partial",
+          "tested_revision": "6a50cc8ce9011a5aea8e16fa8e3b8db193474b25",
+          "artifact_revision": null,
+          "artifact": "docs/evidence/acceptance-draft-branches-2026-12-05.md#trust-boundary-controls",
+          "source_artifact": "https://github.com/dhar174/zmachine_if_remix_plugin/blob/2800d726144a57945f3f078b13730181431ccb8e/docs/security/threat-model.md",
+          "procedure": "From engine run the isolated native before-checkpoint restore command in the cited immutable hardening report.",
+          "fixture_sha256": "96c80b804d4400ed1cf4f9e383727c4d7a0f2925e1eac4e6bbe15bd455190c2b",
+          "policy_sha256": null,
+          "runtime_revision": null,
+          "adapter_revision": null,
+          "model": null,
+          "skill_release": null,
+          "execution_ids": [
+            "issue30-native-interruption"
+          ],
+          "result": "The isolated seeded native restore case recovered after a before-checkpoint interruption.",
+          "limitations": [
+            "The earlier broad run failed before the intended interruption on an uncommitted tree and remains documented.",
+            "Issue #30 remains open and final qualification includes issue #29."
+          ],
+          "source_artifact_revision": "2800d726144a57945f3f078b13730181431ccb8e"
         }
       ],
       "fixture_sha256": null,
@@ -1550,6 +1776,31 @@
             "The tested crash points and fixtures are bounded.",
             "The exact policy digest was not captured for this intake."
           ]
+        },
+        {
+          "evidence_id": "A29-issue30-coordinator",
+          "layer": "deterministic_engine",
+          "disposition": "partial",
+          "tested_revision": "6a50cc8ce9011a5aea8e16fa8e3b8db193474b25",
+          "artifact_revision": null,
+          "artifact": "docs/evidence/acceptance-draft-branches-2026-12-05.md#trust-boundary-controls",
+          "source_artifact": "https://github.com/dhar174/zmachine_if_remix_plugin/blob/2800d726144a57945f3f078b13730181431ccb8e/docs/security/threat-model.md",
+          "procedure": "From engine run the coordinator resource and process-kill command in the cited immutable hardening report.",
+          "fixture_sha256": null,
+          "policy_sha256": null,
+          "runtime_revision": null,
+          "adapter_revision": null,
+          "model": null,
+          "skill_release": null,
+          "execution_ids": [
+            "issue30-coordinator"
+          ],
+          "result": "After-publication process death preserved a recoverable committed receipt.",
+          "limitations": [
+            "The tested post-publication case used the synthetic coordinator.",
+            "Issue #30 remains open and final qualification includes issue #29."
+          ],
+          "source_artifact_revision": "2800d726144a57945f3f078b13730181431ccb8e"
         }
       ],
       "fixture_sha256": null,
@@ -1615,6 +1866,31 @@
             "The tested restore profiles are synthetic and seeded native.",
             "The exact policy digest was not captured for this intake."
           ]
+        },
+        {
+          "evidence_id": "A30-issue30-coordinator",
+          "layer": "deterministic_engine",
+          "disposition": "partial",
+          "tested_revision": "6a50cc8ce9011a5aea8e16fa8e3b8db193474b25",
+          "artifact_revision": null,
+          "artifact": "docs/evidence/acceptance-draft-branches-2026-12-05.md#trust-boundary-controls",
+          "source_artifact": "https://github.com/dhar174/zmachine_if_remix_plugin/blob/2800d726144a57945f3f078b13730181431ccb8e/docs/security/threat-model.md",
+          "procedure": "From engine run the coordinator resource and process-kill command in the cited immutable hardening report.",
+          "fixture_sha256": null,
+          "policy_sha256": null,
+          "runtime_revision": null,
+          "adapter_revision": null,
+          "model": null,
+          "skill_release": null,
+          "execution_ids": [
+            "issue30-coordinator"
+          ],
+          "result": "The coordinator process-kill check exercised rollback at the publication boundary.",
+          "limitations": [
+            "The tested policy and state operation used the synthetic coordinator.",
+            "Issue #30 remains open and final qualification includes issue #29."
+          ],
+          "source_artifact_revision": "2800d726144a57945f3f078b13730181431ccb8e"
         }
       ],
       "fixture_sha256": null,
@@ -1909,6 +2185,31 @@
             "The result applies to the pinned native fixture and tested corruptions.",
             "The exact policy digest was not captured for this intake."
           ]
+        },
+        {
+          "evidence_id": "A34-issue30-coordinator",
+          "layer": "deterministic_engine",
+          "disposition": "partial",
+          "tested_revision": "6a50cc8ce9011a5aea8e16fa8e3b8db193474b25",
+          "artifact_revision": null,
+          "artifact": "docs/evidence/acceptance-draft-branches-2026-12-05.md#trust-boundary-controls",
+          "source_artifact": "https://github.com/dhar174/zmachine_if_remix_plugin/blob/2800d726144a57945f3f078b13730181431ccb8e/docs/security/threat-model.md",
+          "procedure": "From engine run the coordinator resource and process-kill command in the cited immutable hardening report.",
+          "fixture_sha256": null,
+          "policy_sha256": null,
+          "runtime_revision": null,
+          "adapter_revision": null,
+          "model": null,
+          "skill_release": null,
+          "execution_ids": [
+            "issue30-coordinator"
+          ],
+          "result": "The focused synthetic coordinator checks rejected corrupt checkpoints and resource-limit violations.",
+          "limitations": [
+            "Broader malicious input and deployment validation remain open.",
+            "Issue #30 remains open and final qualification includes issue #29."
+          ],
+          "source_artifact_revision": "2800d726144a57945f3f078b13730181431ccb8e"
         }
       ],
       "fixture_sha256": null,
@@ -2128,6 +2429,31 @@
             "The test uses scripted authenticated principals.",
             "The exact policy digest was not captured for this intake."
           ]
+        },
+        {
+          "evidence_id": "A37-issue30-hosted-draft",
+          "layer": "deterministic_engine",
+          "disposition": "partial",
+          "tested_revision": "2800d726144a57945f3f078b13730181431ccb8e",
+          "artifact_revision": null,
+          "artifact": "docs/evidence/acceptance-draft-branches-2026-12-05.md#trust-boundary-controls",
+          "source_artifact": "https://github.com/dhar174/zmachine_if_remix_plugin/blob/2800d726144a57945f3f078b13730181431ccb8e/docs/security/threat-model.md",
+          "procedure": "Run the engine CI matrix and tests/security-auth.test.ts at the cited draft head.",
+          "fixture_sha256": null,
+          "policy_sha256": null,
+          "runtime_revision": null,
+          "adapter_revision": null,
+          "model": null,
+          "skill_release": null,
+          "execution_ids": [
+            "issue30-hosted-draft"
+          ],
+          "result": "The hosted suite included the authentication capacity and credential-separation tests at the draft head.",
+          "limitations": [
+            "These authentication checks supplement, rather than replace, exact approval and forged-authority evidence.",
+            "Issue #30 remains open and final qualification includes issue #29."
+          ],
+          "source_artifact_revision": "2800d726144a57945f3f078b13730181431ccb8e"
         }
       ],
       "fixture_sha256": null,
@@ -2255,6 +2581,31 @@
             "The test uses scripted authenticated principals.",
             "The exact policy digest was not captured for this intake."
           ]
+        },
+        {
+          "evidence_id": "A38-issue30-hosted-draft",
+          "layer": "deterministic_engine",
+          "disposition": "partial",
+          "tested_revision": "2800d726144a57945f3f078b13730181431ccb8e",
+          "artifact_revision": null,
+          "artifact": "docs/evidence/acceptance-draft-branches-2026-12-05.md#trust-boundary-controls",
+          "source_artifact": "https://github.com/dhar174/zmachine_if_remix_plugin/blob/2800d726144a57945f3f078b13730181431ccb8e/docs/security/threat-model.md",
+          "procedure": "Run the engine CI matrix and tests/security-auth.test.ts at the cited draft head.",
+          "fixture_sha256": null,
+          "policy_sha256": null,
+          "runtime_revision": null,
+          "adapter_revision": null,
+          "model": null,
+          "skill_release": null,
+          "execution_ids": [
+            "issue30-hosted-draft"
+          ],
+          "result": "The hosted suite included credential separation, replay denial during exchange and bounded authentication-flow tests.",
+          "limitations": [
+            "Broader cross-owner and cross-session authorization needs its own case evidence.",
+            "Issue #30 remains open and final qualification includes issue #29."
+          ],
+          "source_artifact_revision": "2800d726144a57945f3f078b13730181431ccb8e"
         }
       ],
       "fixture_sha256": null,
@@ -2963,6 +3314,106 @@
       "host": "ChatGPT web in Chrome",
       "conversations": 2,
       "fixture_calls": 2
+    },
+    {
+      "id": "issue28-inspector-draft",
+      "tested_revision": "2a36c402203d563ec93e72d0841c02b4d7982871",
+      "disposition": "passed",
+      "fixture_sha256": "96c80b804d4400ed1cf4f9e383727c4d7a0f2925e1eac4e6bbe15bd455190c2b",
+      "policy_sha256": null,
+      "runtime_revision": "6ac63e6b61144d4353a168df16c4ad5c22526f88",
+      "adapter_revision": "d2db44d991a9baf29069424400c00e606984960db73e51601c4f82c477faf078",
+      "model": null,
+      "skill_release": null,
+      "inspector_build_sha256": "9b7218587b17a3e5ead249b666eea6744890dc40980927004aa1519028e20875",
+      "environment": {
+        "os": "Windows",
+        "node": "24.13.0"
+      },
+      "direct_tests_passed": 5,
+      "authenticated_mcp_regression": "passed",
+      "hosted_checks": {
+        "head": "2a36c402203d563ec93e72d0841c02b4d7982871",
+        "passed": 15,
+        "total": 15
+      }
+    },
+    {
+      "id": "issue30-coordinator",
+      "tested_revision": "6a50cc8ce9011a5aea8e16fa8e3b8db193474b25",
+      "disposition": "passed",
+      "fixture_sha256": null,
+      "policy_sha256": null,
+      "runtime_revision": null,
+      "adapter_revision": null,
+      "model": null,
+      "skill_release": null,
+      "profile": "synthetic",
+      "environment": {
+        "os": "Windows",
+        "node": "24.13.0"
+      },
+      "tests_passed": 9
+    },
+    {
+      "id": "issue30-world",
+      "tested_revision": "6a50cc8ce9011a5aea8e16fa8e3b8db193474b25",
+      "disposition": "passed",
+      "fixture_sha256": null,
+      "policy_sha256": null,
+      "runtime_revision": null,
+      "adapter_revision": null,
+      "model": null,
+      "skill_release": null,
+      "profile": "synthetic",
+      "environment": {
+        "os": "Windows",
+        "node": "24.13.0"
+      },
+      "tests_passed": 4
+    },
+    {
+      "id": "issue30-native-interruption",
+      "tested_revision": "6a50cc8ce9011a5aea8e16fa8e3b8db193474b25",
+      "disposition": "passed",
+      "fixture_sha256": "96c80b804d4400ed1cf4f9e383727c4d7a0f2925e1eac4e6bbe15bd455190c2b",
+      "policy_sha256": null,
+      "runtime_revision": null,
+      "adapter_revision": null,
+      "model": null,
+      "skill_release": null,
+      "profile": "native-z5",
+      "environment": {
+        "os": "Windows",
+        "node": "24.13.0"
+      },
+      "tests_passed": 1
+    },
+    {
+      "id": "issue30-hosted-draft",
+      "tested_revision": "2800d726144a57945f3f078b13730181431ccb8e",
+      "disposition": "passed",
+      "fixture_sha256": null,
+      "policy_sha256": null,
+      "runtime_revision": null,
+      "adapter_revision": null,
+      "model": null,
+      "skill_release": null,
+      "hosted_checks": {
+        "head": "2800d726144a57945f3f078b13730181431ccb8e",
+        "passed": 15,
+        "total": 15
+      },
+      "environment": {
+        "platforms": [
+          "Windows",
+          "Ubuntu"
+        ],
+        "node_versions": [
+          "24",
+          "26"
+        ]
+      }
     }
   ],
   "issue27": {
@@ -2979,5 +3430,43 @@
     ],
     "qualification": "The three completed loops qualify the tested ChatGPT web configuration under issue #27. Broader issue #31 and device qualification remain open.",
     "telemetry": "Exact ChatGPT processing latency, token counts, and some additional host-tool counts were unavailable."
+  },
+  "issue28": {
+    "draft_head": "2a36c402203d563ec93e72d0841c02b4d7982871",
+    "source_artifact": "https://github.com/dhar174/zmachine_if_remix_plugin/blob/9c4906d2f40ee05015234101c1a908ae0a825fc6/docs/capabilities/seeded-fixture-inspector.md",
+    "disposition": "merged",
+    "hosted_checks": {
+      "passed": 15,
+      "total": 15
+    },
+    "limits": [
+      "No live-host qualification",
+      "Native mutation and conflicting NPC routine scenario remain open"
+    ],
+    "merge_revision": "9c4906d2f40ee05015234101c1a908ae0a825fc6"
+  },
+  "issue30": {
+    "draft_head": "2800d726144a57945f3f078b13730181431ccb8e",
+    "focused_source_revision": "6a50cc8ce9011a5aea8e16fa8e3b8db193474b25",
+    "source_artifact": "https://github.com/dhar174/zmachine_if_remix_plugin/blob/2800d726144a57945f3f078b13730181431ccb8e/docs/security/threat-model.md",
+    "disposition": "open draft",
+    "hosted_checks": {
+      "passed": 15,
+      "total": 15
+    },
+    "prior_unstable_run": {
+      "disposition": "failed",
+      "base_revision": "440bce18258d5bf788e2aa46e46e4299b5435136",
+      "tested_revision": null,
+      "source_state": "modified during execution",
+      "passed": 155,
+      "failed": 1,
+      "failure": "Native before-checkpoint restore setup had a missing receipt before the intended process interruption; its status and cause were not captured."
+    },
+    "isolated_followup": {
+      "tested_revision": "6a50cc8ce9011a5aea8e16fa8e3b8db193474b25",
+      "disposition": "passed",
+      "test": "combined restore process death at before_checkpoint (native-z5)"
+    }
   }
 }

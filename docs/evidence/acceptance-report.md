@@ -52,7 +52,9 @@ At revision `6d0e8d350fbb3c34b22f85cbd095e88d7108b289`, 52 focused tests passed 
 | A21, A26–A30, A34 | Synthetic tests checked bounded rule cascades, duplicate and stale requests, authority rollback, and publication faults. Combined-restore interruption tests and corrupt native-image tests retained the appropriate active or restored head. | The recorded fault points and fixtures do not cover every possible runtime, storage failure, or final release candidate. |
 | A40, A42 | Three issue #27 private imports were observed on ChatGPT web in Chrome. The earlier issue #22 web trial recorded bounded export/publication and unrelated-tool observations. | Android and other hosts remain unverified. The earlier A42 follow-up used a test-only response preload and lacked backend host traces. |
 
-The first component intake reports 41 cases with partial evidence. A20, the native NPC dialogue-takeover conflict, has no evidence assessed here. All case-level dispositions remain partial or unassessed while their wider acceptance requirements are reviewed.
+The inspector and hardening supplement records exact-story read-only checks and the open hardening draft's bounded resource and recovery results. The inspector registry rejects personality takeover, while A20's conflicting native NPC dialogue scenario remains unexercised. The hardening intake retains an earlier failed run whose source changed during execution and whose cause remains unverified. [Inspector and hardening intake](acceptance-draft-branches-2026-12-05.md)
+
+All 42 cases now have partial evidence. Their remaining case-specific gaps stay open in the inventory, including A20's native NPC dialogue conflict.
 
 ## Remaining qualification
 

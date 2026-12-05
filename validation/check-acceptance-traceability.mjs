@@ -63,6 +63,13 @@ for (const execution of manifest.executions ?? []) {
 check(rows.length === 42, `Matrix has ${rows.length} rows instead of 42`);
 check(Array.isArray(manifest.cases) && manifest.cases.length === 42, "Manifest must have exactly 42 cases");
 check(/^[0-9a-f]{40}$/.test(manifest.baseline), "Baseline must be an exact commit SHA");
+if (manifest.issue30?.prior_unstable_run) {
+  const prior = manifest.issue30.prior_unstable_run;
+  check(prior.disposition === "failed" && prior.tested_revision === null &&
+    /^[0-9a-f]{40}$/.test(prior.base_revision) && prior.source_state === "modified during execution" &&
+    prior.passed === 155 && prior.failed === 1 && typeof prior.failure === "string" && prior.failure.length > 0,
+  "The unstable hardening run must retain its failure and uncommitted-source provenance");
+}
 const ids = new Set();
 const evidenceIds = new Set();
 for (const [index, item] of (manifest.cases ?? []).entries()) {
@@ -93,6 +100,11 @@ for (const [index, item] of (manifest.cases ?? []).entries()) {
       (evidence[field] === null || typeof evidence[field] === "string")), `${item.id} has missing or invalid version fields`);
     check(evidence.artifact_revision === null || /^[0-9a-f]{40}$/.test(evidence.artifact_revision),
       `${item.id} has an invalid artifact revision`);
+    if (evidence.source_artifact !== undefined) {
+      const prefix = `https://github.com/dhar174/zmachine_if_remix_plugin/blob/${evidence.source_artifact_revision}/`;
+      check(/^[0-9a-f]{40}$/.test(evidence.source_artifact_revision) &&
+        evidence.source_artifact.startsWith(prefix), `${item.id} has an unpinned source artifact`);
+    }
     check(typeof evidence.artifact === "string", `${item.id} is missing its evidence artifact`);
     if (typeof evidence.artifact === "string") {
       const artifact = resolve(root, evidence.artifact.split("#")[0]);
