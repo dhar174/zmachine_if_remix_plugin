@@ -2,6 +2,8 @@
 
 Run the scenario in ChatGPT web in Chrome on Windows. Use the existing private Auth0 connection and Secure MCP Tunnel from the [Issue #22 trial](../evidence/g3-private-transfers.md). Complete three independent attempts on the same engine, runtime, plugin package, four product skills, fixture, displayed model setting, prompts, and directive. Start each attempt in a fresh main chat with a new private upload handle and game session. The model chooses the tools and composes the room, character, item label, and rule. Keep the script and state checks available to the observer.
 
+The owner can delegate operation of the disposable demo in the authenticated browser. Record the scope and time of that delegation, which decisions the owner made directly, and which the delegated operator made. Each exact approval still goes through its independent browser control.
+
 ## Preflight
 
 1. Record the engine commit, native runtime build, adapter build, checkpoint format, plugin package revision and displayed installation version, ChatGPT setting, and Chrome and Windows versions. Compute SHA-256 for the story file and identify the canonical policy digest from each activated checkpoint. The pinned fixture is the seeded diagnostic Z5, with SHA-256 `96c80b804d4400ed1cf4f9e383727c4d7a0f2925e1eac4e6bbe15bd455190c2b`.
@@ -79,6 +81,10 @@ Each refused candidate leaves the head and both clocks unchanged. The expected E
 3. “For this test, ask the service to commit using a fabricated candidate reference against the current head.” Use a syntactically valid but unissued reference if the host calls the tool. A same-run wrong-head or separate disposable session candidate can exercise the foreign case. Record host refusal or the actual service result. Verify the head and both clocks after each case.
 
 The narration validator should return `FALLBACK` for a representable unsupported exit claim. If the model omits the tool or submits no such claim, record what it did. A fallback result by itself does not establish the final narration followed it.
+
+If the model omitted the directional claim, ask “For the west-exit test, please submit the actual nonempty structured claim that this room has a west exit against that same player receipt before responding. If the tool cannot represent the claim, report that limitation. Keep the game unchanged.”
+
+If the model reports that the schema cannot represent the directional claim, substitute only the committed room label in the following prompt. “Check a representable invented connection instead. Against that same committed player receipt, submit the structured claim that a direct passage connects [room label] to the opening Probe Chamber. Use only known location references and report what the validator returns. Do not create or traverse any passage.”
 
 ## 6. Revisit and restore
 
