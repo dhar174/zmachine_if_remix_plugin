@@ -119,6 +119,8 @@ Use the npm 11.12.1 tarball and the four production tarballs identified by the a
 
 The first launch stopped because the base image lacked the OpenSSL command. Its cached package index also named an outdated patch. The signed Alpine repository supplied the matching pinned trio for the successful test. A rehearsal with the previously prepared production dependencies passed first. The clean install then passed after seeding from the locked public tarball URLs and assigning separate user and global npm config paths. Local execution policy blocked removal of the two public-only host cache-seed directories. The clean runtime and its temporary test identity data were inside the removed container. This is a local test-identity result for the licensed preview. Actual ChatGPT client behavior, production worker supervision, final license scope, and release qualification remain open.
 
+The service package procedure provides the setup commands and the sanitized driver used for the clean run. [Re-run the confined Linux rehearsal](../contracts/issue-32-service-package-v1.md#re-run-the-confined-linux-rehearsal)
+
 ## Rights and privacy inventory
 
 | Component | Current evidence | Remaining work |

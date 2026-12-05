@@ -30,3 +30,108 @@ The checker uses empty temporary npm user and global configuration files, explic
 Record the checker's own full Git revision or working diff separately from the package's source commit. The checker prints Node, npm, platform, architecture, Git and tar versions, archive and manifest hashes, file count, adapter identity, individual results, and cleanup status. The test uses OpenSSL for a temporary certificate; record its version alongside the output. File order, timestamps, and modes are normalized for the two local archives, but byte equality across operating systems, tar implementations, tool versions, and independent machines remains to be demonstrated. Without `--output`, the archive is removed with the disposable stage.
 
 After acceptance of the composed hardened revision, repeat the check with that full commit, independently review the artifact and its notices, and retain a separately approved archive digest. A source-commit change produces a separate package observation even if the runtime code is unchanged. The [operator runbook](issue-32-operator-runbook.md) and [release readiness report](../evidence/release-readiness.md) cover the other checks and approvals needed before any real host trial or release.
+
+## Re-run the confined Linux rehearsal
+
+Run from the checker checkout at `8bfc6b65c88090dcc348cc22236cbeeb8e0c365b` with Docker Engine and its local Alpine Node image. Supply `$archive` as the absolute path to the retained licensed service archive and `$cacheSeed` as an absolute path to a directory containing only the five verified public `.tgz` files. The service archive SHA-256 is checked below.
+
+Prepare the seed offline from a cache that already has npm and the four public tarballs. Use `npm pack --offline --ignore-scripts --pack-destination $cacheSeed` with the four public `resolved` tarball URLs from the archive's `engine/package-lock.json` and `https://registry.npmjs.org/npm/-/npm-11.12.1.tgz`. Before mounting the seed, compare each dependency archive's SHA-512 SRI with its lockfile entry. The npm tarball's observed SRI was `sha512-zcoUuF1kezGSAo0CqtvoLXX3mkRqzuqYdL6Y5tdo8g69NVV3CkjQ6ZBhBgB4d7vGkPcV6TcvLi3GRKPDFX+xTA==`. Only the temporary OpenSSL setup container requires registry access. Record the rebuilt image ID for the new execution.
+
+```powershell
+$base = 'sha256:6bf06de8117fff9f34ff54aa84eac04906fef1af102cf31f1f685697afca887d'
+$setupName = 'zirp-32-linux-ssl-' + [guid]::NewGuid().ToString('N')
+$setup = docker create --pull never --name $setupName --entrypoint /bin/sh $base -c `
+  'apk add --no-cache --upgrade openssl=3.5.10-r0 libssl3=3.5.10-r0 libcrypto3=3.5.10-r0 && openssl version && node --version'
+if ($LASTEXITCODE -ne 0 -or $setup -notmatch '^[0-9a-f]{64}$') { throw 'Could not create the setup container' }
+try {
+  docker start --attach $setup
+  if ($LASTEXITCODE -ne 0) { throw 'OpenSSL setup failed' }
+  $testImage = docker commit --change 'LABEL org.zirp.rehearsal=openssl-test-only' $setup
+  if ($LASTEXITCODE -ne 0 -or $testImage -notmatch '^sha256:[0-9a-f]{64}$') { throw 'Could not record the test image' }
+} finally {
+  docker container rm $setup
+  if ($LASTEXITCODE -ne 0) { throw 'Setup container cleanup failed' }
+}
+docker image inspect --format '{{.Id}}' $testImage
+if ($LASTEXITCODE -ne 0) { throw 'Could not verify the test image' }
+```
+
+Run the verified archive in a separate disposable container. This step uses local loopback authentication with a synthetic owner, and no external network. It fails if the extracted archive, installed dependency notices, compiled identity, or restore assertions differ.
+
+```powershell
+$noticeHarness = (Get-Item -LiteralPath 'engine/scripts/inventory-runtime-notices.mjs' -ErrorAction Stop).FullName.Replace('\','/')
+$harness = (Get-Item -LiteralPath 'engine/scripts/compiled-restore-rehearsal.mjs' -ErrorAction Stop).FullName.Replace('\','/')
+$expected = 'ed84120f58bf0d79c8f3d234f458cb89c0a2fa967f895f7e021e4ab3e2d3abdd'
+if ((Get-FileHash -LiteralPath $archive -Algorithm SHA256 -ErrorAction Stop).Hash.ToLowerInvariant() -ne $expected) { throw 'Packaged archive digest mismatch' }
+if (@(Get-ChildItem -LiteralPath $cacheSeed -File -Filter '*.tgz' -ErrorAction Stop).Count -ne 5) { throw 'Public cache seed files missing' }
+$containerName = 'zirp-32-compiled-restore-' + [guid]::NewGuid().ToString('N')
+@'
+import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
+import { mkdirSync, readFileSync, readdirSync } from 'node:fs';
+import { join } from 'node:path';
+import { networkInterfaces } from 'node:os';
+import { performance } from 'node:perf_hooks';
+import { runCompiledRestore } from '/trial-input/compiled-restore-rehearsal.mjs';
+import { inventoryRuntimeNotices } from '/trial-input/inventory-runtime-notices.mjs';
+assert.deepEqual(Object.keys(networkInterfaces()), ['lo']);
+assert.equal(readFileSync('/sys/fs/cgroup/cpu.max','utf8').trim(), '100000 100000');
+assert.equal(readFileSync('/sys/fs/cgroup/memory.max','utf8').trim(), '201326592');
+const stage = '/tmp/staged-service';
+const scratch = '/tmp/restore-rehearsal';
+const sha = bytes => createHash('sha256').update(bytes).digest('hex');
+const expected = 'ed84120f58bf0d79c8f3d234f458cb89c0a2fa967f895f7e021e4ab3e2d3abdd';
+assert.equal(sha(readFileSync('/trial-input/service.tar')), expected);
+const inventory = JSON.parse(readFileSync(join(stage, 'package-files.json'),'utf8'));
+assert.equal(inventory.files.length, 82);
+for (const file of inventory.files) {
+  const bytes = readFileSync(join(stage, file.path));
+  assert.equal(sha(bytes), file.sha256);
+  assert.equal(bytes.length, file.size);
+}
+const dependencies = [['@modelcontextprotocol/core', '2.4.0'], ['@modelcontextprotocol/server','2.4.0'], ['jose','6.2.13'], ['zod','4.6.7']];
+for (const [name, version] of dependencies) {
+  const dependency = JSON.parse(readFileSync(join(stage, 'engine/node_modules', name, 'package.json'), 'utf8'));
+  assert.equal(dependency.version, version);
+}
+assert.deepEqual(readdirSync(join(stage,'engine/node_modules')).filter(name=>!name.startsWith('.')).sort(), ['@modelcontextprotocol','jose','zod']);
+const pinnedNotices = JSON.parse(readFileSync(join(stage, 'notices/npm-inventory.json'), 'utf8'));
+assert.deepEqual({ source_revision:inventory.source_revision, ...inventoryRuntimeNotices(join(stage, 'engine')) }, pinnedNotices);
+mkdirSync(scratch);
+const oomCount = () => Number(/^oom_kill (\d+)$/m.exec(readFileSync('/sys/fs/cgroup/memory.events','utf8'))[1]);
+const oomBefore = oomCount();
+const started = performance.now();
+const result = await runCompiledRestore(stage, scratch, undefined, { nativeRelocation: true });
+assert.equal(result.story_sha256,'96c80b804d4400ed1cf4f9e383727c4d7a0f2925e1eac4e6bbe15bd455190c2b');
+assert.equal(result.adapter_build,'dcd0848a105798679f43c542a8402ea4df28cd1b7ced4aea843f2251430b4e49');
+assert.equal(result.native_relocation, 'passed');
+assert.equal(result.save_and_restore, 'passed');
+assert.equal(oomCount() - oomBefore, 0);
+console.log(JSON.stringify({node:process.version, archive_sha256:expected, checked_archive_files:inventory.files.length + 1, production_dependencies:dependencies.length, archive_dependency_notices_match:true, npm:'11.12.1', clean_offline_install:true, rehearsal_ms:Math.round(performance.now()-started), loopback_listeners_closed:true, cgroup_oom_kill_delta:0, ...result}));
+'@ | docker run --rm --name $containerName --pull never -i `
+  --network none --cgroupns private --cpus 1 --memory 192m --memory-swap 192m --pids-limit 64 `
+  --read-only --tmpfs '/tmp:rw,nosuid,nodev,noexec,size=48m,mode=1777' --user 1000:1000 --cap-drop ALL --security-opt no-new-privileges `
+  --mount "type=bind,source=$archive,target=/trial-input/service.tar,readonly" `
+  --mount "type=bind,source=$cacheSeed,target=/trial-input/public-cache-seed,readonly" `
+  --mount "type=bind,source=$noticeHarness,target=/trial-input/inventory-runtime-notices.mjs,readonly" `
+  --mount "type=bind,source=$harness,target=/trial-input/compiled-restore-rehearsal.mjs,readonly" `
+  $testImage `
+  -c 'set -eu
+openssl version
+mkdir /tmp/staged-service /tmp/npm-tool /tmp/npm-cache
+tar -xf /trial-input/service.tar -C /tmp/staged-service
+tar -xf /trial-input/public-cache-seed/npm-11.12.1.tgz -C /tmp/npm-tool --strip-components=1
+test "$(node /tmp/npm-tool/bin/npm-cli.js --version)" = 11.12.1
+touch /tmp/npm-userrc /tmp/npm-globalrc
+export npm_config_cache=/tmp/npm-cache npm_config_userconfig=/tmp/npm-userrc npm_config_globalconfig=/tmp/npm-globalrc
+node /tmp/npm-tool/bin/npm-cli.js cache add --offline --ignore-scripts /trial-input/public-cache-seed/modelcontextprotocol-core-2.4.0.tgz /trial-input/public-cache-seed/modelcontextprotocol-server-2.4.0.tgz /trial-input/public-cache-seed/jose-6.2.13.tgz /trial-input/public-cache-seed/zod-4.6.7.tgz
+node /tmp/npm-tool/bin/npm-cli.js ci --offline --omit=dev --ignore-scripts --no-audit --no-fund --prefix /tmp/staged-service/engine
+exec node --disable-warning=ExperimentalWarning --input-type=module -'
+$testExit = $LASTEXITCODE
+$leftover = docker ps -a --filter "name=^/$containerName$" --quiet
+if ($LASTEXITCODE -ne 0 -or $leftover) { throw 'Disposable rehearsal container remained or cleanup could not be verified' }
+'Verified the named disposable container was removed.'
+if ($testExit -ne 0) { exit $testExit }
+```
+
+After recording the new result, remove the exact untagged test-only image identified by `$testImage` and verify Docker no longer lists it. The `--rm` rehearsal container owns its tmpfs, local certificate, private test key, and SQLite state. Verify these stages separately from any actual-host trial.
