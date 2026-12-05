@@ -18,6 +18,7 @@ async function authHarness(tokenLifetimeSeconds = 1_800) {
   let now = initialTime;
   let nonce = "";
   let oversizedTokenResponse = false;
+  let tokenGate: { started: () => void; wait: Promise<void> } | undefined;
   const sign = (aud: string, claims: Record<string, unknown>) =>
     new SignJWT(claims).setIssuer(issuer).setAudience(aud).setSubject("fixture-owner")
       .setIssuedAt(Math.floor(initialTime / 1000)).setExpirationTime(Math.floor(initialTime / 1000) + tokenLifetimeSeconds)
@@ -29,6 +30,10 @@ async function authHarness(tokenLifetimeSeconds = 1_800) {
   }, () => now, async (url, options) => {
     assert.equal(url, issuer + "oauth/token");
     assert.equal(options?.redirect, "error");
+    if (tokenGate) {
+      tokenGate.started();
+      await tokenGate.wait;
+    }
     if (oversizedTokenResponse) return new Response("x".repeat(16_385));
     return Response.json({ id_token: await sign(browserAudience, { nonce }) });
   });
@@ -78,6 +83,14 @@ async function authHarness(tokenLifetimeSeconds = 1_800) {
     bearer: () => sign(audience, { scope: scopes.read }),
     setTime: (value: number) => { now = value; },
     rejectLargeResponse: (value: boolean) => { oversizedTokenResponse = value; },
+    pauseTokenResponse() {
+      let markStarted = () => {};
+      let release = () => {};
+      const started = new Promise<void>((resolve) => { markStarted = resolve; });
+      const wait = new Promise<void>((resolve) => { release = resolve; });
+      tokenGate = { started: markStarted, wait };
+      return { started, release };
+    },
     close: () => new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve())),
   };
 }
@@ -134,5 +147,31 @@ void test("an oversized token response consumes its flow and a fresh flow can su
     assert.equal((await fixture.complete(await fixture.begin())).status, 302);
   } finally {
     await fixture.close();
+  }
+});
+
+void test("in-flight token exchanges count against flow capacity and release it on completion", async () => {
+  for (const failExchange of [false, true]) {
+    const fixture = await authHarness();
+    const gate = fixture.pauseTokenResponse();
+    let exchange: Promise<Response> | undefined;
+    try {
+      const flow = await fixture.begin();
+      fixture.rejectLargeResponse(failExchange);
+      exchange = fixture.complete(flow);
+      await gate.started;
+      assert.equal((await fixture.complete(flow)).status, 401);
+      for (let index = 0; index < 19; index++) {
+        assert.equal((await fetch(fixture.base + "/login", { redirect: "manual" })).status, 302);
+      }
+      assert.equal((await fetch(fixture.base + "/login", { redirect: "manual" })).status, 429);
+      gate.release();
+      assert.equal((await exchange).status, failExchange ? 401 : 302);
+      assert.equal((await fetch(fixture.base + "/login", { redirect: "manual" })).status, 302);
+    } finally {
+      gate.release();
+      await exchange;
+      await fixture.close();
+    }
   }
 });
