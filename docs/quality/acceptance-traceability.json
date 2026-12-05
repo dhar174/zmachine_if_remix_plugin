@@ -6078,7 +6078,17 @@
           "test_image": "sha256:d050580957620e04f8eda8cd29d12b6478361c043d6f3e83e88da4465b0c95a0"
         }
       ],
-      "fault_state_preserved": true,
+      "inspected_state_fields_unchanged": [
+        "head",
+        "checkpoint_links",
+        "event_rows"
+      ],
+      "cancelled_request_row": {
+        "durably_cancelled": true,
+        "stage_cleared": true,
+        "claim_cleared": true,
+        "receipt_published": false
+      },
       "both_receipts_replayed_after_sqlite_reopen": true,
       "disposable_resources_removed": true,
       "source_report": "https://github.com/dhar174/zmachine_if_remix_plugin/blob/23fca460211ae617c83c0a1794a8068da74cbe67/docs/evidence/issue-101-worker-termination-rehearsal.md#cancellation-and-publication-ordering"
