@@ -1,0 +1,237 @@
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
+import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync,
+  realpathSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { basename, dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import { runCompiledRestore } from "./compiled-restore-rehearsal.mjs";
+import { inventoryRuntimeNotices } from "./inventory-runtime-notices.mjs";
+
+const root = fileURLToPath(new URL("../../", import.meta.url));
+const manifestPath = join(root, "engine/package/service-package.v1.json");
+const baselinePath = join(root, "docs/evidence/issue-32-runtime-notices-f3e91bd.json");
+const sha256 = (bytes) => createHash("sha256").update(bytes).digest("hex");
+const timestamp = new Date("2000-01-01T00:00:00.000Z");
+
+function relativePath(path) {
+  if (typeof path !== "string" || !/^[a-zA-Z0-9@._+/-]+$/u.test(path) ||
+      path.startsWith("/") || path.split("/").some((part) => !part || part === "." || part === "..")) {
+    throw new Error("Unsafe package path: " + String(path));
+  }
+  return path;
+}
+
+export function packageFiles(directory, { allowInstalledDependencies = false } = {}) {
+  const result = [];
+  function walk(parent, prefix = "") {
+    for (const entry of readdirSync(parent, { withFileTypes: true })) {
+      const relative = relativePath(prefix ? prefix + "/" + entry.name : entry.name);
+      if (entry.isSymbolicLink()) throw new Error("Symbolic link in package: " + relative);
+      if (entry.isDirectory() && allowInstalledDependencies && relative === "engine/node_modules") continue;
+      if (entry.isDirectory()) walk(join(parent, entry.name), relative);
+      else if (entry.isFile()) result.push(relative);
+      else throw new Error("Non-file package entry: " + relative);
+    }
+  }
+  walk(directory);
+  return result.sort();
+}
+
+export function verifyPackageFiles(directory, options = {}) {
+  const document = JSON.parse(readFileSync(join(directory, "package-files.json"), "utf8"));
+  if (document.format !== "zirp-service-files-v1" || !Array.isArray(document.files)) throw new Error("Invalid file inventory.");
+  const paths = document.files.map((entry) => relativePath(entry.path));
+  assert.deepEqual(paths, [...new Set(paths)].sort(), "File inventory must be sorted and unique.");
+  assert.deepEqual(packageFiles(directory, options), [...paths, "package-files.json"].sort(), "Package file set differs from its inventory.");
+  for (const entry of document.files) {
+    const bytes = readFileSync(join(directory, entry.path));
+    assert.equal(bytes.length, entry.size, "Package file size differs: " + entry.path);
+    assert.equal(sha256(bytes), entry.sha256, "Package file digest differs: " + entry.path);
+  }
+  return document;
+}
+
+export function verifyRuntimeTrees(files, trees) {
+  for (const tree of trees) {
+    relativePath(tree);
+    const members = files.filter((file) => file.startsWith(tree + "/"));
+    if (!members.length || members.some((file) => !file.endsWith(".js"))) {
+      throw new Error("Unexpected non-JavaScript or empty runtime tree: " + tree);
+    }
+  }
+}
+
+function command(program, args, options = {}) {
+  const result = spawnSync(program, args, { cwd: options.cwd ?? root, env: options.env ?? process.env,
+    encoding: "utf8", maxBuffer: 16 * 1024 * 1024, windowsHide: true });
+  if (options.foreground) {
+    if (result.stdout) process.stdout.write(result.stdout);
+    if (result.stderr) process.stderr.write(result.stderr);
+  }
+  if (result.error || result.status !== 0) throw new Error(`${program} failed: ${result.error?.message || result.stderr?.trim() || result.status}`);
+  if (!options.foreground && result.stderr?.trim()) throw new Error(`${program} wrote to stderr: ${result.stderr.trim()}`);
+  return result.stdout;
+}
+
+function copyFile(from, directory, relative) {
+  relativePath(relative);
+  const target = join(directory, relative);
+  mkdirSync(dirname(target), { recursive: true });
+  copyFileSync(from, target);
+}
+
+function sourceFiles(revision, paths) {
+  const listing = command("git", ["ls-tree", "-r", "-z", "--full-tree", revision, "--", ...paths]);
+  const files = listing.split("\0").filter(Boolean).map((entry) => {
+    const match = /^(100644|100755) blob [a-f0-9]{40}\t([^\r\n]+)$/u.exec(entry);
+    if (!match) throw new Error("A selected source entry is not a regular file.");
+    return relativePath(match[2]);
+  }).sort();
+  for (const path of paths) {
+    if (!files.some((file) => file === path || file.startsWith(path + "/"))) throw new Error("Missing source path: " + path);
+  }
+  return files;
+}
+
+function npmCommand(args, cwd, env, foreground = true) {
+  const npm = process.platform === "win32" ? "cmd.exe" : "npm";
+  const options = process.platform === "win32" ? ["/d", "/c", "npm.cmd", ...args] : args;
+  return command(npm, options, { cwd, env, foreground });
+}
+
+function verifyNoticeBaseline(actual, baseline) {
+  assert.equal(actual.installed_package_count, baseline.installed_package_count);
+  assert.deepEqual(actual.direct_runtime_dependencies, baseline.direct_runtime_dependencies);
+  assert.deepEqual(actual.uninstalled_nonoptional_lock_paths, []);
+  assert.deepEqual(actual.packages, baseline.packages, "Installed production notices differ from the reviewed baseline.");
+  assert.ok(actual.packages.every((pkg) => pkg.notices.length > 0), "A production package has no inventoried notice.");
+}
+
+async function main() {
+  const revision = process.argv[2];
+  if (process.argv.length !== 3 || !/^[a-f0-9]{40}$/u.test(revision ?? "")) {
+    throw new Error("Provide one full lowercase source commit.");
+  }
+  assert.equal(command("git", ["rev-parse", "--verify", `${revision}^{commit}`]).trim(), revision);
+  const manifestBytes = readFileSync(manifestPath);
+  const manifest = JSON.parse(manifestBytes.toString("utf8"));
+  assert.equal(manifest.format, "zirp-service-package-v1");
+  assert.equal(manifest.profile, "native-z5");
+  assert.equal(manifest.node, ">=24 <25 || >=26 <27");
+  assert.ok([24, 26].includes(Number(process.versions.node.split(".")[0])), "Unsupported Node major version.");
+  for (const path of [...manifest.source_paths, ...manifest.runtime_paths, manifest.compiled_directory,
+    ...manifest.javascript_only_trees, manifest.entrypoint, manifest.notice_inventory]) relativePath(path);
+  const source = sourceFiles(revision, manifest.source_paths);
+  const runtime = sourceFiles(revision, manifest.runtime_paths);
+  assert.ok(runtime.every((path) => source.includes(path)), "Runtime files must come from the selected source paths.");
+  assert.ok(manifest.javascript_only_trees.every((tree) => manifest.runtime_paths.includes(tree)));
+  verifyRuntimeTrees(runtime, manifest.javascript_only_trees);
+  const baseline = JSON.parse(readFileSync(baselinePath, "utf8"));
+  const scratch = realpathSync(mkdtempSync(join(tmpdir(), "zirp-32-service-package-")));
+  if (dirname(scratch) !== realpathSync(tmpdir()) || !basename(scratch).startsWith("zirp-32-service-package-")) {
+    throw new Error("Unexpected disposable package path.");
+  }
+  let summary;
+  try {
+    const userConfig = join(scratch, "empty-user.npmrc");
+    const globalConfig = join(scratch, "empty-global.npmrc");
+    writeFileSync(userConfig, "");
+    writeFileSync(globalConfig, "");
+    const env = { ...process.env, NPM_CONFIG_USERCONFIG: userConfig, NPM_CONFIG_GLOBALCONFIG: globalConfig };
+    const npmVersion = npmCommand(["--version"], root, env, false).trim();
+    assert.equal(npmVersion, manifest.npm, "The npm version differs from the package manifest.");
+    const gitVersion = command("git", ["--version"]).trim();
+    const tarVersion = command("tar", ["--version"]).trim();
+    const archive = join(scratch, "source.tar");
+    command("git", ["archive", "--format=tar", `--output=${archive}`, revision, ...manifest.source_paths]);
+    const archives = [];
+    let buildInventory;
+    for (let index = 1; index <= 2; index++) {
+      const build = join(scratch, "build-" + index);
+      const output = join(scratch, "package-" + index);
+      mkdirSync(build);
+      mkdirSync(output);
+      command("tar", ["-xf", archive, "-C", build]);
+      assert.deepEqual(packageFiles(build), source);
+      const engine = join(build, "engine");
+      const sourceManifest = JSON.parse(readFileSync(join(engine, "package.json"), "utf8"));
+      assert.equal(sourceManifest.engines.node, manifest.node, "Source Node range differs from the package manifest.");
+      assert.equal(sourceManifest.packageManager, "npm@" + manifest.npm, "Source npm pin differs from the package manifest.");
+      npmCommand(["ci", "--offline", "--ignore-scripts", "--no-audit", "--no-fund"], engine, env);
+      npmCommand(["run", "build", "--ignore-scripts"], engine, env);
+      npmCommand(["ci", "--offline", "--omit=dev", "--ignore-scripts", "--no-audit", "--no-fund"], engine, env);
+      npmCommand(["ls", "--offline", "--omit=dev", "--all", "--json"], engine, env, false);
+      const inventory = { source_revision: revision, ...inventoryRuntimeNotices(engine) };
+      verifyNoticeBaseline(inventory, baseline);
+      if (buildInventory) assert.deepEqual(inventory, buildInventory);
+      buildInventory = inventory;
+      for (const path of runtime) copyFile(join(build, path), output, path);
+      const compiled = packageFiles(join(build, manifest.compiled_directory));
+      assert.ok(compiled.length && compiled.every((path) => path.endsWith(".js") || path.endsWith(".d.ts")),
+        "Unexpected compiler output.");
+      for (const path of compiled.filter((item) => item.endsWith(".js"))) {
+        const relative = manifest.compiled_directory + "/" + path;
+        copyFile(join(build, relative), output, relative);
+      }
+      assert.ok(existsSync(join(output, manifest.entrypoint)), "Compiled entry point missing.");
+      assert.equal(sha256(readFileSync(join(output, "tests/fixtures/zmachine/fixture.z5"))), manifest.fixture_sha256);
+      copyFile(manifestPath, output, "service-package.v1.json");
+      for (const pkg of inventory.packages) {
+        for (const notice of pkg.notices) {
+          const sourcePath = relativePath(pkg.path + "/" + notice.path);
+          copyFile(join(engine, sourcePath), output, "notices/npm/" + sourcePath);
+        }
+      }
+      const inventoryFile = join(output, manifest.notice_inventory);
+      mkdirSync(dirname(inventoryFile), { recursive: true });
+      writeFileSync(inventoryFile, JSON.stringify(inventory, null, 2) + "\n");
+      const files = packageFiles(output).map((path) => {
+        const bytes = readFileSync(join(output, path));
+        return { path, size: bytes.length, sha256: sha256(bytes) };
+      });
+      writeFileSync(join(output, "package-files.json"), JSON.stringify({ format: "zirp-service-files-v1",
+        source_revision: revision, manifest_sha256: sha256(manifestBytes), files }, null, 2) + "\n");
+      verifyPackageFiles(output);
+      const paths = packageFiles(output);
+      for (const path of paths) {
+        chmodSync(join(output, path), 0o644);
+        utimesSync(join(output, path), timestamp, timestamp);
+      }
+      const destination = join(scratch, `service-${index}.tar`);
+      command("tar", ["-cf", destination, "--format=ustar", "-C", output, ...paths]);
+      assert.deepEqual(command("tar", ["-tf", destination]).split(/\r?\n/u).filter(Boolean).sort(), paths);
+      archives.push(destination);
+    }
+    const first = readFileSync(archives[0]);
+    assert.ok(first.equals(readFileSync(archives[1])), "Independent service package builds differ.");
+    const installed = join(scratch, "installed");
+    mkdirSync(installed);
+    command("tar", ["-xf", archives[0], "-C", installed]);
+    const files = verifyPackageFiles(installed);
+    assert.equal(files.source_revision, revision);
+    assert.equal(files.manifest_sha256, sha256(manifestBytes));
+    const installedEngine = join(installed, "engine");
+    npmCommand(["ci", "--offline", "--omit=dev", "--ignore-scripts", "--no-audit", "--no-fund"], installedEngine, env);
+    npmCommand(["ls", "--offline", "--omit=dev", "--all", "--json"], installedEngine, env, false);
+    assert.deepEqual({ source_revision: revision, ...inventoryRuntimeNotices(installedEngine) }, buildInventory);
+    assert.deepEqual(verifyPackageFiles(installed, { allowInstalledDependencies: true }), files);
+    const compiledRestore = await runCompiledRestore(installed, scratch, undefined, { nativeRelocation: true });
+    summary = { source_revision: revision, format: manifest.format, profile: manifest.profile,
+      node: process.version, npm: npmVersion, platform: process.platform, arch: process.arch, git: gitVersion, tar: tarVersion,
+      archive_sha256: sha256(first), archive_bytes: first.length, files: files.files.length + 1,
+      manifest_sha256: sha256(manifestBytes), lockfile_sha256: buildInventory.lockfile_sha256,
+      production_packages: buildInventory.installed_package_count, independent_archives_identical: true,
+      extracted_inventory_verified: true, offline_clean_install: "passed", compiled_restore: compiledRestore };
+  } finally {
+    rmSync(scratch, { recursive: true, force: true });
+  }
+  if (existsSync(scratch)) throw new Error("Disposable service package stage remains.");
+  summary.temporary_stage_removed = true;
+  console.log(JSON.stringify(summary, null, 2));
+}
+
+if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  main().catch((error) => { console.error(error instanceof Error ? error.message : String(error)); process.exitCode = 1; });
+}
