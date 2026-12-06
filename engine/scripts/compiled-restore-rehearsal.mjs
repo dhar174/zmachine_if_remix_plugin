@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
 import { createHash, generateKeyPairSync, randomUUID, sign } from "node:crypto";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { createServer as createHttpsServer, request as httpsRequest } from "node:https";
 import { createConnection, createServer } from "node:net";
 import { join, resolve } from "node:path";
@@ -122,6 +122,9 @@ function readSupervisionEvidence(database) {
 }
 
 export async function runCompiledRestore(stage, scratch, afterReady = () => {}, options = {}) {
+  if (options.supervisedNative === true) {
+    assert.equal(readdirSync(scratch).length, 0, "Use an empty scratch directory for the supervised rehearsal.");
+  }
   const { certificate, key, ca } = makeCertificate(scratch);
   const { publicKey, privateKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
   const jwk = { ...publicKey.export({ format: "jwk" }), kid: "local-signing-key", alg: "RS256", use: "sig" };

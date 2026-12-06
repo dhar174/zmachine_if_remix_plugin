@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { existsSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -39,11 +39,28 @@ test("compiled fixture and identity listeners close after a staged failure", asy
   });
 });
 
-test("supervised rehearsal stops if the compiled fixture cannot start that profile", async () => {
-  await withScratch(async (scratch) => {
-    assert.equal(existsSync(join(root, "engine/native-worker-image.json")), false);
-    const ready = () => assert.fail("The service started without the supervised worker image pin.");
-    await assert.rejects(runCompiledRestore(root, scratch, ready, { supervisedNative: true }),
+test("supervised rehearsal forwards the opt-in and stops when startup exits", async () => {
+  await withScratch(async (root) => {
+    const stage = join(root, "test-service");
+    const scratch = join(root, "scratch");
+    mkdirSync(scratch);
+    const entrypoint = join(stage, "engine/dist/mcp/start.js");
+    mkdirSync(dirname(entrypoint), { recursive: true });
+    writeFileSync(entrypoint, "process.exit(78);\n", { flag: "wx" });
+    const ready = () => assert.fail("The staged service exited before readiness.");
+    await assert.rejects(runCompiledRestore(stage, scratch, ready, { supervisedNative: true }),
       /Compiled fixture exited before readiness/u);
+    const config = JSON.parse(readFileSync(join(scratch, "compiled-fixture.json"), "utf8"));
+    assert.equal(config.native_worker_supervision, "docker-linux-v1");
+  });
+});
+
+test("supervised rehearsal preserves a populated scratch directory", async () => {
+  await withScratch(async (scratch) => {
+    const config = join(scratch, "compiled-fixture.json");
+    writeFileSync(config, "existing test data", { flag: "wx" });
+    await assert.rejects(runCompiledRestore(root, scratch, undefined, { supervisedNative: true }),
+      /Use an empty scratch directory/u);
+    assert.equal(readFileSync(config, "utf8"), "existing test data");
   });
 });
