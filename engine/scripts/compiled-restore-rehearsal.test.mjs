@@ -28,6 +28,7 @@ test("compiled fixture uses separate browser approval and restores a character p
     assert.equal(result.character_replay, "passed");
     assert.equal(result.stale_head_denied, true);
     assert.equal(Object.hasOwn(result, "native_relocation"), false);
+    assert.equal(Object.hasOwn(result, "supervision"), false);
   });
 });
 
@@ -35,5 +36,14 @@ test("compiled fixture and identity listeners close after a staged failure", asy
   await withScratch(async (scratch) => {
     await assert.rejects(runCompiledRestore(root, scratch, () => { throw new Error("intentional-startup-failure"); }),
       /intentional-startup-failure/u);
+  });
+});
+
+test("supervised rehearsal stops if the compiled fixture cannot start that profile", async () => {
+  await withScratch(async (scratch) => {
+    assert.equal(existsSync(join(root, "engine/native-worker-image.json")), false);
+    const ready = () => assert.fail("The service started without the supervised worker image pin.");
+    await assert.rejects(runCompiledRestore(root, scratch, ready, { supervisedNative: true }),
+      /Compiled fixture exited before readiness/u);
   });
 });

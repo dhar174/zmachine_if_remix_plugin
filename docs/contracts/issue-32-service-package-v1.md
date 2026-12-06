@@ -31,6 +31,22 @@ Record the checker's own full Git revision or working diff separately from the p
 
 After acceptance of the composed hardened revision, repeat the check with that full commit, independently review the artifact and its notices, and retain a separately approved archive digest. A source-commit change produces a separate package observation even if the runtime code is unchanged. The [operator runbook](issue-32-operator-runbook.md) and [release readiness report](../evidence/release-readiness.md) cover the other checks and approvals needed before any real host trial or release.
 
+## Exercise the supervised service package
+
+On a disposable Linux amd64 Node 24.23.0 coordinator, check the exact service archive digest, its extracted inventory, and the offline-installed dependency identities first. Stage the reviewed worker image pin as `engine/native-worker-image.json` in that extracted service copy. Use a worker image whose compiled adapter and Node/V8 identities match the service. The trusted coordinator uses the local Docker socket, and the launch configuration confines its workers. Keep the stage, certificate files, and SQLite databases disposable.
+
+With absolute paths for the staged service and an empty disposable scratch directory, run the compiled HTTP rehearsal from the checkout that owns the checker. It uses a synthetic identity and exercises exact browser approval, native relocation, combined restore, character replay, and stale-head denial.
+
+```sh
+node --input-type=module -e '
+  import { runCompiledRestore } from "./engine/scripts/compiled-restore-rehearsal.mjs";
+  const [stage, scratch] = process.argv.slice(1);
+  console.log(JSON.stringify(await runCompiledRestore(stage, scratch, undefined, { nativeRelocation: true, supervisedNative: true })));
+' "$stage" "$scratch"
+```
+
+Record the service archive, worker image, adapter, runtime, and checker identities. A successful run must include confirmed cleanup in the supervisor journal. Compare the exact owned Docker workers before and after the run to verify absence, then remove the disposable stage. This rehearsal covers the packaged synthetic HTTP path. Release capacity, fault handling, and actual ChatGPT clients have their own checks.
+
 ## Re-run the confined Linux rehearsal
 
 Run from the checker checkout at `8bfc6b65c88090dcc348cc22236cbeeb8e0c365b` with Docker Engine and its local Alpine Node image. Supply `$archive` as the absolute path to the retained licensed service archive and `$cacheSeed` as an absolute path to a directory containing only the five verified public `.tgz` files. The service archive SHA-256 is checked below.

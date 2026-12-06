@@ -10,6 +10,7 @@ import { DatabaseSync } from "node:sqlite";
 const version = "1.0.0";
 const subject = "local-fixture-owner";
 const client = "local-fixture-browser";
+const supervisorProfile = "docker-linux-v1";
 const expectedStory = "96c80b804d4400ed1cf4f9e383727c4d7a0f2925e1eac4e6bbe15bd455190c2b";
 
 function opensslPath() {
@@ -107,6 +108,19 @@ function publishedImage(database) {
   }
 }
 
+function readSupervisionEvidence(database) {
+  const journal = new DatabaseSync(database + ".native-workers", { readOnly: true });
+  try {
+    const { total, reaped } = journal.prepare("SELECT COUNT(*) AS total, " +
+      "COUNT(*) FILTER (WHERE state = 'reaped' AND confirmed = 1) AS reaped FROM launches").get();
+    assert.ok(total > 0, "Supervised rehearsal must launch a native worker.");
+    assert.equal(reaped, total, "Every supervised launch must have a confirmed cleanup record.");
+    return { profile: supervisorProfile, completed_worker_launches: total };
+  } finally {
+    journal.close();
+  }
+}
+
 export async function runCompiledRestore(stage, scratch, afterReady = () => {}, options = {}) {
   const { certificate, key, ca } = makeCertificate(scratch);
   const { publicKey, privateKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
@@ -183,6 +197,7 @@ export async function runCompiledRestore(stage, scratch, afterReady = () => {}, 
     const configPath = join(scratch, "compiled-fixture.json");
     writeFileSync(configPath, JSON.stringify({
       listen_port: servicePort, database_file: database, profile: "native-z5",
+      ...(options.supervisedNative === true ? { native_worker_supervision: supervisorProfile } : {}),
       auth: { issuer, audience, public_origin: origin, authorization_endpoint: issuer + "authorize",
         token_endpoint: issuer + "token", browser_client_id: client, subjects: [subject], jwks: { keys: [jwk] } },
     }));
@@ -445,9 +460,11 @@ export async function runCompiledRestore(stage, scratch, afterReady = () => {}, 
     assert.deepEqual(replayed.receipt.native_output, choice.receipt.native_output);
     assert.deepEqual(publishedImage(database).native, chosenImage.native);
     if (stderr.trim()) throw new Error("Compiled fixture wrote to stderr.");
+    const supervision = options.supervisedNative === true ? readSupervisionEvidence(database) : undefined;
     return { story_sha256: expectedStory, adapter_build: savedImage.checkpoint.adapter_build,
       save_and_restore: "passed", browser_approval: "passed", character_replay: "passed", stale_head_denied: true,
-      ...(options.nativeRelocation ? { native_relocation: "passed" } : {}) };
+      ...(options.nativeRelocation ? { native_relocation: "passed" } : {}),
+      ...(supervision ? { supervision } : {}) };
   } finally {
     const cleanupFailures = [];
     if (child && childClosed) {
