@@ -4756,6 +4756,30 @@
           ]
         },
         {
+          "evidence_id": "A39-issue32-integrated-mit-scope-package-node26",
+          "layer": "native_adapter",
+          "disposition": "partial",
+          "tested_revision": "d81ed13799c58643c1eb74b68b65cabd46380099",
+          "fixture_sha256": "96c80b804d4400ed1cf4f9e383727c4d7a0f2925e1eac4e6bbe15bd455190c2b",
+          "policy_sha256": null,
+          "runtime_revision": null,
+          "adapter_revision": "dcd0848a105798679f43c542a8402ea4df28cd1b7ced4aea843f2251430b4e49",
+          "model": null,
+          "skill_release": null,
+          "artifact_revision": null,
+          "artifact": "docs/evidence/acceptance-report.md#component-and-earlier-host-intake",
+          "source_artifact": "https://github.com/dhar174/zmachine_if_remix_plugin/blob/7bbd658ba22a62c7419beceeb6123ddb9479b9c7/docs/evidence/release-readiness.md#rebuild-with-the-confirmed-mit-scope",
+          "source_artifact_revision": "7bbd658ba22a62c7419beceeb6123ddb9479b9c7",
+          "procedure": "Build the exact MIT-scope service twice on Windows Node 26.0.0, compare it with the retained Node 24 archive, install offline, and exercise the compiled loopback service.",
+          "execution_ids": [
+            "issue32-integrated-mit-scope-package-node26"
+          ],
+          "result": "Both service archives matched the Node 24 archive. The clean install and compiled browser approval, relocation, combined restore, character replay, and stale-head denial checks passed.",
+          "limitations": [
+            "Synthetic authentication and same-runtime saves. The run did not exercise a companion plugin installation or an actual ChatGPT client."
+          ]
+        },
+        {
           "evidence_id": "A39-issue32-integrated-g6-package",
           "layer": "native_adapter",
           "disposition": "partial",
@@ -6378,6 +6402,35 @@
       "stale_head_denied": true,
       "temporary_stage_removed": true,
       "source_report": "https://github.com/dhar174/zmachine_if_remix_plugin/blob/97d12c27a27ac691ea5f97f06b55f50e26228edd/docs/evidence/release-readiness.md#rebuild-with-the-confirmed-mit-scope"
+    },
+    {
+      "id": "issue32-integrated-mit-scope-package-node26",
+      "disposition": "passed",
+      "tested_revision": "d81ed13799c58643c1eb74b68b65cabd46380099",
+      "fixture_sha256": "96c80b804d4400ed1cf4f9e383727c4d7a0f2925e1eac4e6bbe15bd455190c2b",
+      "policy_sha256": null,
+      "runtime_revision": null,
+      "adapter_revision": "dcd0848a105798679f43c542a8402ea4df28cd1b7ced4aea843f2251430b4e49",
+      "model": null,
+      "skill_release": null,
+      "artifact_revision": "7bbd658ba22a62c7419beceeb6123ddb9479b9c7",
+      "observed_on": "2026-12-06",
+      "environment": {
+        "platform": "win32",
+        "arch": "x64",
+        "node": "26.0.0",
+        "npm": "11.12.1"
+      },
+      "service_archive_sha256": "29d70e7d1d0de85c15efa966e035e304f46ad7c317be676d68c86a4837da263e",
+      "service_archive_bytes": 1029632,
+      "service_archive_files": 83,
+      "service_independent_archives_identical": true,
+      "matches_retained_node24_archive": true,
+      "production_dependencies": 4,
+      "offline_install_relocation_restore_and_character_replay": "passed",
+      "stale_head_denied": true,
+      "temporary_stage_removed": true,
+      "source_report": "https://github.com/dhar174/zmachine_if_remix_plugin/blob/7bbd658ba22a62c7419beceeb6123ddb9479b9c7/docs/evidence/release-readiness.md#rebuild-with-the-confirmed-mit-scope"
     },
     {
       "id": "issue101-integrated-worker-result-binding",
