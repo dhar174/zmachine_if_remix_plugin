@@ -14,6 +14,7 @@ on:
       - experiments/vm-io/**
       - tests/fixtures/zmachine/**
       - validation/assemble-native-worker-image.py
+      - validation/verify-native-worker-pin*.mjs
 
 permissions:
   contents: read
@@ -30,6 +31,7 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version-file: engine/.node-version
+      - run: node --test validation/verify-native-worker-pin.test.mjs
       - run: npm install --global npm@11.12.1
       - working-directory: engine
         run: npm ci --ignore-scripts --no-audit --no-fund
