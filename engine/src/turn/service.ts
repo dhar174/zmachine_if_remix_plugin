@@ -1107,7 +1107,7 @@ readonly fixtureProfile: FixtureProfile;
     const { image, stage, plan, claim } = work;
     const id = requestKey(envelope);
     const expired = () => abort.signal.aborted || budget.remaining() <= 0;
-    const timeout = setTimeout(() => abort.abort(), budget.remaining());
+    const timeout = setTimeout(() => abort.abort(new DOMException("The native turn deadline elapsed.", "TimeoutError")), budget.remaining());
     const interrupted = new Promise<ReturnType<typeof timedOut>>((resolve) => {
       if (abort.signal.aborted) resolve(timedOut());
       else abort.signal.addEventListener("abort", () => resolve(timedOut()), { once: true });
@@ -1119,12 +1119,14 @@ readonly fixtureProfile: FixtureProfile;
       if (!valid.ok) return valid;
       const operation = plan.operations[0]?.operation;
       const crossing = operation && isBridgeAction(operation) ? operation : undefined;
+      const executionClaim = { identity: { owner_id: envelope.owner_id, session_id: envelope.session_id, branch_id: envelope.branch_id,
+        generation_id: envelope.generation_id, request_id: envelope.request_id }, claim, candidate_id: stage.handle.candidate_id };
       const isolated = async () => {
         if (!crossing) return plan.world_mode ? executeWorld(image, plan, budget) :
-          this.executor.execute(structuredClone(image), structuredClone(plan), limits, abort.signal);
+          this.executor.execute(structuredClone(image), structuredClone(plan), limits, abort.signal, executionClaim);
         const candidate = executeBridge(image, plan, stage.proposal);
         if (!candidate.ok || crossing.kind !== "bridge.return") return candidate;
-        const recreated = await this.executor.recreateNative?.(structuredClone(image), abort.signal);
+        const recreated = await this.executor.recreateNative?.(structuredClone(image), abort.signal, undefined, executionClaim);
         return recreated?.ok ? candidate : recreated ??
           failure("CAPABILITY_MISSING", "The paused native checkpoint cannot be recreated.");
       };

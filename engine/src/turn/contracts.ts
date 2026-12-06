@@ -2,6 +2,7 @@ import { z } from "zod";
 import { CandidateHandle, CombinedCheckpoint, HeadExpectation, TurnReceipt } from "../contracts.ts";
 import type { World } from "../world/model.ts";
 import type { Json } from "../contracts.ts";
+import type { RequestIdentity } from "../contracts.ts";
 import type { EffectPlan, EffectRef, ResolverProposal, ResolverSnapshot } from "../policy/resolver-contracts.ts";
 import { ResolverProposal as ProposalSchema, ResolverSnapshot as SnapshotSchema } from "../policy/resolver-contracts.ts";
 import { CompilationInput, CompilationProposal } from "../policy/directive-contracts.ts";
@@ -39,6 +40,7 @@ export const DurableReceipt = z.strictObject({
 export type DurableReceipt = z.infer<typeof DurableReceipt>;
 
 export type Access = Pick<z.infer<typeof HeadExpectation>, "owner_id" | "session_id" | "branch_id">;
+export type ExecutionClaim = { identity: RequestIdentity; claim: string; candidate_id: string };
 
 import { limits } from "./limits.ts";
 export { limits };
@@ -60,13 +62,13 @@ export type Execution = {
 /** Runtime-neutral, bounded execution against a private, re-created input image. */
 export interface TurnExecutor {
   project(image: TurnImage, proposal: ResolverProposal): Result<ResolverSnapshot["native"]>;
-  execute(image: TurnImage, plan: EffectPlan, budget: typeof limits, signal: AbortSignal): Promise<Result<Execution>>;
+  execute(image: TurnImage, plan: EffectPlan, budget: typeof limits, signal: AbortSignal, claim?: ExecutionClaim): Promise<Result<Execution>>;
   verifyNative(before: TurnImage, after: Execution, plan: EffectPlan): Result<void>;
   /** Verify persisted version, identity and state consistency without running a turn.
    * Executors with isolated workers verify actual recreation before returning executable images. */
   verifyRestore(image: TurnImage): Result<void>;
   /** Recreate a persisted native image in isolation without executing input. */
-  recreateNative?(image: TurnImage, signal: AbortSignal, uploadedStory?: Buffer): Promise<Result<void>>;
+  recreateNative?(image: TurnImage, signal: AbortSignal, uploadedStory?: Buffer, claim?: ExecutionClaim): Promise<Result<void>>;
 }
 
 export const ok = <T>(value: T): Result<T> => ({ ok: true, value });
