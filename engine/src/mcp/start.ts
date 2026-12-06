@@ -5,7 +5,7 @@ import { createFixtureExecutor } from "../fixture/synthetic-world.ts";
 import { TurnService } from "../turn/service.ts";
 import { authConfig, createFixtureAuth } from "./auth.ts";
 import { fixtureServer } from "./server.ts";
-import { createNativeFixtureExecutor } from "../native/executor.ts";
+import { createNativeFixtureExecutor, enableNativeWorkerSupervision } from "../native/executor.ts";
 import { createDemoTrace } from "./demo-trace.ts";
 
 const configSchema = z.strictObject({
@@ -14,6 +14,7 @@ const configSchema = z.strictObject({
   demo_trace_file: z.string().min(1).optional(),
   private_story_files: z.boolean().default(false),
   heidi_trial: z.boolean().default(false),
+  native_worker_supervision: z.literal("docker-linux-v1").optional(),
   transfer_key_env: z.string().regex(/^[A-Z][A-Z0-9_]*$/u).optional(),
   profile: z.enum(["synthetic", "synthetic-rules", "native-z5"]).default("synthetic"),
 });
@@ -33,6 +34,9 @@ if (!configPath || process.argv.length !== 3) {
     if (config.heidi_trial && !config.private_story_files) {
       throw new Error("The Heidi trial requires private story transfers.");
     }
+    if (config.native_worker_supervision && (config.profile !== "native-z5" || config.heidi_trial)) {
+      throw new Error("The supervised profile requires the seeded native fixture.");
+    }
     if (config.demo_trace_file && (!config.private_story_files || config.heidi_trial)) {
       throw new Error("Demo trace capture requires the seeded private fixture profile.");
     }
@@ -44,6 +48,7 @@ if (!configPath || process.argv.length !== 3) {
     if (config.private_story_files && (!key || !/^[0-9a-f]{64}$/u.test(key))) {
       throw new Error("Private transfers need a configured 32-byte hexadecimal key.");
     }
+    if (config.native_worker_supervision) await enableNativeWorkerSupervision(config.database_file + ".native-workers");
     const auth = createFixtureAuth(config.auth);
     const executor = config.profile === "native-z5" ? createNativeFixtureExecutor() : createFixtureExecutor();
     const service = new TurnService(config.database_file, executor, undefined, undefined, config.profile,

@@ -102,12 +102,17 @@ export const priorWorkerTransportAdapter = extname(fileURLToPath(import.meta.url
   ? "2f317751bc0e19a4d58cf53ec0e9d1564d273282ce7368341e210d85028c7724"
   : "dcd0848a105798679f43c542a8402ea4df28cd1b7ced4aea843f2251430b4e49";
 
+// Exact #30 identities immediately before the opt-in supervisor integration.
+export const priorSupervisorAdapter = extname(fileURLToPath(import.meta.url)) === ".ts"
+  ? "8ada59b6acbd6e651bdd66033a87c16de4354cef857f6e27edd277dcaa67899e"
+  : "3eecd3dd599d876968539a139def6fa6ff2e4e132fbdc564671ff0a75f3f4a5c";
+
 export function nativeIdentity(story = nativeStory) {
   return { ...(localIdentity ??= buildIdentity()), story_sha256: story };
 }
 
 export function matchesCurrentNativeAdapter(adapter: string) {
-  return adapter === nativeIdentity().adapter_build || adapter === priorWorkerTransportAdapter;
+  return adapter === nativeIdentity().adapter_build || adapter === priorWorkerTransportAdapter || adapter === priorSupervisorAdapter;
 }
 
 const identityFor = (story: string) => story === nativeStory ? expected : {

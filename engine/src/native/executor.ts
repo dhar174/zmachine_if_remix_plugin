@@ -1,4 +1,4 @@
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { spawn } from "node:child_process";
 import { extname } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -9,8 +9,9 @@ import { ResolverSnapshot } from "../policy/resolver-contracts.ts";
 import type { Result } from "../ports.ts";
 import { TurnImage, failure, limits, ok } from "../turn/contracts.ts";
 import type { Access, TurnExecutor } from "../turn/contracts.ts";
-import { heidiStory, isNativeStory, nativeIdentity, nativePayload, nativeStory, priorFixtureAdapter, priorInspectionAdapter, priorRelocationAdapter, priorWorkerTransportAdapter, startupRecord, validateCheckpoint } from "./checkpoint.ts";
+import { heidiStory, isNativeStory, nativeIdentity, nativePayload, nativeStory, priorFixtureAdapter, priorInspectionAdapter, priorRelocationAdapter, priorSupervisorAdapter, priorWorkerTransportAdapter, startupRecord, validateCheckpoint } from "./checkpoint.ts";
 import type { NativeInput } from "./checkpoint.ts";
+import type { DockerWorkerSupervisor } from "./supervisor-docker.ts";
 import type { NativeRelocation } from "./relocation-contract.ts";
 import { nativeInventoryConsistent, observeRelocation, projectRelocation, relocationCoverage } from "./relocation.ts";
 import { coveredInput, nativeEntities, nativeProjection, nativeView, observeNative } from "./profiles.ts";
@@ -34,10 +35,34 @@ const workerReadPaths = ["../", "../../node_modules", "../../package.json",
 export const nativeWorkerOptions = Object.freeze(["--max-old-space-size=128", "--permission",
   ...workerReadPaths.map((path) => "--allow-fs-read=" + fileURLToPath(new URL(path, import.meta.url)))]);
 const workerDiagnosticBytes = 16_384;
+let supervisor: DockerWorkerSupervisor | undefined;
+let supervisionSelected = false;
 
-function worker(request: Request, signal: AbortSignal, story?: Buffer): Promise<Result<Response>> {
+/** Select once before opening the listener. Failure never falls back to direct children. */
+export async function enableNativeWorkerSupervision(journalPath: string): Promise<void> {
+  if (supervisionSelected) throw new Error("Native worker supervision is already selected.");
+  supervisionSelected = true;
+  const { DockerWorkerSupervisor } = await import("./supervisor-docker.ts");
+  supervisor = await DockerWorkerSupervisor.start(journalPath);
+}
+
+function worker(request: Request, signal: AbortSignal, claimDigest: string, story?: Buffer): Promise<Result<Response>> {
   const input = JSON.stringify({ request, story: story?.toString("base64") });
   if (signal.aborted || Buffer.byteLength(input) > limits.checkpoint_bytes) return Promise.resolve(aborted());
+  const parse = (bytes: Buffer): Result<Response> => {
+    try {
+      const parsed = response.parse(JSON.parse(bytes.toString("utf8")) as unknown);
+      return canonicalDigest(parsed.identity) === canonicalDigest(nativeIdentity(storyDigest(story))) ? ok(parsed) : unsupported();
+    } catch { return invalid(); }
+  };
+  if (supervisionSelected) {
+    if (!supervisor) return Promise.resolve(aborted());
+    return supervisor.execute(Buffer.from(input), claimDigest, signal).then((result) => {
+      if (signal.aborted || result.kind !== "complete") return aborted();
+      if (result.code !== 0 || result.diagnostics.length) return unsupported();
+      return parse(result.output);
+    }).catch(() => aborted());
+  }
   const script = new URL("worker" + extname(fileURLToPath(import.meta.url)), import.meta.url);
   return new Promise((resolve) => {
     const child = spawn(process.execPath, [...nativeWorkerOptions, fileURLToPath(script)], {
@@ -72,19 +97,17 @@ function worker(request: Request, signal: AbortSignal, story?: Buffer): Promise<
         return;
       }
       if (failed || code !== 0) { resolve(unsupported()); return; }
-      try {
-        const parsed = response.parse(JSON.parse(Buffer.concat(chunks).toString("utf8")) as unknown);
-        resolve(canonicalDigest(parsed.identity) === canonicalDigest(nativeIdentity(storyDigest(story))) ? ok(parsed) : unsupported());
-      } catch { resolve(invalid()); }
+      resolve(parse(Buffer.concat(chunks)));
     });
     child.stdin.end(input);
   });
 }
 
-async function verified(request: Request, signal: AbortSignal, story?: Buffer): Promise<Result<Response>> {
-  const staged = await worker(request, signal, story);
+async function verified(request: Request, signal: AbortSignal, scope: string, story?: Buffer): Promise<Result<Response>> {
+  const staged = await worker(request, signal, canonicalDigest({ scope, stage: request.kind }), story);
   if (!staged.ok) return staged;
-  const recovered = await worker({ kind: "verify", checkpoint: staged.value.checkpoint }, signal, story);
+  const recovered = await worker({ kind: "verify", checkpoint: staged.value.checkpoint }, signal,
+    canonicalDigest({ scope, stage: "verify" }), story);
   if (!recovered.ok) return recovered;
   if (staged.value.fingerprint !== recovered.value.fingerprint ||
       recovered.value.undo_depth > staged.value.undo_depth ||
@@ -93,7 +116,8 @@ async function verified(request: Request, signal: AbortSignal, story?: Buffer): 
 }
 
 export async function openNativeFixture(owner: Access["owner_id"], story?: Buffer): Promise<Result<TurnImage>> {
-  const staged = await verified({ kind: "bootstrap" }, AbortSignal.timeout(limits.turn_ms), story);
+  const scope = canonicalDigest({ owner, operation: "bootstrap", nonce: randomUUID() });
+  const staged = await verified({ kind: "bootstrap" }, AbortSignal.timeout(limits.turn_ms), scope, story);
   if (!staged.ok) return staged;
   const opening = staged.value.opening;
   if (!opening) return invalid();
@@ -131,7 +155,7 @@ const inputOf = (operation: Parameters<TurnExecutor["project"]>[1]["operations"]
 function checkpointIdentity({ story_sha256, adapter_build }: TurnImage["checkpoint"]) {
   const current = nativeIdentity(story_sha256);
   const compatible = adapter_build === priorRelocationAdapter || adapter_build === priorInspectionAdapter ||
-    adapter_build === priorWorkerTransportAdapter ||
+    adapter_build === priorWorkerTransportAdapter || adapter_build === priorSupervisorAdapter ||
     story_sha256 === nativeStory && adapter_build === priorFixtureAdapter;
   return compatible ? { ...current, adapter_build } : current;
 }
@@ -161,7 +185,7 @@ export function createNativeFixtureExecutor(storyFor: (scope: Access) => Buffer 
           preconditions: [], suppressed_surfaces: [] }],
       }));
     },
-    async execute(image, plan, budget, signal) {
+    async execute(image, plan, budget, signal, claim) {
       const story = image.checkpoint.story_sha256;
       if (!isNativeStory(story)) return synthetic.execute(image, plan, budget, signal);
       const operation = plan.operations[0]?.operation;
@@ -169,7 +193,9 @@ export function createNativeFixtureExecutor(storyFor: (scope: Access) => Buffer 
         const scope = relocationCoverage(image, operation);
         if (!scope.ok) return scope;
         const payload = nativePayload.parse(image.native);
-        const result = await verified({ kind: "relocate", checkpoint: payload.checkpoint, operation }, signal, storyFor(image.snapshot.head));
+        if (supervisionSelected && !claim) return aborted();
+        const launchScope = canonicalDigest({ head: image.snapshot.head, claim: claim ?? null, nonce: randomUUID() });
+        const result = await verified({ kind: "relocate", checkpoint: payload.checkpoint, operation }, signal, launchScope, storyFor(image.snapshot.head));
         if (!result.ok) return result;
         const observed = observeRelocation(payload.checkpoint, result.value.checkpoint, operation);
         if (!observed.ok) return observed;
@@ -187,7 +213,9 @@ export function createNativeFixtureExecutor(storyFor: (scope: Access) => Buffer 
       const input = inputOf(plan.operations[0]?.operation);
       if (!input || plan.operations.length !== 1) return unsupported();
       const payload = nativePayload.parse(image.native);
-      const result = await verified({ kind: "execute", checkpoint: payload.checkpoint, input }, signal, storyFor(image.snapshot.head));
+      if (supervisionSelected && !claim) return aborted();
+      const scope = canonicalDigest({ head: image.snapshot.head, claim: claim ?? null, nonce: randomUUID() });
+      const result = await verified({ kind: "execute", checkpoint: payload.checkpoint, input }, signal, scope, storyFor(image.snapshot.head));
       if (!result.ok) return result;
       const after = nativeView(story, result.value.checkpoint);
       const observed = observeNative(story, payload.checkpoint, result.value.checkpoint, input);
@@ -222,10 +250,11 @@ export function createNativeFixtureExecutor(storyFor: (scope: Access) => Buffer 
         canonicalDigest(execution.pending) === canonicalDigest(after.pending) &&
         canonicalDigest(old.opening) === canonicalDigest(next.opening) && execution.facts.length === 0 ? ok(undefined) : invalid();
     },
-    async recreateNative(image, signal, uploadedStory) {
+    async recreateNative(image, signal, uploadedStory, claim) {
       const payload = nativePayload.safeParse(image.native);
       if (!payload.success || !isNativeStory(image.checkpoint.story_sha256)) return invalid();
-      const recovered = await worker({ kind: "verify", checkpoint: payload.data.checkpoint }, signal, uploadedStory ?? storyFor(image.snapshot.head));
+      const scope = canonicalDigest({ head: image.snapshot.head, operation: "recreate", claim: claim ?? null, nonce: randomUUID() });
+      const recovered = await worker({ kind: "verify", checkpoint: payload.data.checkpoint }, signal, scope, uploadedStory ?? storyFor(image.snapshot.head));
       if (!recovered.ok) return recovered;
       return canonicalDigest(recovered.value.checkpoint) === canonicalDigest(payload.data.checkpoint)
         ? ok(undefined) : invalid();
