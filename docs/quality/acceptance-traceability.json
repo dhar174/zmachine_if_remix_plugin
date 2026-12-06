@@ -3337,8 +3337,8 @@
           "skill_release": null,
           "artifact_revision": null,
           "artifact": "docs/evidence/acceptance-report.md#component-and-earlier-host-intake",
-          "source_artifact": "https://github.com/dhar174/zmachine_if_remix_plugin/blob/cd5f43e2d013373d53219a7412d2a61037dd0c7e/docs/evidence/release-readiness.md#restore-across-the-native-transport-update",
-          "source_artifact_revision": "cd5f43e2d013373d53219a7412d2a61037dd0c7e",
+          "source_artifact": "https://github.com/dhar174/zmachine_if_remix_plugin/blob/e475be1d5322b218400cba759a869c766cb04e57/docs/evidence/release-readiness.md#restore-across-the-native-transport-update",
+          "source_artifact_revision": "e475be1d5322b218400cba759a869c766cb04e57",
           "procedure": "Create a character-prompt save on the earlier compiled MIT service, open a backup with the updated service, restore, and compare continuation with the earlier control and rollback copy.",
           "execution_ids": ["issue32-native-transport-package-upgrade"],
           "result": "The new coordinator restored a fresh generation and preserved the prior adapter identity, native checkpoint, clocks, policy and world. Character continuation matched the prior and rollback controls.",
@@ -4788,8 +4788,8 @@
           "skill_release": null,
           "artifact_revision": null,
           "artifact": "docs/evidence/acceptance-report.md#component-and-earlier-host-intake",
-          "source_artifact": "https://github.com/dhar174/zmachine_if_remix_plugin/blob/cd5f43e2d013373d53219a7412d2a61037dd0c7e/docs/evidence/release-readiness.md#restore-across-the-native-transport-update",
-          "source_artifact_revision": "cd5f43e2d013373d53219a7412d2a61037dd0c7e",
+          "source_artifact": "https://github.com/dhar174/zmachine_if_remix_plugin/blob/e475be1d5322b218400cba759a869c766cb04e57/docs/evidence/release-readiness.md#restore-across-the-native-transport-update",
+          "source_artifact_revision": "e475be1d5322b218400cba759a869c766cb04e57",
           "procedure": "Build the updated service archive twice, verify its extracted path set and inventory, install the locked production dependencies offline, and run the compiled loopback checks.",
           "execution_ids": ["issue32-native-transport-package-upgrade"],
           "result": "Both archives matched. The clean install passed browser approval, native relocation, combined restore, character replay, and stale-head denial. The package stage was removed.",
@@ -6477,7 +6477,7 @@
       "adapter_revision": "3eecd3dd599d876968539a139def6fa6ff2e4e132fbdc564671ff0a75f3f4a5c",
       "model": null,
       "skill_release": null,
-      "artifact_revision": "cd5f43e2d013373d53219a7412d2a61037dd0c7e",
+      "artifact_revision": "e475be1d5322b218400cba759a869c766cb04e57",
       "observed_on": "2026-12-06",
       "environment": {
         "platform": "win32",
@@ -6496,7 +6496,7 @@
       "prior_adapter_identity_preserved": true,
       "rollback_and_backup_integrity_verified": true,
       "temporary_stages_removed": true,
-      "source_report": "https://github.com/dhar174/zmachine_if_remix_plugin/blob/cd5f43e2d013373d53219a7412d2a61037dd0c7e/docs/evidence/release-readiness.md#restore-across-the-native-transport-update"
+      "source_report": "https://github.com/dhar174/zmachine_if_remix_plugin/blob/e475be1d5322b218400cba759a869c766cb04e57/docs/evidence/release-readiness.md#restore-across-the-native-transport-update"
     },
     {
       "id": "issue30-native-history-identity",
@@ -6508,7 +6508,7 @@
       "adapter_revision": "8ada59b6acbd6e651bdd66033a87c16de4354cef857f6e27edd277dcaa67899e",
       "model": null,
       "skill_release": null,
-      "artifact_revision": "f61c8e6e6bef6b3e19468cb4b232abba3468b0e6",
+      "artifact_revision": null,
       "observed_on": "2026-12-06",
       "environment": {
         "platform": "win32",
@@ -6518,7 +6518,11 @@
       "ordinary_identity_change_denied": true,
       "receiptless_identity_change_denied": true,
       "same_identity_prior_bridge_and_relocation_imports_passed": true,
-      "source_report": "https://github.com/dhar174/zmachine_if_remix_plugin/blob/f61c8e6e6bef6b3e19468cb4b232abba3468b0e6/docs/security/threat-model.md#native-worker-filesystem-permission-control"
+      "observation_report": "docs/evidence/acceptance-report.md#separated-worker-release-gaps",
+      "source_tests": [
+        "https://github.com/dhar174/zmachine_if_remix_plugin/blob/f61c8e6e6bef6b3e19468cb4b232abba3468b0e6/engine/tests/fixture-mcp.test.ts",
+        "https://github.com/dhar174/zmachine_if_remix_plugin/blob/f61c8e6e6bef6b3e19468cb4b232abba3468b0e6/engine/tests/native-relocation.test.ts"
+      ]
     },
     {
       "id": "issue32-integrated-mit-scope-package-node26",
