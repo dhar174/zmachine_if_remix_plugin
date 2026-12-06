@@ -33,7 +33,9 @@ After acceptance of the composed hardened revision, repeat the check with that f
 
 ## Exercise the supervised service package
 
-On a disposable Linux amd64 Node 24.23.0 coordinator, check the exact service archive digest, its extracted inventory, and the offline-installed dependency identities first. Stage the reviewed worker image pin as `engine/native-worker-image.json` in that extracted service copy. Use a worker image whose compiled adapter and Node/V8 identities match the service. The trusted coordinator uses the local Docker socket, and the launch configuration confines its workers. Keep the stage, certificate files, and SQLite databases disposable.
+This procedure requires a separately reviewed service archive whose startup configuration accepts `native_worker_supervision: "docker-linux-v1"`, as in the [recorded local #101 composition](../evidence/release-readiness.md#rehearsal-after-the-admission-fix). A #30 and #32 composition built before #101 integration uses the direct profile. Its strict startup configuration rejects the supervisor field supplied by this helper. Use the default compiled rehearsal for that archive.
+
+On a disposable Linux amd64 Node 24.23.0 coordinator, check the exact service archive digest, its extracted inventory, and the offline-installed dependency identities first. Stage the reviewed worker image pin as `engine/native-worker-image.json` in that extracted service copy. Build and pin the worker from the same supervisor revision as its coordinator so the worker protocol, compiled adapter, and Node/V8 identities agree. The trusted coordinator uses the local Docker socket, and the launch configuration confines its workers. Keep the stage, certificate files, and SQLite databases disposable.
 
 With absolute paths for the staged service and an empty disposable scratch directory, run the compiled HTTP rehearsal from the checkout that owns the checker. It uses a synthetic identity and exercises exact browser approval, native relocation, combined restore, character replay, and stale-head denial.
 

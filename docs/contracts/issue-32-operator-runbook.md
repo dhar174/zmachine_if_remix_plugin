@@ -101,6 +101,7 @@ The driver checks the archive digest before extracting it, installs dependencies
 | `ABORTED` reports `retry: none` and says the candidate was cancelled | Refresh the session head and prepare a fresh request if the player still wants the action. |
 | Restore returns `VALIDATION_FAILED` or `CAPABILITY_MISSING` | Preserve the store and recorded metadata. Check story, runtime, adapter, checkpoint format, pending input, and saved history compatibility. |
 | MCP returns `QUERY_NOT_SUPPORTED` or `REQUEST_LIMIT` | Use `/mcp` without query parameters and respect the service request bound. |
+| The hardened service returns HTTP `429` with `RATE_LIMIT` | Wait the number of seconds in `Retry-After` before retrying. The browser and MCP channels have separate process-wide budgets. |
 | Native worker or interpreter result is unexpected | Retain the exact revision, fixture digest, request and receipt privately. Compare against the bounded fixture evidence before retrying. |
 
 ## Compiled-service combined restore
