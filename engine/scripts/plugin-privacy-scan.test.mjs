@@ -42,9 +42,12 @@ test("plugin archive v1 rejects files outside the documented package", () => {
   const scratch = realpathSync(mkdtempSync(join(parent, "zirp-plugin-layout-")));
   assert.equal(dirname(scratch), parent);
   const scripts = join(scratch, "engine", "scripts");
+  const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.toUpperCase().startsWith("GIT_")));
+  env.GIT_CONFIG_NOSYSTEM = "1";
+  env.GIT_CONFIG_GLOBAL = join(scratch, "gitconfig");
+  const child = { cwd: scratch, encoding: "utf8", env };
   const git = (...args) => {
-    const result = spawnSync("git", ["-c", "core.hooksPath=.git/hooks", ...args],
-      { cwd: scratch, encoding: "utf8" });
+    const result = spawnSync("git", ["-c", "core.hooksPath=.git/hooks", ...args], child);
     assert.ifError(result.error);
     assert.equal(result.stderr, "");
     assert.equal(result.status, 0, result.stdout);
@@ -55,18 +58,20 @@ test("plugin archive v1 rejects files outside the documented package", () => {
     mkdirSync(dirname(file), { recursive: true });
     writeFileSync(file, "Synthetic package test input.\n");
   };
-  const verify = () => spawnSync(process.execPath, [join(scripts, "verify-plugin-archive.mjs"), git("rev-parse", "HEAD")],
-    { cwd: scratch, encoding: "utf8" });
+  const verify = () => spawnSync(process.execPath, [join(scripts, "verify-plugin-archive.mjs"), git("rev-parse", "HEAD")], child);
   const commit = (subject) => {
     git("add", "--", "plugin");
     git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "-q", "--no-gpg-sign", "-m", subject);
   };
   try {
+    writeFileSync(env.GIT_CONFIG_GLOBAL, "");
     mkdirSync(scripts, { recursive: true });
     for (const name of ["verify-plugin-archive.mjs", "plugin-privacy-scan.mjs"]) {
       copyFileSync(new URL(name, import.meta.url), join(scripts, name));
     }
     git("init", "-q", "--template=", "--initial-branch=main");
+    assert.equal(realpathSync(git("rev-parse", "--show-toplevel")), scratch);
+    assert.equal(realpathSync(git("rev-parse", "--absolute-git-dir")), join(scratch, ".git"));
     git("config", "core.autocrlf", "false");
     write("plugin/plugin.json");
     write("plugin/references/fixture-mcp.v1.md");
@@ -78,7 +83,22 @@ test("plugin archive v1 rejects files outside the documented package", () => {
     assert.ifError(allowed.error);
     assert.equal(allowed.stderr, "");
     assert.equal(allowed.status, 0, allowed.stdout);
-    assert.equal(JSON.parse(allowed.stdout).archive_files.length, 6);
+    const historical = JSON.parse(allowed.stdout);
+    assert.equal(historical.archive_files.length, 6);
+    assert.equal(historical.project_license_included, false);
+
+    write("LICENSE");
+    git("add", "--", "LICENSE");
+    commit("Add the root notice");
+    const licensed = verify();
+    assert.ifError(licensed.error);
+    assert.equal(licensed.stderr, "");
+    assert.equal(licensed.status, 0, licensed.stdout);
+    const verified = JSON.parse(licensed.stdout);
+    assert.equal(verified.archive_files.length, 7);
+    assert.ok(verified.archive_files.includes("zmachine-if-remix/LICENSE"));
+    assert.equal(verified.contents_match_commit, true);
+    assert.equal(verified.project_license_included, true);
 
     write("plugin/references/notes.json");
     commit("Add an unrelated file with ordinary text");
