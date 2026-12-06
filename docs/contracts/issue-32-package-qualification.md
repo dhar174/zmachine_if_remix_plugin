@@ -55,7 +55,7 @@ The [internal service package v1](issue-32-service-package-v1.md) exercises one 
 
 | Component | Candidate contents and review |
 | --- | --- |
-| Plugin | The pinned `plugin/plugin.json`, four skill files, fixture MCP reference, and applicable project license. Run the archive and bounded privacy checks, then review the complete extracted contents. |
+| Plugin | The v1 archive checker requires the pinned `plugin/plugin.json`, four skill files, and fixture MCP reference. It includes the root MIT notice when present and rejects extra tracked plugin files. Run the archive and bounded privacy checks, then review the complete extracted contents. |
 | Service | The compiled `engine/dist`, engine manifest and lockfile, the installed production dependency closure, the applicable project license, and each applicable third-party license and notice file. Include operator and privacy instructions selected for the artifact. |
 | Native support | The pinned checkpoint codec files under `experiments/vm-checkpoint/lib`, `experiments/vm-io/glksim.js`, the ifvms adapter, and the required vendored ifvms sources and MIT license. Preserve paths required by the compiled adapter and verify runtime and adapter identities. |
 | Seeded fixture | The pinned project-authored `fixture.z5` and its documented grant and provenance. Review the Inform library terms and banner for the exact distribution and include the notices selected by that review. |

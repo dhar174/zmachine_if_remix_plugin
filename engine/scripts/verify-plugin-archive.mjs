@@ -8,6 +8,14 @@ import { scanPluginPrivacy } from "./plugin-privacy-scan.mjs";
 
 const root = fileURLToPath(new URL("../../", import.meta.url));
 const sourceRevision = process.argv[2];
+const pluginFiles = [
+  "plugin/plugin.json",
+  "plugin/references/fixture-mcp.v1.md",
+  "plugin/skills/edit-remix-world/SKILL.md",
+  "plugin/skills/inspect-remix-session/SKILL.md",
+  "plugin/skills/play-remix-story/SKILL.md",
+  "plugin/skills/start-remix-session/SKILL.md",
+];
 
 function runBytes(command, args) {
   const result = spawnSync(command, args, { cwd: root });
@@ -41,10 +49,12 @@ function verify() {
     const match = /^(100644|100755) blob [a-f0-9]{40}\t([^\r\n]+)$/u.exec(entry);
     if (!match) throw new Error("The plugin contains an unsupported tree entry.");
     const path = match[2];
-    if (path !== "LICENSE" && !path.startsWith("plugin/")) throw new Error("Unexpected plugin archive path.");
+    if (path !== "LICENSE" && !pluginFiles.includes(path)) throw new Error(`Unexpected plugin archive file: ${path}`);
     return path;
   });
-  if (!trackedPaths.some((path) => path.startsWith("plugin/"))) throw new Error("The commit has no tracked plugin files.");
+  for (const path of pluginFiles) {
+    if (!trackedPaths.includes(path)) throw new Error(`Missing plugin archive file: ${path}`);
+  }
   const includesLicense = trackedPaths.includes("LICENSE");
   const archivePaths = includesLicense ? ["LICENSE", "plugin"] : ["plugin"];
   const trackedFiles = trackedPaths.map((path) => `zmachine-if-remix/${path}`).sort();
