@@ -66,3 +66,86 @@ asserts that a replacement coordinator fences an older staged publication.
 Those fixture tests exercise different boundaries. This worker-recovery race
 does not exercise a late worker result through coordinator publication, real
 stories, deployment capacity, actual clients, or a release candidate.
+
+## Guarded direct-entry follow-up
+
+At public base `810152127fb610c436c53f0913610145935779d9`, independent review
+identified that the original driver's internal `owner` and `contender-*` modes
+could be invoked directly against a fixed, pre-existing journal. The follow-up
+driver at `91b2bed7d337cba738bacaa6621d2be83fcd3f77`, tree
+`65e1f068f5e790323b5b76e5e8421d5c20292bd9`, changes only that validation
+driver; `engine/src` remains `fe50080d923c909c3a5f1926ae89ca2d52ea85b9`.
+The earlier result above remains pinned to its original driver and image.
+
+The parent now creates a random scratch directory exclusively under `/tmp` and
+an exclusive run marker. It checks the directory's owner, `0700` mode,
+canonical path and filesystem identity, and reads the owned `0600` marker
+without following a symbolic link. Before opening a journal or starting a
+supervisor, an internal child must verify that marker, its distinct per-role
+token, the live parent's PID, start time, boot and PID namespace, and the
+expected scratch contents. It claims an owned, empty per-role marker with an
+exclusive directory creation. Unexpected state or a repeated internal owner
+is refused. The parent rechecks scratch ownership before recovery cleanup;
+the existing worker identity and confinement checks still govern removal.
+These checks scope a disposable rehearsal, rather than establish a security
+boundary against another actor controlling the same host account.
+
+The following no-Docker check passed on Windows Node 24.13.0:
+
+```powershell
+node --disable-warning=ExperimentalWarning validation/issue-101-worker-recovery-contenders-smoke.mjs --guard-check
+```
+
+It reported six rejected direct-mode attempts: each of the three internal
+modes without a parent run and with a malformed run path. The same check
+passed in an isolated Linux Node 24.23.0 container with no Docker socket. An
+initial Windows invocation omitted the warning flag and failed its test
+assertion because Node's SQLite experimental warning preceded the expected
+refusal; the corrected command above passed without starting the rehearsal.
+
+The exact guarded Linux driver SHA-256 was
+`dbd4cf6793c603c364ece18b01e2f03fc0425e4708cb781af1784b8e37004e7c`;
+it was checked on disk and inside disposable coordinator image
+`sha256:dc11fadf084d5b4e8cbc62804700635e5d85b2a3543a236fc43ff4b0f7b0712b`,
+derived from the fixed coordinator image above by adding that driver and a
+test label. The full guarded rehearsal used:
+
+```powershell
+docker run --rm --pull never --name zirp-101-guard-run-dbd4cf67 --label org.zirp.issue101=guard-run --network none --pid host --cpus 1 --memory 192m --memory-swap 192m --pids-limit 128 --read-only --cap-drop ALL --security-opt no-new-privileges --tmpfs /tmp:rw,nosuid,nodev,noexec,size=64m --mount type=bind,source=/var/run/docker.sock,target=/var/run/docker.sock --entrypoint /usr/local/bin/node sha256:dc11fadf084d5b4e8cbc62804700635e5d85b2a3543a236fc43ff4b0f7b0712b --disable-warning=ExperimentalWarning /fixture/validation/issue-101-worker-recovery-contenders-smoke.mjs
+```
+
+Before creating a worker, the Linux run also rejected an incorrect token,
+an indirect child with the wrong parent, contenders without the expected
+journal, and an owner invocation against a pre-existing synthetic sentinel
+journal; the sentinel bytes were unchanged. After startup, a repeated owner
+invocation was rejected and the journal's SHA-256 was unchanged. The two
+authorized recovery starters then repeated the owned-worker race: one won,
+the loser was refused and fenced, the worker remained present through denial,
+and normal winner recovery removed it. All three journal rows were confirmed
+reaped. Gate release through both results and worker inspection took 329 ms;
+the command exited zero in 7.17 seconds. The staging, direct-check and run
+containers were absent afterward, as were labeled workers from the matching
+fixed worker image. This follow-up does not change the evidence boundaries
+described above.
+
+The later driver `0affe215c1334a2043c1dbff64dd4e9ee94602bd`, tree
+`432ca7521a00bd0232a4765947872ef505e12251`, adds live-parent rechecks after
+the contender's start gate, before opening its journal or starting its
+supervisor, and after the winning claimant's release gate. Its SHA-256 was
+`e5422fce31b97ca7bee53806185af56a8acdded6d64a27a840c6f58c64634624`,
+verified on disk and inside the derived test coordinator image
+`sha256:46209e5b688d548a53365548ea3f07734917d58338e637be236db51d49b94c7f`.
+The Windows no-Docker and Linux no-socket direct checks again rejected six
+attempts each. The full synthetic rehearsal was rerun with that image:
+
+```powershell
+docker run --rm --pull never --name zirp-101-guard-run-e5422fce --label org.zirp.issue101=guard-run --network none --pid host --cpus 1 --memory 192m --memory-swap 192m --pids-limit 128 --read-only --cap-drop ALL --security-opt no-new-privileges --tmpfs /tmp:rw,nosuid,nodev,noexec,size=64m --mount type=bind,source=/var/run/docker.sock,target=/var/run/docker.sock --entrypoint /usr/local/bin/node sha256:46209e5b688d548a53365548ea3f07734917d58338e637be236db51d49b94c7f --disable-warning=ExperimentalWarning /fixture/validation/issue-101-worker-recovery-contenders-smoke.mjs
+```
+
+It again refused the wrong-token, wrong-parent, pre-existing-journal and
+repeated-owner cases, then completed the same one-winner, fenced-loser and
+confirmed-worker-cleanup assertions with three reaped rows. Gate release
+through follow-up inspection took 327 ms; the command exited zero in 6.64
+seconds. Its named staging, direct-check and run containers were absent, as
+were matching labeled workers. The successful run exercised a live parent;
+it did not inject parent death after either gate.
