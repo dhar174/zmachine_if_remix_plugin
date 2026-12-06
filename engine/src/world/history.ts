@@ -4,7 +4,7 @@ import { canonicalDigest, canonicalJson } from "../contracts.ts";
 import type { CanonicalValue, Json } from "../contracts.ts";
 import type { DurableReceipt, TurnImage } from "../turn/contracts.ts";
 import type { TurnBudget } from "../turn/limits.ts";
-import { nativePayload } from "../native/checkpoint.ts";
+import { isNativeStory, nativePayload } from "../native/checkpoint.ts";
 import { nativeInventoryPlanningEntities, projectRelocation, relocationDeclaredEffects, relocationEffects } from "../native/relocation.ts";
 import { previewPolicy } from "../policy/policy-resolver.ts";
 import { hasRelocationEvent, NativeRelocationEvent } from "../native/relocation-contract.ts";
@@ -165,6 +165,11 @@ function nativeRelocationAllowed(previous: TurnImage, record: DurableReceipt, ev
 
 export function persistedTransitionValid(previous: TurnImage | undefined, image: TurnImage,
   rows: readonly Json[], record: DurableReceipt | null | undefined, durableDigest?: string): boolean {
+  const prior = previous?.checkpoint;
+  const current = image.checkpoint;
+  if (prior && (isNativeStory(prior.story_sha256) || isNativeStory(current.story_sha256)) &&
+      (prior.story_sha256 !== current.story_sha256 || prior.runtime_build !== current.runtime_build ||
+        prior.adapter_build !== current.adapter_build || prior.checkpoint_format !== current.checkpoint_format)) return false;
   if (!worldTransitionValid(previous, image, rows, record?.receipt.request_id, receiptWorldTurn(record, durableDigest))) return false;
   if (!record) return !hasRelocationEvent(rows) && (!image.checkpoint.bridge || previous !== undefined && sameFrozenNative(previous, image) &&
     previous.checkpoint.clocks.overlay === image.checkpoint.clocks.overlay);

@@ -31,6 +31,7 @@ import type { Access, FaultPoint, TurnExecutor } from "../src/turn/contracts.ts"
 import { TurnService } from "../src/turn/service.ts";
 import { branchKey } from "../src/turn/sqlite-turns.ts";
 import { atPedestal, bridgeContext } from "../src/turn/extension-bridge.ts";
+import { persistedTransitionValid } from "../src/world/history.ts";
 import { remixStateRef } from "../src/world/model.ts";
 import { edit, endpoint, makeFixture, play, take } from "./turn-fixture.ts";
 
@@ -438,6 +439,16 @@ void test("#29 approved native brass-key relocation changes the original parser 
     const transferKey = Buffer.alloc(32, 42);
     const archive = decodePortable(bytes, owner, transferKey);
     assert.ok(archive);
+    const [initialEntry, firstTurn] = archive;
+    assert.ok(initialEntry && firstTurn?.receipt);
+    assert.ok(persistedTransitionValid(initialEntry.image, firstTurn.image, firstTurn.events, firstTurn.receipt));
+    const differentAdapter = structuredClone(firstTurn.image);
+    differentAdapter.checkpoint.adapter_build = priorWorkerTransportAdapter;
+    assert.equal(persistedTransitionValid(initialEntry.image, differentAdapter, firstTurn.events, firstTurn.receipt), false);
+    const receiptless = structuredClone(initialEntry.image);
+    assert.ok(persistedTransitionValid(initialEntry.image, receiptless, [], null));
+    receiptless.checkpoint.adapter_build = priorWorkerTransportAdapter;
+    assert.equal(persistedTransitionValid(initialEntry.image, receiptless, [], null), false);
     const edited = archive.at(-1);
     assert.ok(edited?.receipt);
     const untouchedArchive = structuredClone(archive);
