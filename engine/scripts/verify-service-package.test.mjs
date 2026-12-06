@@ -2,12 +2,12 @@ import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmdirSync, rmSync,
-  symlinkSync, unlinkSync, writeFileSync } from "node:fs";
+  symlinkSync, unlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, delimiter, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { test } from "node:test";
-import { hasTrackedRootLicense, resolveOutputPath, verifyLocalCompiler, verifyPackageFiles, verifyProductionLockIdentities,
+import { createServiceArchive, hasTrackedRootLicense, resolveOutputPath, verifyLocalCompiler, verifyPackageFiles, verifyProductionLockIdentities,
   verifyRuntimeTrees, writeArchiveExclusive } from "./verify-service-package.mjs";
 
 function fixture() {
@@ -48,6 +48,28 @@ test("package inventory rejects unsafe relative paths", () => {
     document.files[0].path = "../outside";
     writeFileSync(join(root, "package-files.json"), JSON.stringify(document));
     assert.throws(() => verifyPackageFiles(root), /Unsafe package path/u);
+  } finally { clean(root); }
+});
+
+test("USTAR bytes ignore filesystem metadata and preserve long package paths", () => {
+  const { root, path } = fixture();
+  try {
+    const name = "a".repeat(80) + "/" + "b".repeat(40) + ".txt";
+    mkdirSync(join(root, "a".repeat(80)));
+    writeFileSync(join(root, name), "worker notice\n");
+    const expected = createServiceArchive(root);
+    chmodSync(join(root, path), 0o755);
+    utimesSync(join(root, path), new Date("2026-01-01"), new Date("2026-01-01"));
+    assert.deepEqual(createServiceArchive(root), expected);
+    assert.equal(expected.subarray(100, 108).toString(), "0000644\0");
+    assert.equal(expected.subarray(108, 124).toString(), "0000000\0".repeat(2));
+    assert.equal(expected.subarray(257, 265).toString(), "ustar\0" + "00");
+    assert.deepEqual(expected.subarray(-1024), Buffer.alloc(1024));
+    const extracted = spawnSync("tar", ["-xOf", "-", name], { input: expected });
+    assert.ifError(extracted.error);
+    assert.equal(extracted.status, 0, extracted.stderr.toString());
+    assert.equal(extracted.stderr.length, 0);
+    assert.equal(extracted.stdout.toString(), "worker notice\n");
   } finally { clean(root); }
 });
 

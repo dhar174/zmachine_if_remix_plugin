@@ -31,7 +31,7 @@ function makeCertificate(scratch) {
   const config = join(scratch, "loopback-openssl.cnf");
   writeFileSync(config, "[req]\ndistinguished_name=subject\n[subject]\n");
   const command = spawnSync(opensslPath(), [
-    "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1", "-quiet", "-config", config,
+    "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1", "-config", config,
     "-keyout", key, "-out", certificate, "-subj", "/CN=127.0.0.1",
     "-addext", "subjectAltName=IP:127.0.0.1", "-addext", "basicConstraints=critical,CA:TRUE",
   ], { encoding: "utf8", windowsHide: true });

@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { chmodSync, closeSync, copyFileSync, existsSync, fsyncSync, fstatSync, lstatSync, mkdirSync, mkdtempSync,
-  openSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, unlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { closeSync, copyFileSync, existsSync, fsyncSync, fstatSync, lstatSync, mkdirSync, mkdtempSync,
+  openSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, delimiter, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -14,7 +14,8 @@ const manifestPath = join(root, "engine/package/service-package.v1.json");
 const baselinePath = join(root, "docs/evidence/issue-32-runtime-notices-f3e91bd.json");
 const dependencyBaselinePath = join(root, "engine/package/service-runtime-dependencies.v1.json");
 const sha256 = (bytes) => createHash("sha256").update(bytes).digest("hex");
-const timestamp = new Date("2000-01-01T00:00:00.000Z");
+const tarTimestamp = 946684800; // 2000-01-01T00:00:00Z
+const tarBlockSize = 512;
 
 function relativePath(path) {
   if (typeof path !== "string" || !/^[a-zA-Z0-9@._+/-]+$/u.test(path) ||
@@ -38,6 +39,55 @@ export function packageFiles(directory, { allowInstalledDependencies = false } =
   }
   walk(directory);
   return result.sort();
+}
+
+function ustarPath(path) {
+  if (path.length <= 100) return { name: path, prefix: "" };
+  for (let slash = path.lastIndexOf("/"); slash > 0; slash = path.lastIndexOf("/", slash - 1)) {
+    const prefix = path.slice(0, slash);
+    const name = path.slice(slash + 1);
+    if (prefix.length <= 155 && name.length <= 100) return { name, prefix };
+  }
+  throw new Error("Package path exceeds the USTAR name and prefix fields: " + path);
+}
+
+function ustarOctal(header, value, offset, width) {
+  const digits = value.toString(8);
+  if (digits.length >= width) throw new Error("Package value exceeds the USTAR numeric field.");
+  header.write(digits.padStart(width - 1, "0"), offset, "ascii");
+}
+
+function ustarHeader(path, size) {
+  const { name, prefix } = ustarPath(path);
+  const header = Buffer.alloc(tarBlockSize);
+  header.write(name, 0, "ascii");
+  ustarOctal(header, 0o644, 100, 8);
+  ustarOctal(header, 0, 108, 8); // UID
+  ustarOctal(header, 0, 116, 8); // GID
+  ustarOctal(header, size, 124, 12);
+  ustarOctal(header, tarTimestamp, 136, 12);
+  header.fill(0x20, 148, 156); // Checksum bytes are spaces while calculating the checksum.
+  header.write("0", 156, "ascii");
+  header.write("ustar\0" + "00", 257, "ascii");
+  ustarOctal(header, 0, 329, 8); // Device major
+  ustarOctal(header, 0, 337, 8); // Device minor
+  header.write(prefix, 345, "ascii");
+  const checksum = header.reduce((sum, byte) => sum + byte, 0);
+  ustarOctal(header, checksum, 148, 7);
+  header[154] = 0;
+  return header;
+}
+
+export function createServiceArchive(directory) {
+  const chunks = [];
+  const padding = Buffer.alloc(tarBlockSize);
+  for (const path of packageFiles(directory)) {
+    const contents = readFileSync(join(directory, path));
+    const paddingLength = (tarBlockSize - contents.length % tarBlockSize) % tarBlockSize;
+    chunks.push(ustarHeader(path, contents.length), contents, padding.subarray(0, paddingLength));
+  }
+  chunks.push(padding, padding);
+  return Buffer.concat(chunks);
 }
 
 export function verifyPackageFiles(directory, options = {}) {
@@ -333,12 +383,8 @@ async function main() {
         source_revision: revision, manifest_sha256: sha256(manifestBytes), files }, null, 2) + "\n");
       verifyPackageFiles(output);
       const paths = packageFiles(output);
-      for (const path of paths) {
-        chmodSync(join(output, path), 0o644);
-        utimesSync(join(output, path), timestamp, timestamp);
-      }
       const destination = join(scratch, `service-${index}.tar`);
-      command("tar", ["-cf", destination, "--format=ustar", "-C", output, ...paths]);
+      writeFileSync(destination, createServiceArchive(output), { flag: "wx" });
       assert.deepEqual(command("tar", ["-tf", destination]).split(/\r?\n/u).filter(Boolean).sort(), paths);
       archives.push(destination);
     }
