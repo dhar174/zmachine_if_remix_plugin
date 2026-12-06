@@ -8,6 +8,7 @@ import type { FixtureAuth } from "./auth.ts";
 import { fixtureTools, insufficientScope, toolFailure } from "./tools.ts";
 import type { Principal } from "./tools.ts";
 import type { createDemoTrace } from "./demo-trace.ts";
+import { createRequestBudget } from "./request-budget.ts";
 
 const bodyLimit = 128 * 1024;
 const responseLimit = 1024 * 1024;
@@ -126,9 +127,10 @@ function createHandler(routes: Routes, who: Principal, origin: string, profileDe
 }
 
 export function fixtureServer(service: TurnService, origin: string, auth: FixtureAuth,
-  options: { browserEnabled?: boolean; audit?: Audit; trace?: ReturnType<typeof createDemoTrace> } = {}) {
+  options: { browserEnabled?: boolean; audit?: Audit; trace?: ReturnType<typeof createDemoTrace>; rateClock?: () => number } = {}) {
   const host = new URL(origin);
   const browserEnabled = options.browserEnabled ?? true;
+  const requestBudget = createRequestBudget(options.rateClock);
   const control = browserControl(service.browser, origin, browserEnabled ? (request) => auth.browser(request) : null, service);
   const routes = fixtureTools(service, origin, browserEnabled);
   const profileDescription = service.privateStories ? "Exact supported Z5 stories with private browser transfers." :
@@ -148,6 +150,12 @@ export function fixtureServer(service: TurnService, origin: string, auth: Fixtur
       }
       if (url.pathname === "/.well-known/oauth-protected-resource" && request.method === "GET") {
         return json(response, 200, auth.metadata);
+      }
+      const retryAfter = requestBudget(url.pathname === "/mcp" ? "mcp" : "browser");
+      if (retryAfter !== null) {
+        response.setHeader("retry-after", String(retryAfter));
+        response.setHeader("connection", "close");
+        return json(response, 429, { error: "RATE_LIMIT" });
       }
       if (url.pathname === "/mcp") {
         const who = await auth.authenticate(request);

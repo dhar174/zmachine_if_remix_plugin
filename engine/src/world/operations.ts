@@ -69,8 +69,8 @@ export type Operation = ResolverOperation | { kind: "rule.effect"; derived: Deri
 export function evaluateWorldOperation(snapshot: ResolverSnapshot, operation: Operation, intent: Intent) {
   if (!snapshot.world) throw missing("The session has no registered remix world.");
   const base = snapshot.world;
-  const next = structuredClone(operation.kind === "rule.install" && base.version === "1.0.0"
-    ? { ...base, version: "2.0.0" as const, rules: [], offers: [] } : base) as World;
+  const next = structuredClone<World>(operation.kind === "rule.install" && base.version === "1.0.0"
+    ? { ...base, version: "2.0.0" as const, rules: [], offers: [] } : base);
   const id = "world-event:" + canonicalDigest([snapshot.head.generation_id, intent.request, intent.revision, intent.index]);
   const eventBase = { id, revision: intent.revision, request: intent.request, proposal: intent.proposal };
   const before = projectWorld(base);
