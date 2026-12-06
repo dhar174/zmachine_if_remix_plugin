@@ -3,6 +3,7 @@
 
 import argparse
 import base64
+import gzip
 import hashlib
 import io
 import json
@@ -129,8 +130,13 @@ def load_base(path):
         layers = []
         for name, digest in zip(manifest["Layers"], config["rootfs"]["diff_ids"], strict=True):
             member = archive.getmember(name)
-            require(member.size <= 192 * 1024 * 1024, "Base layer exceeds the rehearsal limit")
+            limit = 192 * 1024 * 1024
+            require(member.size <= limit, "Base layer exceeds the rehearsal limit")
             layer = read_tar_file(archive, member)
+            if layer.startswith(b"\x1f\x8b"):
+                with gzip.GzipFile(fileobj=io.BytesIO(layer)) as compressed:
+                    layer = compressed.read(limit + 1)
+                require(len(layer) <= limit, "Expanded base layer exceeds the rehearsal limit")
             require("sha256:" + sha(layer) == digest, "Base layer differs from its uncompressed digest")
             layers.append(layer)
     return config, layers

@@ -65,13 +65,17 @@ jobs:
           cat "$RUNNER_TEMP/worker-a.json"
           sha256sum "$RUNNER_TEMP/worker-a.tar"
           image="$(jq -r '.worker_image' "$RUNNER_TEMP/worker-a.json")"
+          manifest="$(jq -r '.worker_manifest' "$RUNNER_TEMP/worker-a.json")"
           tag="$(jq -r '.tag' "$RUNNER_TEMP/worker-a.json")"
           docker image load --input "$RUNNER_TEMP/worker-a.tar"
           actual="$(docker image inspect "$tag" --format '{{.Id}} {{.Os}}/{{.Architecture}}')"
           printf 'Loaded worker %s\n' "$actual"
-          test "$actual" = "$image linux/amd64"
+          if [[ "$actual" != "$image linux/amd64" && "$actual" != "$manifest linux/amd64" ]]; then
+            exit 1
+          fi
+          loaded_id="${actual%% *}"
           docker run --rm --pull never --network none --read-only --user 1000:1000 --cap-drop ALL \
-            --security-opt no-new-privileges --entrypoint /usr/local/bin/node "$image" --input-type=module --eval '
+            --security-opt no-new-privileges --entrypoint /usr/local/bin/node "$loaded_id" --input-type=module --eval '
               import assert from "node:assert/strict";
               import { createHash } from "node:crypto";
               import { readFileSync } from "node:fs";
