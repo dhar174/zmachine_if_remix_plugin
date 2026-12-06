@@ -4,6 +4,9 @@ on:
   pull_request:
     paths:
       - .github/workflows/service-package-reproduction.yml
+      - .gitattributes
+      - '**/.gitattributes'
+      - docs/evidence/issue-32-runtime-notices-f3e91bd.json
       - engine/.node-version
       - engine/package/**
       - engine/package*.json
