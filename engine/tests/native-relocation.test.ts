@@ -66,13 +66,14 @@ void test("#29 fails closed at mismatched builds and character input", async () 
   const native = { ...nativePayload.parse(image.native), checkpoint: capture(adapter) };
   assert.equal(relocationCoverage({ ...image, native }, brassKeyRelocation).ok, true);
   const priorTransport = { ...image, native, checkpoint: { ...image.checkpoint, adapter_build: priorWorkerTransportAdapter } };
-  assert.equal(relocationCoverage(priorTransport, brassKeyRelocation).ok, true);
+  assert.equal(relocationCoverage(priorTransport, brassKeyRelocation, "history").ok, true);
   for (const mismatch of [
     { story_sha256: "f".repeat(64) },
     { runtime_build: "f".repeat(64) },
     { adapter_build: "f".repeat(64) },
     { adapter_build: priorInspectionAdapter },
     { adapter_build: priorRelocationAdapter },
+    { adapter_build: priorWorkerTransportAdapter },
     { checkpoint_format: "format:other" },
   ]) {
     const denied = relocationCoverage({ ...image, native, checkpoint: { ...image.checkpoint, ...mismatch } }, brassKeyRelocation);

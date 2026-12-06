@@ -451,11 +451,6 @@ void test("#29 approved native brass-key relocation changes the original parser 
     const mislabeled = encodePortable(legacyArchive, transferKey);
     assert.ok(mislabeled);
     assert.equal(decodePortable(mislabeled, owner, transferKey), undefined);
-    const priorRelocation = structuredClone(untouchedArchive);
-    for (const entry of priorRelocation) entry.image.checkpoint.adapter_build = priorRelocationAdapter;
-    const priorPackage = encodePortable(priorRelocation, transferKey);
-    assert.ok(priorPackage);
-    assert.deepEqual(decodePortable(priorPackage, owner, transferKey), priorRelocation);
     const destinationDir = mkdtempSync(join(tmpdir(), "zirp-relocation-import-"));
     const destination = await harness(destinationDir, true, undefined, "native-z5", Date.now, true);
     try {
@@ -472,12 +467,21 @@ void test("#29 approved native brass-key relocation changes the original parser 
       assert.equal(importedContext.native?.projection?.inventory.some(({ name }) => name === "brass key"), false);
       assert.deepEqual(importedContext.clocks, holding.clocks);
       assert.deepEqual(publishedImage(join(destinationDir, "fixture.sqlite")).native, after.native);
-      const priorUpload = take(destination.service.uploadPrivateStory(owner, "combined", storyBytes()));
-      const importedPrior = take(await destination.service.importPrivateSession(owner, priorUpload, "request:import-prior-relocation", priorPackage));
-      const priorContext = context.parse(await destination.call("get_turn_context", { version,
-        session_id: importedPrior.head.session_id, branch_id: importedPrior.head.branch_id })).context;
-      assert.equal(priorContext.native?.projection?.inventory.length, 0);
-      assert.deepEqual(priorContext.clocks, holding.clocks);
+      for (const adapter of [priorRelocationAdapter, priorWorkerTransportAdapter]) {
+        const priorRelocation = structuredClone(untouchedArchive);
+        for (const entry of priorRelocation) entry.image.checkpoint.adapter_build = adapter;
+        const priorPackage = encodePortable(priorRelocation, transferKey);
+        assert.ok(priorPackage);
+        const decodedPrior = decodePortable(priorPackage, owner, transferKey);
+        assert.ok(decodedPrior, "The earlier adapter can retain its signed relocation history.");
+        assert.equal(canonicalDigest(decodedPrior), canonicalDigest(priorRelocation));
+        const priorUpload = take(destination.service.uploadPrivateStory(owner, "combined", storyBytes()));
+        const importedPrior = take(await destination.service.importPrivateSession(owner, priorUpload, randomUUID(), priorPackage));
+        const priorContext = context.parse(await destination.call("get_turn_context", { version,
+          session_id: importedPrior.head.session_id, branch_id: importedPrior.head.branch_id })).context;
+        assert.equal(priorContext.native?.projection?.inventory.length, 0);
+        assert.deepEqual(priorContext.clocks, holding.clocks);
+      }
     } finally {
       await destination.close();
       rmSync(destinationDir, { recursive: true, force: true });
