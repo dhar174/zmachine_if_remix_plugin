@@ -1,6 +1,6 @@
 # Internal service package v1
 
-The v1 service package is an internal rehearsal format for the seeded `native-z5` fixture service. It is not an authorized release or a claim about an actual ChatGPT installation. The owner selected the [MIT license](../../LICENSE) for project-authored engine and plugin code; third-party components and fixtures retain their own terms. Final dependency and other code rights review, hardened-candidate acceptance, and host qualification remain open. The separately packaged ChatGPT plugin is not part of this service archive.
+The v1 service package is an internal rehearsal format for the seeded `native-z5` fixture service. The owner selected the [MIT license](../../LICENSE) for project-authored engine and plugin code and confirmed its scope for the eight runtime support files named in the notice. Third-party components and fixtures retain their own terms. Final artifact and notice verification, hardened-candidate acceptance, and host qualification remain open. The ChatGPT plugin is packaged separately.
 
 ## Contents and dependencies
 
