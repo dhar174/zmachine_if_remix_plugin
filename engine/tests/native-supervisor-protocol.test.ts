@@ -58,6 +58,18 @@ void test("exit value, signal, timeout, and measured OOM remain distinct", () =>
   assert.equal(observe({ ...exit, cpuMicros: -1 }), undefined);
 });
 
+void test("prior-format frames without resource accounting fail closed", () => {
+  const complete = frame();
+  const withoutCpu = Object.fromEntries(Object.entries(complete.outcome).filter(([key]) => key !== "cpuMicros"));
+  const withoutBoth = Object.fromEntries(Object.entries(withoutCpu).filter(([key]) => key !== "oomKills"));
+  assert.deepEqual(new LaunchBinding(first, digest, claimDigest, "test-v8").consume(encoded(complete)), complete);
+  for (const outcome of [withoutCpu, withoutBoth]) {
+    const binding = new LaunchBinding(first, digest, claimDigest, "test-v8");
+    assert.equal(binding.consume(encoded({ ...complete, outcome })), undefined);
+    assert.equal(binding.consume(encoded(complete)), undefined);
+  }
+});
+
 void test("unattested confinement cannot produce an accepted frame", () => {
   for (const difference of [
     { rootReadOnly: false }, { interfaces: ["lo", "eth0"] }, { swapMax: 1 }, { pidsMax: 65 },
