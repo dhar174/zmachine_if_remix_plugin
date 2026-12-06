@@ -152,6 +152,7 @@ try {
   const processFence = run("-process", "issue-101-journal-process-smoke.mjs");
   const orphanBeforeId = run("-orphan-attach", "issue-101-supervisor-orphan-smoke.mjs", "before-attach");
   const orphanAfterRemoval = run("-orphan-finish", "issue-101-supervisor-orphan-smoke.mjs", "before-finish");
+  const recoveryConfinement = run("-orphan-confinement", "issue-101-supervisor-orphan-smoke.mjs", "recovery-confinement");
   const concurrency = run("-concurrent", "issue-101-supervisor-concurrency-smoke.mjs");
   const after = docker("ps", "-a", "--no-trunc", "--filter", "label=org.zirp.role=native-worker-v1", "--format", "{{.ID}}").split("\n").filter(Boolean);
   assert.deepEqual(after.filter((id) => !before.has(id)), [], "A test worker remained after the rehearsal.");
@@ -159,7 +160,8 @@ try {
   receipt = { source_revision: revision, source_tree: tree, base_image: base, worker_image: workerImage,
     coordinator_image: coordinatorImage, adapter_build: adapter, compiled_tree_sha256: compiledDigest, zod_tree_sha256: dependencyDigest,
     docker_cli_sha256: dockerDigest, smoke: result, cancellation, worker_kill: workerKill, worker_timeout: workerTimeout, admission,
-    process_fence: processFence, orphan_before_id: orphanBeforeId, orphan_after_removal: orphanAfterRemoval, concurrency,
+    process_fence: processFence, orphan_before_id: orphanBeforeId, orphan_after_removal: orphanAfterRemoval,
+    recovery_confinement: recoveryConfinement, concurrency,
     worker_cleanup: "verified" };
 } catch (error) {
   failure = error;
@@ -167,7 +169,7 @@ try {
   const cleanupErrors = [];
   for (const [name, label, expectedImage] of [
     [workerStage, "worker-stage", base], [coordinatorStage, "coordinator-stage", workerImage],
-    ...["-normal", "-cancel", "-kill", "-timeout", "-capacity", "-process", "-orphan-attach", "-orphan-finish", "-concurrent"]
+    ...["-normal", "-cancel", "-kill", "-timeout", "-capacity", "-process", "-orphan-attach", "-orphan-finish", "-orphan-confinement", "-concurrent"]
       .map((suffix) => [runName + suffix, "service-smoke", coordinatorImage]),
   ]) {
     try { cleanupNamed(name, label, expectedImage); } catch (error) { cleanupErrors.push(error); }

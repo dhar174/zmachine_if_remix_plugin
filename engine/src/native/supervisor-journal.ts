@@ -98,6 +98,13 @@ export class SupervisorJournal {
     });
   }
 
+  /** Only the original owner may discard an intent that never dispatched a create. */
+  releaseUnstarted(lease: string): boolean {
+    return this.atomic(() => Number(this.db.prepare("DELETE FROM launches WHERE lease=? AND owner=? " +
+      "AND state='intent' AND recovery IS NULL AND container IS NULL AND confirmed=0")
+      .run(lease, JSON.stringify(this.self)).changes) === 1);
+  }
+
   attach(lease: string, container: string): boolean {
     if (!/^[a-f0-9]{64}$/u.test(container)) return false;
     return this.atomic(() => Number(this.db.prepare("UPDATE launches SET container=?,confirmed=1,state='running' " +
@@ -124,13 +131,29 @@ export class SupervisorJournal {
     });
   }
 
+  private ownsRemoval(item: JournalRow | undefined, token?: string): item is JournalRow {
+    if (!item || item.state !== "removing") return false;
+    const self = JSON.stringify(this.self);
+    return token === undefined ? item.owner === self && item.recovery === null :
+      item.recovery === self && item.token === token;
+  }
+
+  /** Record a verified worker ID before removing it so a replacement can confirm cleanup. */
+  recordRemovalTarget(lease: string, container: string, token?: string): boolean {
+    if (!/^[a-f0-9]{64}$/u.test(container)) return false;
+    return this.atomic(() => {
+      const item = this.get(lease);
+      if (!this.ownsRemoval(item, token) || (item.container !== null && item.container !== container)) return false;
+      const changed = this.db.prepare("UPDATE launches SET container=?,confirmed=1 WHERE lease=? AND state='removing' " +
+        "AND recovery IS ? AND token IS ?").run(container, lease, item.recovery, item.token);
+      return Number(changed.changes) === 1;
+    });
+  }
+
   finish(lease: string, token?: string): boolean {
     return this.atomic(() => {
       const item = this.get(lease);
-      if (!item || item.state !== "removing") return false;
-      const mine = token === undefined ? item.owner === JSON.stringify(this.self) && item.recovery === null :
-        item.recovery === JSON.stringify(this.self) && item.token === token;
-      if (!mine) return false;
+      if (!this.ownsRemoval(item, token)) return false;
       const changed = this.db.prepare("UPDATE launches SET state='reaped' WHERE lease=? AND state='removing' AND recovery IS ? AND token IS ?")
         .run(lease, item.recovery, item.token);
       // Confirmed creations cannot appear later under the same unique lease. Keep a bounded history.

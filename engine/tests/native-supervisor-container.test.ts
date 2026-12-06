@@ -27,6 +27,7 @@ function container() {
 
 void test("worker inspection rejects altered identity, mounts, execution, and confinement", () => {
   assert.equal(confinedContainer(container(), item), true);
+  assert.equal(confinedContainer(container(), item, "e".repeat(64)), false);
   const altered = [
     (value: ReturnType<typeof container>) => { value.Image = "sha256:" + "e".repeat(64); },
     (value: ReturnType<typeof container>) => { value.Config.Labels["org.zirp.claim"] = "e".repeat(64); },

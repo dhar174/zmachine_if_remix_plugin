@@ -77,13 +77,14 @@ const inspected = z.object({
   }),
 });
 
-export function confinedContainer(value: unknown, item: Pick<JournalRow, "lease" | "image" | "claim_digest">): boolean {
+export function confinedContainer(value: unknown, item: Pick<JournalRow, "lease" | "image" | "claim_digest">, expectedId?: string): boolean {
   const result = inspected.safeParse(value);
   if (!result.success) return false;
   const container = result.data;
   const labels = container.Config.Labels;
   const limits = container.HostConfig.Ulimits;
-  return container.Name === "/" + workerName(item.lease) && container.Image === item.image && container.Config.Image === item.image &&
+  return (expectedId === undefined || container.Id === expectedId) &&
+    container.Name === "/" + workerName(item.lease) && container.Image === item.image && container.Config.Image === item.image &&
     labels["org.zirp.role"] === role && labels["org.zirp.lease"] === item.lease && labels["org.zirp.claim"] === item.claim_digest &&
     container.HostConfig.DeviceRequests === null && container.HostConfig.DeviceCgroupRules === null &&
     limits.some((limit) => limit.Name === "cpu" && limit.Soft === 2 && limit.Hard === 2) &&
@@ -101,25 +102,25 @@ async function namedContainer(item: JournalRow): Promise<string | null> {
   const result = await docker(["inspect", id], undefined, undefined, 131_072);
   if (result.code !== 0 || result.interrupted || result.errors.length) throw new Error("Worker inspection unavailable.");
   const values = JSON.parse(result.output.toString("utf8")) as unknown;
-  if (!Array.isArray(values) || values.length !== 1) throw new Error("Worker inspection invalid.");
-  const identity = z.object({ Id: z.literal(id), Image: z.literal(item.image), Name: z.literal("/" + name),
-    Config: z.object({ Labels: z.record(z.string(), z.string()) }) }).parse(values[0]);
-  if (identity.Config.Labels["org.zirp.role"] !== role || identity.Config.Labels["org.zirp.lease"] !== item.lease ||
-      identity.Config.Labels["org.zirp.claim"] !== item.claim_digest || item.container && item.container !== id) {
-    throw new Error("Worker identity differs from its journal.");
+  if (!Array.isArray(values) || values.length !== 1 || (item.container !== null && item.container !== id) ||
+      !confinedContainer(values[0], item, id)) {
+    throw new Error("Worker identity or confinement differs from its journal.");
   }
   return id;
 }
 
-async function removeWorker(item: JournalRow): Promise<void> {
+async function removeWorker(journal: SupervisorJournal, item: JournalRow, token?: string): Promise<void> {
   const id = await namedContainer(item);
   if (id) {
+    if (item.container === null && !journal.recordRemovalTarget(item.lease, id, token)) {
+      throw new Error("Worker cleanup target could not be recorded.");
+    }
     const removed = await docker(["container", "rm", "--force", id], undefined, undefined, 1024);
     if (removed.code !== 0 || removed.interrupted || removed.errors.length || removed.output.toString("utf8").trim() !== id) {
       throw new Error("Worker cleanup failed.");
     }
   }
-  if (await namedContainer(item)) throw new Error("Worker remained after cleanup.");
+  if (await namedContainer(id ? { ...item, container: id } : item)) throw new Error("Worker remained after cleanup.");
 }
 
 export class DockerWorkerSupervisor {
@@ -169,7 +170,7 @@ export class DockerWorkerSupervisor {
           if (starting && item.state !== "reaped") throw new Error("Another supervisor retains an active worker.");
           continue;
         }
-        await removeWorker(item);
+        await removeWorker(this.journal, item, token);
         if (!this.journal.finish(item.lease, token)) throw new Error("Worker cleanup claim was lost.");
       }
     } catch (error) {
@@ -192,15 +193,18 @@ export class DockerWorkerSupervisor {
     const lease = randomLease();
     const digest = payloadDigest(payload);
     try {
-      while (!this.journal.reserve(lease, digest, claimDigest, this.image)) {
+      while (true) {
         if (signal.aborted || this.broken) return signal.aborted ? interrupted() : { kind: "unavailable" };
+        if (this.journal.reserve(lease, digest, claimDigest, this.image)) break;
         await delay(25, undefined, { signal }).catch(() => undefined);
       }
     } catch { this.broken = true; return { kind: "unavailable" }; }
     let outcome: WorkerOutcome = { kind: "unavailable" };
+    let createDispatched = false;
     try {
       if (signal.aborted) return interrupted();
       if (this.broken) return { kind: "unavailable" };
+      createDispatched = true;
       const create = await docker(["create", "--pull", "never", "-i", "--network", "none", "--ipc", "none", "--cgroupns", "private",
         "--cpus", "1", "--memory", "192m", "--memory-swap", "192m", "--pids-limit", "64", "--read-only", "--user", "1000:1000",
         "--cap-drop", "ALL", "--security-opt", "no-new-privileges", "--ulimit", "cpu=2:2", "--ulimit", "core=0:0", "--log-driver", "none",
@@ -213,7 +217,7 @@ export class DockerWorkerSupervisor {
         const info = await docker(["inspect", id], undefined, signal, 131_072);
         const values = info.code === 0 && !info.interrupted && !info.errors.length ? JSON.parse(info.output.toString("utf8")) as unknown : null;
         const item = this.journal.get(lease);
-        if (!this.broken && item && Array.isArray(values) && values.length === 1 && confinedContainer(values[0], item)) {
+        if (!this.broken && item && Array.isArray(values) && values.length === 1 && confinedContainer(values[0], item, id)) {
           const request = Buffer.from(JSON.stringify({ version: 1, lease, digest, claim_digest: claimDigest, payload: payload.toString("base64") }));
           const run = await docker(["start", "--attach", "--interactive", id], request, signal);
           if (signal.aborted) outcome = interrupted();
@@ -235,11 +239,15 @@ export class DockerWorkerSupervisor {
     } catch { outcome = { kind: "unavailable" }; }
     finally {
       try {
-        if (!this.journal.beginRemoval(lease)) throw new Error("Worker cleanup ownership lost.");
-        const item = this.journal.get(lease);
-        if (!item) throw new Error("Worker intent disappeared.");
-        await removeWorker(item);
-        if (!this.journal.finish(lease)) throw new Error("Worker cleanup not recorded.");
+        if (createDispatched) {
+          if (!this.journal.beginRemoval(lease)) throw new Error("Worker cleanup ownership lost.");
+          const item = this.journal.get(lease);
+          if (!item) throw new Error("Worker intent disappeared.");
+          await removeWorker(this.journal, item);
+          if (!this.journal.finish(lease)) throw new Error("Worker cleanup not recorded.");
+        } else if (!this.journal.releaseUnstarted(lease)) {
+          throw new Error("Unstarted worker intent could not be released.");
+        }
       } catch { this.broken = true; outcome = { kind: "unavailable" }; }
     }
     return signal.aborted ? interrupted() : this.broken ? { kind: "unavailable" } : outcome;
