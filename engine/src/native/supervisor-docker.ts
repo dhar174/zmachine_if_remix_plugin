@@ -131,6 +131,12 @@ export class DockerWorkerSupervisor {
 
   private constructor(image: string, journal: SupervisorJournal) { this.image = image; this.journal = journal; }
 
+  private failClosed(): void {
+    if (this.broken) return;
+    this.broken = true;
+    process.stderr.write('{"native_worker_readiness":"unavailable","restart_required":true}\n');
+  }
+
   static async start(journalPath: string): Promise<DockerWorkerSupervisor> {
     if (process.platform !== "linux" || process.arch !== "x64" || process.versions.node !== "24.23.0" ||
         !import.meta.url.endsWith(".js")) throw new Error("Unsupported supervisor runtime.");
@@ -174,7 +180,7 @@ export class DockerWorkerSupervisor {
         if (!this.journal.finish(item.lease, token)) throw new Error("Worker cleanup claim was lost.");
       }
     } catch (error) {
-      this.broken = true;
+      this.failClosed();
       if (starting) throw error;
     } finally { this.sweeping = false; }
   }
@@ -198,7 +204,7 @@ export class DockerWorkerSupervisor {
         if (this.journal.reserve(lease, digest, claimDigest, this.image)) break;
         await delay(25, undefined, { signal }).catch(() => undefined);
       }
-    } catch { this.broken = true; return { kind: "unavailable" }; }
+    } catch { this.failClosed(); return { kind: "unavailable" }; }
     let outcome: WorkerOutcome = { kind: "unavailable" };
     let createDispatched = false;
     try {
@@ -248,7 +254,7 @@ export class DockerWorkerSupervisor {
         } else if (!this.journal.releaseUnstarted(lease)) {
           throw new Error("Unstarted worker intent could not be released.");
         }
-      } catch { this.broken = true; outcome = { kind: "unavailable" }; }
+      } catch { this.failClosed(); outcome = { kind: "unavailable" }; }
     }
     return signal.aborted ? interrupted() : this.broken ? { kind: "unavailable" } : outcome;
   }

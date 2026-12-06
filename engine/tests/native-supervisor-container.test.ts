@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { OwnerId } from "../src/contracts.ts";
-import { confinedContainer } from "../src/native/supervisor-docker.ts";
+import { confinedContainer, DockerWorkerSupervisor } from "../src/native/supervisor-docker.ts";
 import { enableNativeWorkerSupervision, openNativeFixture } from "../src/native/executor.ts";
 
 const lease = "a".repeat(32);
@@ -47,6 +47,28 @@ void test("worker inspection rejects altered identity, mounts, execution, and co
     change(candidate);
     assert.equal(confinedContainer(candidate, item), false);
   }
+});
+
+void test("a terminal journal failure reports readiness once without exposing diagnostics", async (t) => {
+  const stderr = t.mock.method(process.stderr, "write", () => true);
+  let attempted = 0;
+  const journal = {
+    reserve() {
+      attempted += 1;
+      throw new Error("private diagnostic placeholder");
+    },
+  };
+  const supervisor = Reflect.construct(DockerWorkerSupervisor, [image, journal]) as DockerWorkerSupervisor;
+  const input = Buffer.from('{"request":{"kind":"bootstrap"}}');
+  const signal = new AbortController().signal;
+  assert.deepEqual(await supervisor.execute(input, "missing-claim", signal), { kind: "unavailable" });
+  assert.equal(stderr.mock.callCount(), 0);
+  assert.deepEqual(await supervisor.execute(input, claim_digest, signal), { kind: "unavailable" });
+  assert.deepEqual(await supervisor.execute(input, claim_digest, signal), { kind: "unavailable" });
+  assert.equal(attempted, 1);
+  assert.deepEqual(stderr.mock.calls.map((call) => call.arguments[0]), [
+    '{"native_worker_readiness":"unavailable","restart_required":true}\n',
+  ]);
 });
 
 void test("a failed opt-in startup cannot fall back to an unconfined direct worker", async () => {

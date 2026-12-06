@@ -10,39 +10,53 @@ import { verifyWorkerPin } from "./verify-native-worker-pin.mjs";
 
 const sha256 = (value) => createHash("sha256").update(value).digest("hex");
 const domain = "zirp.native-worker-pin.v1\n";
-const service = Buffer.from("synthetic service package");
 const source = "1".repeat(40);
+let service;
 let worker;
 let identity;
 let workerManifest;
+let otherService;
+let otherWorker;
+let otherImage;
 const encode = (value) => Buffer.from(domain + JSON.stringify(value) + "\n");
 
 before(() => {
   const root = mkdtempSync(join(tmpdir(), "zirp-test-worker-archive-"));
-  const archive = join(root, "worker.tar");
+  const paths = ["service-0.tar", "worker-0.tar", "service-1.tar", "worker-1.tar"].map((name) => join(root, name));
   try {
     const program = fileURLToPath(new URL("./assemble-native-worker-image.py", import.meta.url));
     const command = spawnSync(process.platform === "win32" ? "python" : "python3", ["-c", [
-      "import json, runpy, sys",
+      "import json, runpy, sys, tarfile",
       "from pathlib import Path",
       "tools = runpy.run_path(sys.argv[1])",
-      "config = {'os': 'linux', 'architecture': 'amd64', 'config': {}, 'rootfs': {'type': 'layers', 'diff_ids': []}, 'history': []}",
       "layer = tools['worker_layer']({'file.txt': b'synthetic'})",
-      "print(json.dumps(tools['write_image'](Path(sys.argv[2]), config, [layer], sys.argv[3])))",
-    ].join("\n"), program, archive, source], { encoding: "utf8", timeout: 5000, windowsHide: true });
+      "result = []",
+      "for index, rev in enumerate(sys.argv[3:]):",
+      "    root = Path(sys.argv[2])",
+      "    with tarfile.open(root / f'service-{index}.tar', 'w', format=tarfile.USTAR_FORMAT) as archive:",
+      "        body = json.dumps({'format': 'zirp-service-files-v1', 'source_revision': rev}).encode()",
+      "        tools['tar_member'](archive, 'package-files.json', body)",
+      "    config = {'os': 'linux', 'architecture': 'amd64', 'config': {}, 'rootfs': {'type': 'layers', 'diff_ids': []}, 'history': []}",
+      "    result.append(tools['write_image'](root / f'worker-{index}.tar', config, [layer], rev))",
+      "print(json.dumps(result))",
+    ].join("\n"), program, root, source, "4".repeat(40)], { encoding: "utf8", timeout: 5000, windowsHide: true });
     assert.ifError(command.error);
     assert.equal(command.status, 0, command.stderr);
     assert.equal(command.stderr, "");
-    const assembly = JSON.parse(command.stdout);
-    worker = readFileSync(archive);
+    const [assembly, otherAssembly] = JSON.parse(command.stdout);
+    [service, worker, otherService, otherWorker] = paths.map((path) => readFileSync(path));
     assert.equal(sha256(worker), assembly.worker_archive_sha256);
+    assert.equal(sha256(otherWorker), otherAssembly.worker_archive_sha256);
     workerManifest = assembly.worker_manifest;
+    otherImage = otherAssembly.worker_image;
     identity = {
       version: 1, source_revision: source, service_sha256: sha256(service), worker_sha256: sha256(worker),
       worker_image: assembly.worker_image, adapter_build: "3".repeat(64),
     };
   } finally {
-    try { unlinkSync(archive); } catch (error) { if (error.code !== "ENOENT") throw error; }
+    for (const path of paths) {
+      try { unlinkSync(path); } catch (error) { if (error.code !== "ENOENT") throw error; }
+    }
     rmdirSync(root);
   }
 });
@@ -76,7 +90,7 @@ test("derive the existing pin only for the trusted signer, chosen revision and e
 
 test("reject a correctly signed archive paired with an unrelated immutable image", async (t) => {
   const { inputs, signManifest } = prepare(t);
-  signManifest(encode({ ...identity, worker_image: "sha256:" + "2".repeat(64) }));
+  signManifest(encode({ ...identity, worker_image: otherImage }));
   await assert.rejects(verifyWorkerPin(inputs), /Signed worker image is not the image described by the archive/u);
 });
 
@@ -88,7 +102,18 @@ test("reject a correctly signed archive if an uncompressed layer differs from it
   changed[position] ^= 1;
   writeFileSync(inputs.worker, changed);
   signManifest(encode({ ...identity, worker_sha256: sha256(changed) }));
-  await assert.rejects(verifyWorkerPin(inputs), /Invalid canonical worker archive/u);
+  await assert.rejects(verifyWorkerPin(inputs), /Invalid canonical package archive/u);
+});
+
+test("reject a correctly signed service or worker archive from a different source revision", async (t) => {
+  const { inputs, signManifest } = prepare(t);
+  writeFileSync(inputs.service, otherService);
+  signManifest(encode({ ...identity, service_sha256: sha256(otherService) }));
+  await assert.rejects(verifyWorkerPin(inputs), /Service archive source revision differs/u);
+  writeFileSync(inputs.service, service);
+  writeFileSync(inputs.worker, otherWorker);
+  signManifest(encode({ ...identity, worker_sha256: sha256(otherWorker), worker_image: otherImage }));
+  await assert.rejects(verifyWorkerPin(inputs), /Worker archive source revision differs/u);
 });
 
 test("reject an untrusted signer, modified signature input, or unexpected signed source", async (t) => {
