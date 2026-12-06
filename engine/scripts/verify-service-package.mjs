@@ -289,7 +289,7 @@ async function main() {
     .filter((line) => line.startsWith("worktree ")).map((line) => line.slice("worktree ".length));
   if (!worktrees.length) throw new Error("Repository worktrees could not be resolved.");
   const outputPath = hasOutput ? resolveOutputPath(process.argv[4], worktrees) : undefined;
-  const manifestBytes = readFileSync(manifestPath);
+  const manifestBytes = Buffer.from(readFileSync(manifestPath, "utf8").replace(/\r\n/gu, "\n"));
   const manifest = JSON.parse(manifestBytes.toString("utf8"));
   assert.equal(manifest.format, "zirp-service-package-v1");
   assert.equal(manifest.profile, "native-z5");
@@ -367,7 +367,7 @@ async function main() {
       }
       assert.ok(existsSync(join(output, manifest.entrypoint)), "Compiled entry point missing.");
       assert.equal(sha256(readFileSync(join(output, "tests/fixtures/zmachine/fixture.z5"))), manifest.fixture_sha256);
-      copyFile(manifestPath, output, "service-package.v1.json");
+      writeFileSync(join(output, "service-package.v1.json"), manifestBytes);
       for (const pkg of inventory.packages) {
         for (const notice of pkg.notices) {
           const sourcePath = relativePath(pkg.path + "/" + notice.path);
