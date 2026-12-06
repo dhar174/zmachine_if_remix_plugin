@@ -51,6 +51,9 @@ jobs:
 
           $revision = git rev-parse HEAD
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $env:TMP = $env:RUNNER_TEMP
+          $env:TEMP = $env:RUNNER_TEMP
+          $env:TMPDIR = $env:RUNNER_TEMP
           $archive = Join-Path $env:RUNNER_TEMP 'service-package.tar'
           node engine/scripts/verify-service-package.mjs $revision --output $archive
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
