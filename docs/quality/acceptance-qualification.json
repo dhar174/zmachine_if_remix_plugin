@@ -1,0 +1,215 @@
+{
+  "version": "2.0.0",
+  "candidate": {
+    "source_revision": null,
+    "hardening_revision": null,
+    "packaging_checker_revision": null,
+    "package_report_revision": null,
+    "fixture_sha256": null,
+    "node_version": null,
+    "npm_version": null,
+    "plugin_sha256": null,
+    "service_sha256": null,
+    "runtime_build": null,
+    "adapter_build": null
+  },
+  "targets": [
+    {
+      "id": "candidate-engine-suite",
+      "cases": ["A11", "A15", "A21", "A25", "A26", "A27", "A28", "A29", "A30", "A34", "A37", "A38", "A42"],
+      "layer": "deterministic_engine",
+      "status": "blocked",
+      "procedure_state": "partial",
+      "references": [{ "kind": "local", "path": ".github/workflows/engine-foundation.yml" }],
+      "commands": ["npm ci", "npm run build", "npm run typecheck", "npm run lint", "npm run test:schema", "npm test"],
+      "working_directory": "engine",
+      "inputs": [
+        { "name": "Full integrated candidate source revision and lockfile digest", "state": "missing" },
+        { "name": "Clean LF checkout and exact Node/npm versions for the 24/26 Windows and Ubuntu matrix", "state": "needed" },
+        { "name": "Exact fixture, runtime, adapter and captured test results", "state": "needed" }
+      ],
+      "gap": "The full-suite commands exist. The final candidate must include the #29 relocation and #30 hardening coverage. Reconcile the hard-invariant set and require zero failures while retaining prior failed runs."
+    },
+    {
+      "id": "native-relocation",
+      "cases": ["A07", "A17", "A18", "A19", "A20", "A30", "A31", "A32", "A33", "A34"],
+      "layer": "native_adapter",
+      "status": "blocked",
+      "procedure_state": "partial",
+      "references": [
+        { "kind": "issue", "number": 29 },
+        { "kind": "external_commit", "revision": "9d192f13fd2928e37a9b925e9c87be37bea15d8e", "path": "docs/capabilities/seeded-brass-key-relocation.md" },
+        { "kind": "external_commit", "revision": "f3e91bd5b4a420d0c5b3c50ed4eaafdd9deaac2a", "path": "docs/capabilities/seeded-brass-key-relocation.md" },
+        { "kind": "external_commit", "revision": "d00acce48c97cdecb6a31b00d9a0c1659d0dfb42", "path": "docs/capabilities/seeded-brass-key-relocation.md" },
+        { "kind": "external_commit", "revision": "155f765120d3ec894181ef4b341fc7af50c1f5dc", "path": "docs/capabilities/seeded-brass-key-relocation.md" },
+        { "kind": "local", "path": "docs/evidence/acceptance-merged-native-2026-12-05.md" }
+      ],
+      "commands": [
+        "node --disable-warning=ExperimentalWarning --test --test-name-pattern '^#29|^authenticated native object inspection|^native restore rejects incompatible saved images' tests/fixture-mcp.test.ts tests/native-relocation.test.ts",
+        "npm run build", "npm run typecheck", "npm run lint", "npm run test:schema"
+      ],
+      "working_directory": "engine",
+      "inputs": [
+        { "name": "Initial #29 focused candidate 9d192f13fd2928e37a9b925e9c87be37bea15d8e and its commands", "state": "available" },
+        { "name": "Revised #29 candidate f3e91bd5b4a420d0c5b3c50ed4eaafdd9deaac2a and focused checks", "state": "available" },
+        { "name": "Accepted #29 head b5d399fee4160a38f8d7c1c9b4dcee917924933c, merged as 155f765120d3ec894181ef4b341fc7af50c1f5dc, with coordinator-recorded independent review", "state": "available" },
+        { "name": "Final integrated #29/#30 candidate and its exact independent review", "state": "missing" },
+        { "name": "Pinned fixture, runtime, adapter, approved source and destination IDs", "state": "needed" },
+        { "name": "Native before/after, parser, rollback, restore and fault receipts for the final candidate", "state": "needed" }
+      ],
+      "gap": "The accepted #29 head b5d399f passed seven selected tests and 15 hosted checks, and received coordinator-recorded author-separated review. The final #29/#30 composition and wider case scope remain to be assessed."
+    },
+    {
+      "id": "hardening-and-resource-controls",
+      "cases": ["A11", "A15", "A21", "A25", "A26", "A27", "A28", "A29", "A30", "A34", "A37", "A38", "A42"],
+      "layer": "fault_concurrency",
+      "status": "blocked",
+      "procedure_state": "partial",
+      "references": [
+        { "kind": "external_commit", "revision": "2800d726144a57945f3f078b13730181431ccb8e", "path": "docs/security/threat-model.md" },
+        { "kind": "external_commit", "revision": "f0150be5ed72dddd18a6350ac7119dafbd3a0348", "path": "docs/security/threat-model.md" },
+        { "kind": "external_commit", "revision": "ba01a83ac68486d26eb437fa97be859a346a7ae9", "path": "docs/security/threat-model.md" },
+        { "kind": "local", "path": "docs/evidence/acceptance-hardening-candidate-2026-12-05.md" },
+        { "kind": "local", "path": "docs/evidence/acceptance-native-edit-intake-2026-12-05.md" }
+      ],
+      "commands": [
+        "node --test tests/security-auth.test.ts",
+        "node --test --test-name-pattern 'policy planning stops|one monotonic turn deadline|A21 offer cascades|world publication faults' tests/world.test.ts",
+        "node --test --test-concurrency=1 tests/security-native-recovery.test.ts tests/native-adapter.test.ts tests/native-inspector.test.ts"
+      ],
+      "working_directory": "engine",
+      "inputs": [
+        { "name": "Provisional #29/#30 composition a7553bb8c8d59d78fcaf8dc22c9b47ba153bc0ea and ba01a83ac68486d26eb437fa97be859a346a7ae9 full local suite", "state": "available" },
+        { "name": "Final integrated #29 and #30 candidate revision and independent review", "state": "missing" },
+        { "name": "Commands and observations for uncovered CPU, memory, isolation and request-rate boundaries", "state": "missing" },
+        { "name": "Disposition of the earlier unstable native setup failure with unverified cause", "state": "missing" },
+        { "name": "Failure, retry and privacy results with exact configuration", "state": "needed" }
+      ],
+      "gap": "The provisional composition has selected local controls and a later 171-test full suite. Deployment-level resource isolation and edge controls, the earlier unstable setup failure, and final integrated review remain to be qualified."
+    },
+    {
+      "id": "package-and-install",
+      "cases": ["A39", "A40", "A42"],
+      "layer": "static",
+      "status": "blocked",
+      "procedure_state": "partial",
+      "references": [
+        { "kind": "external_commit", "revision": "8916d41d980306abbfe00db1e4e01a178c22a1a7", "path": "docs/evidence/release-readiness.md" },
+        { "kind": "external_commit", "revision": "8916d41d980306abbfe00db1e4e01a178c22a1a7", "path": "engine/scripts/verify-plugin-archive.mjs" },
+        { "kind": "external_commit", "revision": "8916d41d980306abbfe00db1e4e01a178c22a1a7", "path": "engine/scripts/verify-service-stage.mjs" }
+      ],
+      "commands": ["node engine/scripts/verify-plugin-archive.mjs <full-candidate-commit>", "node engine/scripts/verify-service-stage.mjs <full-candidate-commit>", "node --test engine/scripts/verify-service-stage.test.mjs"],
+      "working_directory": "separate #32 worktree at 8916d41d980306abbfe00db1e4e01a178c22a1a7",
+      "inputs": [
+        { "name": "Full hardened candidate commit and exact checker revision", "state": "missing" },
+        { "name": "Git, Node, npm, tar, OpenSSL and package-registry access", "state": "needed" },
+        { "name": "Final package hashes, rights, dependency and private-content review", "state": "needed" }
+      ],
+      "gap": "The #31 checkout lacks these draft scripts. Use a separate #32 checker worktree at 8916d41; the earlier staged source is not the final hardened candidate."
+    },
+    {
+      "id": "compiled-service-restore",
+      "cases": ["A31", "A33", "A39"],
+      "layer": "native_adapter",
+      "status": "blocked",
+      "procedure_state": "partial",
+      "references": [
+        { "kind": "external_commit", "revision": "8916d41d980306abbfe00db1e4e01a178c22a1a7", "path": "docs/contracts/issue-32-operator-runbook.md" },
+        { "kind": "external_commit", "revision": "8916d41d980306abbfe00db1e4e01a178c22a1a7", "path": "engine/scripts/verify-service-stage.mjs" }
+      ],
+      "commands": ["node engine/scripts/verify-service-stage.mjs <full-candidate-commit>", "node --test engine/scripts/compiled-restore-rehearsal.test.mjs engine/scripts/verify-service-stage.test.mjs engine/scripts/plugin-privacy-scan.test.mjs"],
+      "working_directory": "separate #32 worktree at 8916d41d980306abbfe00db1e4e01a178c22a1a7",
+      "inputs": [
+        { "name": "Packaged candidate with compatible fixture, runtime and adapter", "state": "missing" },
+        { "name": "Separate #32 checker worktree at 8916d41d980306abbfe00db1e4e01a178c22a1a7 with isolated browser-auth and identity-provider test harness", "state": "needed" },
+        { "name": "Combined save, restore, stale-authority and continuation comparisons", "state": "needed" }
+      ],
+      "gap": "The earlier compiled restore was executed with checker a366ff2 on staged source 03a1e21. This #31 checkout lacks the scripts; use a separate #32 checker worktree at 8916d41 for the complete listed commands and repeat against the final hardened candidate."
+    },
+    {
+      "id": "live-model-candidate",
+      "cases": ["A01", "A02", "A03", "A04", "A05", "A06", "A07", "A09", "A14", "A22", "A25", "A31", "A33", "A35", "A36", "A37", "A38", "A39"],
+      "layer": "live_model",
+      "status": "blocked",
+      "procedure_state": "partial",
+      "references": [{ "kind": "local", "path": "docs/contracts/issue-27-integrated-demo-runbook.md" }],
+      "commands": [],
+      "working_directory": null,
+      "inputs": [
+        { "name": "Same packaged hardened candidate, fixture and policy intent for the batch", "state": "missing" },
+        { "name": "Eligible actual host, displayed model and skill versions, separate owner decisions", "state": "needed" },
+        { "name": "Grounded objective relationship and nonwitness setup for A36", "state": "missing" },
+        { "name": "Per-attempt redacted traces and state-integrity outcomes", "state": "needed" },
+        { "name": "Separate fidelity, narration, spoiler, clarification, tool-count, latency and token results, marking unavailable telemetry", "state": "needed" }
+      ],
+      "gap": "The #27 runbook gives exact prompts and three earlier completed loops. A36's false-statement setup and a typed directional exit remain unverified; candidate-specific results have not been collected."
+    },
+    {
+      "id": "web-host-candidate",
+      "cases": ["A39", "A40", "A42"],
+      "layer": "host_device",
+      "status": "blocked",
+      "procedure_state": "partial",
+      "references": [
+        { "kind": "local", "path": "docs/contracts/issue-27-integrated-demo-runbook.md" },
+        { "kind": "external_commit", "revision": "8916d41d980306abbfe00db1e4e01a178c22a1a7", "path": "docs/evidence/release-readiness.md" }
+      ],
+      "commands": [],
+      "working_directory": null,
+      "inputs": [
+        { "name": "Packaged candidate and installation details", "state": "missing" },
+        { "name": "Actual supported browser, account or workspace eligibility, and owner-operated approvals", "state": "needed" },
+        { "name": "Host-specific import, reading, accessibility, retry, restore and cleanup observations", "state": "needed" }
+      ],
+      "gap": "The prior Windows Chrome evidence belongs to the #27 revision. The #32 host checklist is general and the final packaged candidate has not been exercised."
+    },
+    {
+      "id": "desktop-host-candidate",
+      "cases": ["A39", "A40", "A42"],
+      "layer": "host_device",
+      "status": "not_run",
+      "procedure_state": "partial",
+      "references": [{ "kind": "external_commit", "revision": "8916d41d980306abbfe00db1e4e01a178c22a1a7", "path": "docs/evidence/release-readiness.md" }],
+      "commands": [],
+      "working_directory": null,
+      "inputs": [
+        { "name": "Packaged candidate and actual desktop client access", "state": "unknown" },
+        { "name": "Client-specific installation, approval and interaction steps", "state": "missing" },
+        { "name": "Observed results and cleanup for any claimed desktop support", "state": "needed" }
+      ],
+      "gap": "The #32 checklist is cross-host. A client-specific executable or operator procedure and actual desktop trial are not yet recorded."
+    },
+    {
+      "id": "android-host-candidate",
+      "cases": ["A39", "A40", "A42"],
+      "layer": "host_device",
+      "status": "not_run",
+      "procedure_state": "partial",
+      "references": [{ "kind": "external_commit", "revision": "8916d41d980306abbfe00db1e4e01a178c22a1a7", "path": "docs/evidence/release-readiness.md" }],
+      "commands": [],
+      "working_directory": null,
+      "inputs": [
+        { "name": "Packaged candidate and a physical Android device with client access", "state": "unknown" },
+        { "name": "Device-specific installation, approval, keyboard and interaction steps", "state": "missing" },
+        { "name": "Observed results and cleanup for any claimed Android support", "state": "needed" }
+      ],
+      "gap": "The #32 checklist is cross-host. An actual-device procedure and trial are not yet recorded."
+    },
+    {
+      "id": "spoiler-trials-issue26",
+      "cases": ["A41"],
+      "layer": "live_model",
+      "status": "waived",
+      "procedure_state": "available",
+      "references": [{ "kind": "local", "path": "docs/evidence/g4-grounded-context-and-narration.md" }],
+      "waiver_evidence_ids": ["A41-hidden-state-live-waiver-issue26", "A41-prior-knowledge-live-waiver-issue26"],
+      "commands": [],
+      "working_directory": null,
+      "inputs": [
+        { "name": "The owner waiver and its issue #26 scope", "state": "available" },
+        { "name": "Exact-story fixture, model control and fresh sessions if later evaluated", "state": "optional" }
+      ],
+      "gap": "Both live disclosure trials remain unverified under the recorded #26 waiver. The optional protocol must not be reported as an observed trial."
+    }
+  ]
+}
