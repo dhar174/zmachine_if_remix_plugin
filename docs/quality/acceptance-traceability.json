@@ -5361,6 +5361,31 @@
             "Installation of the companion plugin archive, private import, and shared-state behavior remain unexercised in this trial. The existing app version was visible, but the exact installed skill package digest was unavailable.",
             "Desktop and physical Android remain unverified."
           ]
+        },
+        {
+          "evidence_id": "A40-issue32-approved-private-web-import",
+          "layer": "host_device",
+          "disposition": "partial",
+          "tested_revision": "2fbb22811945c9cf87430bb0fb2b0209fce49e7f",
+          "artifact_revision": "864f816e30584aa4abca92aacd98c89b7bdb7616",
+          "artifact": "docs/evidence/acceptance-report.md#component-and-earlier-host-intake",
+          "source_artifact": "https://github.com/dhar174/zmachine_if_remix_plugin/blob/864f816e30584aa4abca92aacd98c89b7bdb7616/docs/evidence/release-readiness.md#december-5-approved-private-upload-in-chatgpt-web",
+          "source_artifact_revision": "864f816e30584aa4abca92aacd98c89b7bdb7616",
+          "procedure": "Use the existing signed-in ChatGPT web plugin and the exact MIT preview service. Observe the owner-approved private upload, correlate the one-use upload with the named open tool, verify the story digest, and record the independently reviewed mode gate.",
+          "fixture_sha256": "96c80b804d4400ed1cf4f9e383727c4d7a0f2925e1eac4e6bbe15bd455190c2b",
+          "policy_sha256": null,
+          "runtime_revision": "6ac63e6b61144d4353a168df16c4ad5c22526f88",
+          "adapter_revision": "3eecd3dd599d876968539a139def6fa6ff2e4e132fbdc564671ff0a75f3f4a5c",
+          "model": "6.2 Astra",
+          "skill_release": null,
+          "execution_ids": [
+            "issue32-approved-private-web-import"
+          ],
+          "result": "The owner approved the seeded upload in Chrome. ChatGPT initially requested reconnection and then opened the single approved upload on the resumed service. The returned context included the expected digest. The next tool returned NEEDS_BROWSER_CONTROL for Editor.",
+          "limitations": [
+            "The checkpoint uses the existing installed app v1.0.1. The companion archive installation and exact installed skill package digest remain unverified.",
+            "The checkpoint ends before the owner mode switch, directive activation and restore. Windows desktop and physical Android remain unverified."
+          ]
         }
       ],
       "fixture_sha256": null,
@@ -6492,6 +6517,66 @@
       "shutdown_store_counts": { "private_uploads": 0, "private_stories": 0, "session_heads": 0, "requests": 0 },
       "cleanup": { "route_closed": true, "files_removed": false, "retained_files": 10 },
       "source_report": "https://github.com/dhar174/zmachine_if_remix_plugin/blob/3b2addba44d2fe14d9d7cabe1277f2eaf3675b26/docs/evidence/release-readiness.md#december-5-licensed-package-discovery"
+    },
+    {
+      "id": "issue32-approved-private-web-import",
+      "tested_revision": "2fbb22811945c9cf87430bb0fb2b0209fce49e7f",
+      "artifact_revision": "864f816e30584aa4abca92aacd98c89b7bdb7616",
+      "disposition": "partial",
+      "fixture_sha256": "96c80b804d4400ed1cf4f9e383727c4d7a0f2925e1eac4e6bbe15bd455190c2b",
+      "policy_sha256": null,
+      "runtime_revision": "6ac63e6b61144d4353a168df16c4ad5c22526f88",
+      "runtime_build": "d225d898a0c93b7efc020549d16bda391561632c3cc5b06dc62119d498863454",
+      "adapter_revision": "3eecd3dd599d876968539a139def6fa6ff2e4e132fbdc564671ff0a75f3f4a5c",
+      "model": "6.2 Astra",
+      "model_setting": "High",
+      "app_version": "1.0.1",
+      "skill_release": null,
+      "environment": {
+        "client": "ChatGPT web",
+        "browser": "Chrome 158.0.8127.108",
+        "os": "Windows 10.0.26340.0",
+        "node": "26.0.0",
+        "tunnel_client": "0.0.21"
+      },
+      "service_archive_sha256": "4025389e701e4022230ca757dd2aa9bf7a5c12700f403106f1d09fbe1e5997b0",
+      "observed_on": "2026-12-06",
+      "upload": {
+        "owner_approved": true,
+        "launch_alias": "<launch-1>",
+        "approved_upload_preserved_on_route_reopen": true,
+        "consumed": true
+      },
+      "host_observations": {
+        "initial_response_seconds": 32,
+        "followup_response_seconds": 11,
+        "reconnect_required": true,
+        "displayed_skills": 4,
+        "model_tokens": null
+      },
+      "reached_checkpoint": "awaiting_independent_editor_mode_control",
+      "tools": [
+        {
+          "sequence": 1,
+          "tool": "open_story_session",
+          "status": "CONTEXT",
+          "launch_alias": "<launch-1>",
+          "elapsed_ms": 999
+        },
+        {
+          "sequence": 2,
+          "tool": "set_input_mode",
+          "status": "NEEDS_BROWSER_CONTROL",
+          "elapsed_ms": 100
+        }
+      ],
+      "checkpoint_store_counts": {
+        "private_uploads": 0,
+        "private_stories": 1,
+        "session_heads": 0,
+        "requests": 0
+      },
+      "source_report": "https://github.com/dhar174/zmachine_if_remix_plugin/blob/864f816e30584aa4abca92aacd98c89b7bdb7616/docs/evidence/release-readiness.md#december-5-approved-private-upload-in-chatgpt-web"
     },
     {
       "id": "issue32-windows-node-version-save-boundary",
