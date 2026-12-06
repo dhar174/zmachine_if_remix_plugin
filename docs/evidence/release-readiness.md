@@ -513,9 +513,11 @@ Chrome 158.0.8127.108 on Windows 10.0.26340.0 rejected the canonical archive wra
 
 Chrome displayed the imported account-private qualification plugin, its four skills, and its connected fixture app. The installed plugin exposed **Try in chat**. A fresh chat selected it and displayed `6.2 Astra High`. The operator asked for independent file upload and to wait for the approved handle before starting the story. The isolated Ubuntu 22.04.5 WSL 2 coordinator verified the same signed artifact pin, started on Linux Node 24.23.0 with `docker-linux-v1`, and exposed only the intended loopback route. Secure MCP Tunnel 0.0.21 passed its diagnostic and active polling. Loopback returned metadata 200 and anonymous MCP and the private picker each returned 401. The independent Chrome picker offered **Sign in**. At the 2:33 p.m. Eastern checkpoint, the new store had zero uploads, private stories, drafts, active heads, turn requests, saved sessions, and recorded directives. Chrome model invocation and owner consent after this checkpoint require further evidence.
 
+At the 2:37 p.m. Eastern checkpoint the isolated service held one browser-approved upload. The stored bytes matched the pinned Z5 digest. The upload was set to expire at 3:35 p.m. Eastern. The read-only check still found zero imported stories and active heads. The approved handle stayed in the private trial.
+
 | Client | Candidate checkpoint |
 | --- | --- |
-| Chrome on Windows | Private archive installed and selected in the fresh conversation. Owner file selection, approval, gameplay, Editor, and restore are pending. |
+| Chrome on Windows | Private archive installed and selected in the fresh conversation. One approved seeded upload was staged. Digest and expiry were verified in the isolated service. Opening the staged upload, gameplay, Editor, and restore remain pending. |
 | ChatGPT desktop on Windows | The x64 application package version `1.2026.190.0` was present. Signed-in candidate discovery and tool use remain unverified. |
 | ChatGPT on physical Android | A physical device is available. Candidate discovery and tool use remain unverified. |
 
