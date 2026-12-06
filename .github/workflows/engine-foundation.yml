@@ -26,12 +26,26 @@ jobs:
       - name: Normalize checkout to LF bytes
         working-directory: .
         run: node .github/scripts/normalize-checkout.js
+      - name: Verify acceptance inventory
+        working-directory: .
+        run: node validation/check-acceptance-traceability.mjs
+      - name: Verify integrated trial trace assertions
+        working-directory: .
+        run: node validation/check-issue-27-trace-evidence.mjs
+      - name: Verify qualification inventory
+        working-directory: .
+        run: node validation/check-acceptance-qualification.mjs
+      - name: Test qualification reporting
+        working-directory: .
+        run: node --test validation/check-acceptance-qualification.test.mjs
       - run: npm install --global npm@11.12.1
       - run: npm ci
       - run: npm run build
       - run: npm run typecheck
       - run: npm run lint
       - run: npm run test:schema
+      - name: Test plugin archive layout and privacy checks
+        run: node --test scripts/plugin-privacy-scan.test.mjs
       - run: npm test
 
   node26-compatibility:
@@ -51,9 +65,23 @@ jobs:
       - name: Normalize checkout to LF bytes
         working-directory: .
         run: node .github/scripts/normalize-checkout.js
+      - name: Verify acceptance inventory
+        working-directory: .
+        run: node validation/check-acceptance-traceability.mjs
+      - name: Verify integrated trial trace assertions
+        working-directory: .
+        run: node validation/check-issue-27-trace-evidence.mjs
+      - name: Verify qualification inventory
+        working-directory: .
+        run: node validation/check-acceptance-qualification.mjs
+      - name: Test qualification reporting
+        working-directory: .
+        run: node --test validation/check-acceptance-qualification.test.mjs
       - run: npm ci
       - run: npm run build
       - run: npm run typecheck
       - run: npm run lint
       - run: npm run test:schema
+      - name: Test plugin archive layout and privacy checks
+        run: node --test scripts/plugin-privacy-scan.test.mjs
       - run: npm test

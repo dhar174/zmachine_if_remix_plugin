@@ -1,0 +1,69 @@
+{
+  "source_revision": "f3e91bd5b4a420d0c5b3c50ed4eaafdd9deaac2a",
+  "lockfile_sha256": "667aa12e9868fcbabcddbfbf7d51941d483dd261166f553c6c7376d8f046287e",
+  "direct_runtime_dependencies": {
+    "@modelcontextprotocol/server": "2.4.0",
+    "jose": "6.2.13",
+    "zod": "4.6.7"
+  },
+  "installed_package_count": 4,
+  "uninstalled_nonoptional_lock_paths": [],
+  "packages": [
+    {
+      "path": "node_modules/@modelcontextprotocol/core",
+      "name": "@modelcontextprotocol/core",
+      "version": "2.4.0",
+      "installed_license": "Apache-2.0",
+      "lock_license": "Apache-2.0",
+      "lifecycle_scripts": [],
+      "notices": [
+        {
+          "path": "LICENSE",
+          "sha256": "0382b0057770ca05e9c350a50aa3b1c1fea84da0bc81d723bf00b9aa841be58a"
+        }
+      ]
+    },
+    {
+      "path": "node_modules/@modelcontextprotocol/server",
+      "name": "@modelcontextprotocol/server",
+      "version": "2.4.0",
+      "installed_license": "Apache-2.0",
+      "lock_license": "Apache-2.0",
+      "lifecycle_scripts": [],
+      "notices": [
+        {
+          "path": "LICENSE",
+          "sha256": "0382b0057770ca05e9c350a50aa3b1c1fea84da0bc81d723bf00b9aa841be58a"
+        }
+      ]
+    },
+    {
+      "path": "node_modules/jose",
+      "name": "jose",
+      "version": "6.2.13",
+      "installed_license": "MIT",
+      "lock_license": "MIT",
+      "lifecycle_scripts": [],
+      "notices": [
+        {
+          "path": "LICENSE.md",
+          "sha256": "8078b0829d6c3e9ecde2f003e1966e4cad3efc6e7a640efbab0313cc166b1af1"
+        }
+      ]
+    },
+    {
+      "path": "node_modules/zod",
+      "name": "zod",
+      "version": "4.6.7",
+      "installed_license": "MIT",
+      "lock_license": "MIT",
+      "lifecycle_scripts": [],
+      "notices": [
+        {
+          "path": "LICENSE",
+          "sha256": "3f1189b28e3866e0d979968d466b78f813f76827cfdca1fbb124cc0a5c8841f8"
+        }
+      ]
+    }
+  ]
+}
