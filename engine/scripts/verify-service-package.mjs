@@ -329,7 +329,9 @@ async function main() {
     const gitVersion = command("git", ["--version"]).trim();
     const tarVersion = command("tar", ["--version"]).trim();
     const archive = join(scratch, "source.tar");
-    command("git", ["archive", "--format=tar", `--output=${archive}`, revision, ...sourcePaths]);
+    // The native checkpoint codec uses byte-for-byte identities for tracked runtime sources.
+    command("git", ["-c", "core.autocrlf=false", "-c", "core.eol=lf",
+      "archive", "--format=tar", `--output=${archive}`, revision, ...sourcePaths]);
     const archives = [];
     let buildInventory;
     let compilerVersion;

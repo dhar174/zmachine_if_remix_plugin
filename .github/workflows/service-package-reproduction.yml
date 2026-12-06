@@ -12,6 +12,8 @@ on:
       - engine/tsconfig*.json
       - experiments/vm-checkpoint/lib/**
       - experiments/vm-io/**
+      - LICENSE
+      - plugin/**
       - tests/fixtures/zmachine/**
 
 permissions:
@@ -23,6 +25,7 @@ jobs:
     timeout-minutes: 12
     outputs:
       archive_sha256: ${{ steps.package.outputs.archive_sha256 }}
+      plugin_sha256: ${{ steps.package.outputs.plugin_sha256 }}
     steps: &package_steps
       - uses: actions/checkout@v4
         with:
@@ -51,20 +54,23 @@ jobs:
 
           $revision = git rev-parse HEAD
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          $env:TMP = $env:RUNNER_TEMP
-          $env:TEMP = $env:RUNNER_TEMP
-          $env:TMPDIR = $env:RUNNER_TEMP
           $archive = Join-Path $env:RUNNER_TEMP 'service-package.tar'
           node engine/scripts/verify-service-package.mjs $revision --output $archive
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $digest = (Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash.ToLowerInvariant()
           "archive_sha256=$digest" >> $env:GITHUB_OUTPUT
 
+          $pluginResult = node engine/scripts/verify-plugin-archive.mjs $revision
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $plugin = ($pluginResult -join "`n") | ConvertFrom-Json
+          "plugin_sha256=$($plugin.archive_sha256)" >> $env:GITHUB_OUTPUT
+
   package-windows:
     runs-on: windows-latest
     timeout-minutes: 12
     outputs:
       archive_sha256: ${{ steps.package.outputs.archive_sha256 }}
+      plugin_sha256: ${{ steps.package.outputs.plugin_sha256 }}
     steps: *package_steps
 
   compare-packages:
@@ -73,8 +79,10 @@ jobs:
     env:
       UBUNTU_ARCHIVE_SHA256: ${{ needs.package-ubuntu.outputs.archive_sha256 }}
       WINDOWS_ARCHIVE_SHA256: ${{ needs.package-windows.outputs.archive_sha256 }}
+      UBUNTU_PLUGIN_SHA256: ${{ needs.package-ubuntu.outputs.plugin_sha256 }}
+      WINDOWS_PLUGIN_SHA256: ${{ needs.package-windows.outputs.plugin_sha256 }}
     steps:
-      - name: Compare the verified service digests
+      - name: Compare the verified archive digests
         shell: bash
         run: |
           set -euo pipefail
@@ -82,3 +90,7 @@ jobs:
           printf 'Windows archive SHA-256 %s\n' "$WINDOWS_ARCHIVE_SHA256"
           [[ "$UBUNTU_ARCHIVE_SHA256" =~ ^[a-f0-9]{64}$ ]]
           test "$UBUNTU_ARCHIVE_SHA256" = "$WINDOWS_ARCHIVE_SHA256"
+          printf 'Ubuntu plugin SHA-256 %s\n' "$UBUNTU_PLUGIN_SHA256"
+          printf 'Windows plugin SHA-256 %s\n' "$WINDOWS_PLUGIN_SHA256"
+          [[ "$UBUNTU_PLUGIN_SHA256" =~ ^[a-f0-9]{64}$ ]]
+          test "$UBUNTU_PLUGIN_SHA256" = "$WINDOWS_PLUGIN_SHA256"
