@@ -4,7 +4,7 @@ import { spawn, spawnSync } from "node:child_process";
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import { once } from "node:events";
 import { closeSync, constants, existsSync, fstatSync, lstatSync, mkdirSync, openSync, readdirSync,
-  readFileSync, readlinkSync, realpathSync, unlinkSync, writeFileSync, writeSync } from "node:fs";
+  readFileSync, readlinkSync, realpathSync, renameSync, rmdirSync, unlinkSync, writeFileSync, writeSync } from "node:fs";
 import { performance } from "node:perf_hooks";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
@@ -28,7 +28,7 @@ const markerStat = (path, directory, permission) => {
   if (!directory) assert.equal(stat.nlink, 1);
   return stat;
 };
-const readMarker = (path) => {
+const readMarkerBinding = (path) => {
   const fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW);
   try {
     const stat = fstatSync(fd);
@@ -36,7 +36,7 @@ const readMarker = (path) => {
     assert.equal(stat.uid, process.getuid());
     assert.equal(stat.mode & 0o777, 0o600);
     assert.equal(stat.nlink, 1);
-    return readFileSync(fd, "utf8");
+    return { value: readFileSync(fd, "utf8"), dev: stat.dev, ino: stat.ino };
   } finally { closeSync(fd); }
 };
 const identityOfParent = () => {
@@ -67,21 +67,30 @@ const directChecks = () => {
     expectRefusal(childMode, childEnvironment("/tmp/not-a-rehearsal-run", "0".repeat(64)));
   }
 };
+const waitFile = (path) => {
+  const deadline = Date.now() + 20_000;
+  const sleep = new Int32Array(new SharedArrayBuffer(4));
+  while (!existsSync(path)) {
+    if (Date.now() >= deadline) throw new Error("Test gate expired.");
+    Atomics.wait(sleep, 0, 0, 10);
+  }
+};
 if (mode === "--guard-check" && targetLease === undefined && extra.length === 0) {
   directChecks();
   writeSync(1, JSON.stringify({ direct_mode_attempts_refused: modes.length * 2, docker_started: false }) + "\n");
   process.exit(0);
 }
 
-const authorizeChild = (childMode) => {
-  const directory = process.env.ZIRP_101_TEST_RUN;
-  const token = process.env.ZIRP_101_TEST_TOKEN;
+const authorizeChild = (childMode, environment = process.env) => {
+  const directory = environment.ZIRP_101_TEST_RUN;
+  const token = environment.ZIRP_101_TEST_TOKEN;
   assert.equal(process.platform, "linux");
   assert.match(directory ?? "", /^\/tmp\/zirp-101-worker-contenders-[a-f0-9]{32}$/u);
   assert.match(token ?? "", /^[a-f0-9]{64}$/u);
   assert.equal(realpathSync(directory), directory);
   const dirStat = markerStat(directory, true, 0o700);
-  const manifest = JSON.parse(readMarker(join(directory, "run.json")));
+  const marker = readMarkerBinding(join(directory, "run.json"));
+  const manifest = JSON.parse(marker.value);
   assert.deepEqual(Object.keys(manifest).sort(), ["dev", "directory", "ino", "parent", "tokens", "uid", "version"]);
   assert.equal(manifest.version, 1);
   assert.equal(manifest.directory, directory);
@@ -113,24 +122,150 @@ const authorizeChild = (childMode) => {
   }
   const ticket = join(directory, "used-" + childMode);
   mkdirSync(ticket, { mode: 0o700 });
-  markerStat(ticket, true, 0o700);
+  const ticketStat = markerStat(ticket, true, 0o700);
   assert.deepEqual(readdirSync(ticket), []);
-  return { directory, parent: manifest.parent };
+  return { directory, parent: manifest.parent, mode: childMode, tokenHash: expected,
+    directoryId: { dev: dirStat.dev, ino: dirStat.ino }, marker,
+    ticketId: { dev: ticketStat.dev, ino: ticketStat.ino } };
 };
+
+// Read-only: a consumed ticket remains bound to the same run, marker, role and parent.
+const revalidateChild = (binding, environment = process.env) => {
+  assert.equal(environment.ZIRP_101_TEST_RUN, binding.directory);
+  const token = environment.ZIRP_101_TEST_TOKEN;
+  assert.match(token ?? "", /^[a-f0-9]{64}$/u);
+  assert.equal(realpathSync(binding.directory), binding.directory);
+  const directoryStat = markerStat(binding.directory, true, 0o700);
+  assert.deepEqual({ dev: directoryStat.dev, ino: directoryStat.ino }, binding.directoryId);
+  assert.deepEqual(readMarkerBinding(join(binding.directory, "run.json")), binding.marker);
+  const manifest = JSON.parse(binding.marker.value);
+  assert.equal(manifest.tokens[binding.mode], binding.tokenHash);
+  assert.equal(timingSafeEqual(Buffer.from(sha(Buffer.from(token, "hex")), "hex"), Buffer.from(binding.tokenHash, "hex")), true);
+  assert.deepEqual(identityOfParent(), binding.parent);
+  const ticket = join(binding.directory, "used-" + binding.mode);
+  const ticketStat = markerStat(ticket, true, 0o700);
+  assert.deepEqual({ dev: ticketStat.dev, ino: ticketStat.ino }, binding.ticketId);
+  assert.deepEqual(readdirSync(ticket), []);
+};
+
+// Exercises the same post-gate check against only an owned, disposable scratch fixture.
+if (mode === "--binding-check" && targetLease === undefined && extra.length === 0) {
+  assert.equal(process.platform, "linux");
+  assert.equal(realpathSync("/tmp"), "/tmp");
+  const scratch = "/tmp/zirp-101-worker-contenders-" + randomBytes(16).toString("hex");
+  mkdirSync(scratch, { mode: 0o700 });
+  const dirStat = markerStat(scratch, true, 0o700);
+  assert.equal(realpathSync(scratch), scratch);
+  assert.deepEqual(readdirSync(scratch), []);
+  const testTokens = Object.fromEntries(modes.map((name) => [name, randomBytes(32).toString("hex")]));
+  const hashes = Object.fromEntries(modes.map((name) => [name, sha(Buffer.from(testTokens[name], "hex"))]));
+  const manifest = JSON.stringify({ version: 1, directory: scratch, dev: dirStat.dev, ino: dirStat.ino,
+    uid: process.getuid(), parent: identityOfParent(), tokens: hashes });
+  const marker = join(scratch, "run.json");
+  writeFileSync(marker, manifest, { flag: "wx", mode: 0o600 });
+  assert.equal(readMarkerBinding(marker).value, manifest);
+  const environment = childEnvironment(scratch, testTokens.owner);
+  const binding = authorizeChild("owner", environment);
+  revalidateChild(binding, environment);
+  const gate = join(scratch, "test-gate");
+  const rejectAfterGate = (env = environment) => {
+    writeFileSync(gate, "go", { flag: "wx", mode: 0o600 });
+    assert.equal(readFileSync(gate, "utf8"), "go");
+    waitFile(gate);
+    assert.throws(() => revalidateChild(binding, env));
+    unlinkSync(gate);
+    assert.equal(existsSync(gate), false);
+  };
+  const wrongToken = testTokens.owner === "0".repeat(64) ? "1".repeat(64) : "0".repeat(64);
+  rejectAfterGate(childEnvironment(scratch, wrongToken));
+  revalidateChild(binding, environment);
+
+  const savedMarker = join(scratch, "run.saved");
+  assert.equal(existsSync(savedMarker), false);
+  renameSync(marker, savedMarker);
+  assert.deepEqual(readMarkerBinding(savedMarker), binding.marker);
+  writeFileSync(marker, manifest, { flag: "wx", mode: 0o600 });
+  const replacementMarker = readMarkerBinding(marker);
+  assert.equal(replacementMarker.value, manifest);
+  assert.notDeepEqual({ dev: replacementMarker.dev, ino: replacementMarker.ino },
+    { dev: binding.marker.dev, ino: binding.marker.ino });
+  rejectAfterGate();
+  assert.deepEqual(readMarkerBinding(marker), replacementMarker);
+  unlinkSync(marker);
+  assert.deepEqual(readMarkerBinding(savedMarker), binding.marker);
+  renameSync(savedMarker, marker);
+  revalidateChild(binding, environment);
+
+  const ticket = join(scratch, "used-owner");
+  const savedTicket = join(scratch, "used-owner.saved");
+  assert.equal(existsSync(savedTicket), false);
+  renameSync(ticket, savedTicket);
+  const originalTicket = markerStat(savedTicket, true, 0o700);
+  assert.deepEqual({ dev: originalTicket.dev, ino: originalTicket.ino }, binding.ticketId);
+  mkdirSync(ticket, { mode: 0o700 });
+  const replacementTicket = markerStat(ticket, true, 0o700);
+  assert.notDeepEqual({ dev: replacementTicket.dev, ino: replacementTicket.ino }, binding.ticketId);
+  rejectAfterGate();
+  assert.deepEqual(readdirSync(ticket), []);
+  const checkedTicket = markerStat(ticket, true, 0o700);
+  assert.deepEqual({ dev: checkedTicket.dev, ino: checkedTicket.ino },
+    { dev: replacementTicket.dev, ino: replacementTicket.ino });
+  rmdirSync(ticket);
+  const savedTicketStat = markerStat(savedTicket, true, 0o700);
+  assert.deepEqual({ dev: savedTicketStat.dev, ino: savedTicketStat.ino }, binding.ticketId);
+  renameSync(savedTicket, ticket);
+  revalidateChild(binding, environment);
+
+  const savedScratch = scratch + "-binding-saved";
+  assert.equal(existsSync(savedScratch), false);
+  renameSync(scratch, savedScratch);
+  const originalScratch = markerStat(savedScratch, true, 0o700);
+  assert.deepEqual({ dev: originalScratch.dev, ino: originalScratch.ino }, binding.directoryId);
+  mkdirSync(scratch, { mode: 0o700 });
+  const replacementScratch = markerStat(scratch, true, 0o700);
+  assert.notDeepEqual({ dev: replacementScratch.dev, ino: replacementScratch.ino }, binding.directoryId);
+  rejectAfterGate();
+  assert.deepEqual(readdirSync(scratch), []);
+  const checkedScratch = markerStat(scratch, true, 0o700);
+  assert.deepEqual({ dev: checkedScratch.dev, ino: checkedScratch.ino },
+    { dev: replacementScratch.dev, ino: replacementScratch.ino });
+  rmdirSync(scratch);
+  const savedScratchStat = markerStat(savedScratch, true, 0o700);
+  assert.deepEqual({ dev: savedScratchStat.dev, ino: savedScratchStat.ino }, binding.directoryId);
+  renameSync(savedScratch, scratch);
+  revalidateChild(binding, environment);
+
+  assert.equal(existsSync(join(scratch, "journal.sqlite")), false);
+  assert.deepEqual(readMarkerBinding(marker), binding.marker);
+  unlinkSync(marker);
+  const finalTicket = markerStat(ticket, true, 0o700);
+  assert.deepEqual({ dev: finalTicket.dev, ino: finalTicket.ino }, binding.ticketId);
+  assert.deepEqual(readdirSync(ticket), []);
+  rmdirSync(ticket);
+  const finalScratch = markerStat(scratch, true, 0o700);
+  assert.deepEqual({ dev: finalScratch.dev, ino: finalScratch.ino }, binding.directoryId);
+  assert.deepEqual(readdirSync(scratch), []);
+  rmdirSync(scratch);
+  assert.equal(existsSync(scratch), false);
+  writeSync(1, JSON.stringify({ gate_rejected: ["token", "marker", "ticket", "directory"],
+    original_binding_restored: true, synthetic_scratch_removed: true, docker_started: false }) + "\n");
+  process.exit(0);
+}
 
 let directory;
 let tokens;
 let manifestText;
+let manifestBinding;
 let parentIdentity;
 let scratchStat;
-let childParentIdentity;
+let childBinding;
 if (modes.includes(mode)) {
   if (extra.length || (mode === "owner" && targetLease !== undefined) ||
       (mode !== "owner" && (!/^[a-f0-9]{32}$/u.test(targetLease ?? "") || !/^[a-f0-9]{64}$/u.test(targetContainer ?? "")))) refuse();
   try {
     const authorization = authorizeChild(mode);
     directory = authorization.directory;
-    childParentIdentity = authorization.parent;
+    childBinding = authorization;
   } catch { refuse(); }
 } else if (mode === undefined && targetLease === undefined && extra.length === 0) {
   assert.equal(process.platform, "linux");
@@ -149,7 +284,8 @@ if (modes.includes(mode)) {
   manifestText = JSON.stringify({ version: 1, directory, dev: stat.dev, ino: stat.ino,
     uid: process.getuid(), parent: parentIdentity, tokens: hashes });
   writeFileSync(join(directory, "run.json"), manifestText, { flag: "wx", mode: 0o600 });
-  assert.equal(readMarker(join(directory, "run.json")), manifestText);
+  manifestBinding = readMarkerBinding(join(directory, "run.json"));
+  assert.equal(manifestBinding.value, manifestText);
   assert.deepEqual(readdirSync(directory), ["run.json"]);
 } else refuse();
 
@@ -158,27 +294,22 @@ const startGate = directory + "/start";
 const releaseGate = directory + "/release";
 const claim = payloadDigest(Buffer.from("owned-worker-contender-claim"));
 const payload = Buffer.from(JSON.stringify({ request: { kind: "bootstrap" } }));
-const assertChildParent = () => assert.deepEqual(identityOfParent(), childParentIdentity);
-const waitFile = (path) => {
-  const deadline = Date.now() + 20_000;
-  const sleep = new Int32Array(new SharedArrayBuffer(4));
-  while (!existsSync(path)) {
-    if (Date.now() >= deadline) throw new Error("Test gate expired.");
-    Atomics.wait(sleep, 0, 0, 10);
-  }
-};
+const assertChildRun = () => revalidateChild(childBinding);
 
 if (mode === "owner") {
-  assertChildParent();
+  assertChildRun();
   const supervisor = await DockerWorkerSupervisor.start(database);
   const original = SupervisorJournal.prototype.attach;
   SupervisorJournal.prototype.attach = function (lease, container) {
+    assertChildRun();
     writeSync(1, JSON.stringify({ kind: "owner-window", lease, container }) + "\n");
     Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20_000);
+    assertChildRun();
     return original.call(this, lease, container);
   };
   writeSync(1, JSON.stringify({ kind: "owner-ready", identity: currentProcessIdentity() }) + "\n");
   await once(process.stdin, "data", { signal: AbortSignal.timeout(10_000) });
+  assertChildRun();
   await supervisor.execute(payload, claim, AbortSignal.timeout(30_000));
   throw new Error("The owned coordinator was not interrupted.");
 } else if (mode === "contender-a" || mode === "contender-b") {
@@ -186,24 +317,27 @@ if (mode === "owner") {
   assert.match(targetContainer ?? "", /^[a-f0-9]{64}$/u);
   const original = SupervisorJournal.prototype.recordRemovalTarget;
   SupervisorJournal.prototype.recordRemovalTarget = function (lease, container, token) {
+    assertChildRun();
     if (lease === targetLease && container === targetContainer && token) {
-      assertChildParent();
       const row = this.get(lease);
       assert.equal(row?.state, "removing");
       assert.equal(row.token, token);
       assert.deepEqual(JSON.parse(row.recovery), currentProcessIdentity());
       const otherToken = token === "f".repeat(32) ? "e".repeat(32) : "f".repeat(32);
+      assertChildRun();
       assert.equal(original.call(this, lease, container, otherToken), false);
+      assertChildRun();
       assert.equal(this.finish(lease, otherToken), false);
       writeSync(1, JSON.stringify({ kind: "winner-held", identity: currentProcessIdentity(), wrong_token_fenced: true }) + "\n");
       waitFile(releaseGate);
-      assertChildParent();
+      assertChildRun();
     }
+    assertChildRun();
     return original.call(this, lease, container, token);
   };
   writeSync(1, JSON.stringify({ kind: "ready", identity: currentProcessIdentity() }) + "\n");
   waitFile(startGate);
-  assertChildParent();
+  assertChildRun();
   try {
     await DockerWorkerSupervisor.start(database);
     writeSync(1, JSON.stringify({ kind: "winner-complete" }) + "\n");
@@ -211,18 +345,19 @@ if (mode === "owner") {
     // Negative journal checks below must call the real method, not the pause hook.
     SupervisorJournal.prototype.recordRemovalTarget = original;
     assert.equal(error.message, "Another supervisor retains an active worker.");
-    assertChildParent();
+    assertChildRun();
     const journal = new SupervisorJournal(database);
     try {
+      assertChildRun();
       const row = journal.get(targetLease);
       assert.equal(row?.state, "removing");
       assert.match(row.token ?? "", /^[a-f0-9]{32}$/u);
       const ownToken = row.token === "d".repeat(32) ? "c".repeat(32) : "d".repeat(32);
-      assert.equal(journal.claimRecovery(targetLease, ownToken), false);
-      assert.equal(journal.recordRemovalTarget(targetLease, targetContainer, ownToken), false);
-      assert.equal(journal.finish(targetLease, ownToken), false);
-      assert.equal(journal.recordRemovalTarget(targetLease, targetContainer, row.token), false);
-      assert.equal(journal.finish(targetLease, row.token), false);
+      assertChildRun(); assert.equal(journal.claimRecovery(targetLease, ownToken), false);
+      assertChildRun(); assert.equal(journal.recordRemovalTarget(targetLease, targetContainer, ownToken), false);
+      assertChildRun(); assert.equal(journal.finish(targetLease, ownToken), false);
+      assertChildRun(); assert.equal(journal.recordRemovalTarget(targetLease, targetContainer, row.token), false);
+      assertChildRun(); assert.equal(journal.finish(targetLease, row.token), false);
       writeSync(1, JSON.stringify({ kind: "loser-denied", claim_fenced: true, target_fenced: true, finish_fenced: true }) + "\n");
     } finally { journal.close(); }
   }
@@ -233,7 +368,7 @@ if (mode === "owner") {
     const stat = markerStat(directory, true, 0o700);
     assert.equal(stat.dev, scratchStat.dev);
     assert.equal(stat.ino, scratchStat.ino);
-    assert.equal(readMarker(join(directory, "run.json")), manifestText);
+    assert.deepEqual(readMarkerBinding(join(directory, "run.json")), manifestBinding);
     assert.deepEqual(currentProcessIdentity(), parentIdentity);
   };
   assertOwnedScratch();
@@ -355,6 +490,7 @@ if (mode === "owner") {
     const winner = held === 0 ? first : second;
     const winnerIdentity = held === 0 ? firstReady.identity : secondReady.identity;
     assert.deepEqual(results[held].identity, winnerIdentity);
+    assertOwnedScratch();
     const during = journal.get(window.lease);
     assert.equal(during.state, "removing");
     assert.equal(during.container, null);
@@ -370,10 +506,12 @@ if (mode === "owner") {
     assert.equal(readFileSync(releaseGate, "utf8"), "go");
     assert.equal((await completion).kind, "winner-complete");
     assert.equal(find(window.lease), "");
+    assertOwnedScratch();
     const finished = journal.get(window.lease);
     assert.equal(finished.state, "reaped");
     assert.equal(finished.confirmed, 1);
     assert.equal(finished.container, window.container);
+    assertOwnedScratch();
     const rows = journal.rows();
     assert.ok(rows.length >= 3);
     assert.ok(rows.every((row) => row.state === "reaped" && row.confirmed === 1));
