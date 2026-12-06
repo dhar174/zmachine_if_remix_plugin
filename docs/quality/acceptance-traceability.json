@@ -4788,8 +4788,8 @@
           "skill_release": "1.0.0",
           "artifact_revision": null,
           "artifact": "docs/evidence/acceptance-report.md#component-and-earlier-host-intake",
-          "source_artifact": "https://github.com/dhar174/zmachine_if_remix_plugin/blob/0ad20226d73326b34ad541ab69d3aa42f6c518d7/docs/evidence/release-readiness.md#restore-across-the-native-transport-update",
-          "source_artifact_revision": "0ad20226d73326b34ad541ab69d3aa42f6c518d7",
+          "source_artifact": "https://github.com/dhar174/zmachine_if_remix_plugin/blob/9debedfd291d2b0ac83d181cf77b4c1df4820b12/docs/evidence/release-readiness.md#restore-across-the-native-transport-update",
+          "source_artifact_revision": "9debedfd291d2b0ac83d181cf77b4c1df4820b12",
           "procedure": "Build the companion plugin archive twice at the exact service source and compare it with the retained bytes. Verify the committed paths, MIT notice, and bounded privacy scan. Run the v1 layout regression.",
           "execution_ids": ["issue32-paired-v1-plugin-archive"],
           "result": "Two independent builds and the retained plugin archive matched. The v1 layout regression rejected an unlisted file and a missing reference. Older pinned archive layouts reproduced under the updated checker.",
@@ -6517,8 +6517,8 @@
       "adapter_revision": null,
       "model": null,
       "skill_release": "1.0.0",
-      "artifact_revision": "0ad20226d73326b34ad541ab69d3aa42f6c518d7",
-      "checker_revision": "0ad20226d73326b34ad541ab69d3aa42f6c518d7",
+      "artifact_revision": "9debedfd291d2b0ac83d181cf77b4c1df4820b12",
+      "checker_revision": "9debedfd291d2b0ac83d181cf77b4c1df4820b12",
       "observed_on": "2026-12-06",
       "environment": {
         "platform": "win32",
@@ -6534,7 +6534,7 @@
       "plugin_license_included": true,
       "bounded_privacy_marker_categories_clear": 6,
       "unlisted_file_and_missing_reference_denied": true,
-      "source_report": "https://github.com/dhar174/zmachine_if_remix_plugin/blob/0ad20226d73326b34ad541ab69d3aa42f6c518d7/docs/evidence/release-readiness.md#restore-across-the-native-transport-update"
+      "source_report": "https://github.com/dhar174/zmachine_if_remix_plugin/blob/9debedfd291d2b0ac83d181cf77b4c1df4820b12/docs/evidence/release-readiness.md#restore-across-the-native-transport-update"
     },
     {
       "id": "issue32-native-transport-linux-package",
