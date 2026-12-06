@@ -22,12 +22,14 @@ import { createFixtureExecutor } from "../src/fixture/synthetic-world.ts";
 import { fixtureServer } from "../src/mcp/server.ts";
 import { createDemoTrace } from "../src/mcp/demo-trace.ts";
 import { scopes } from "../src/mcp/tools.ts";
-import { capture, checkpointView, fingerprint, heidiStory, nativePayload, nativeStory, openStory, priorFixtureAdapter, priorInspectionAdapter, priorRelocationAdapter, restore, send, storyBytes } from "../src/native/checkpoint.ts";
+import { capture, checkpointView, fingerprint, heidiStory, nativePayload, nativeStory, openStory, priorFixtureAdapter,
+  priorInspectionAdapter, priorRelocationAdapter, priorWorkerTransportAdapter, restore, send, storyBytes } from "../src/native/checkpoint.ts";
 import { createNativeFixtureExecutor } from "../src/native/executor.ts";
 import { previewPolicy } from "../src/policy/policy-resolver.ts";
 import { TurnImage, failure } from "../src/turn/contracts.ts";
-import type { FaultPoint, TurnExecutor } from "../src/turn/contracts.ts";
+import type { Access, FaultPoint, TurnExecutor } from "../src/turn/contracts.ts";
 import { TurnService } from "../src/turn/service.ts";
+import { branchKey } from "../src/turn/sqlite-turns.ts";
 import { atPedestal, bridgeContext } from "../src/turn/extension-bridge.ts";
 import { remixStateRef } from "../src/world/model.ts";
 import { edit, endpoint, makeFixture, play, take } from "./turn-fixture.ts";
@@ -782,12 +784,12 @@ void test("bounded rules through authenticated MCP launch, approve, gossip, offe
   });
 });
 
-function publishedImage(path: string) {
+function publishedImage(path: string, scope?: Access) {
   const db = new DatabaseSync(path, { readOnly: true });
   try {
-    const row = z.object({ body: z.string() }).parse(db.prepare(
-      "SELECT body FROM checkpoints JOIN heads ON checkpoints.id=heads.checkpoint",
-    ).get());
+    const select = "SELECT body FROM checkpoints JOIN heads ON checkpoints.id=heads.checkpoint";
+    const record = scope ? db.prepare(select + " WHERE heads.branch=?").get(branchKey(scope)) : db.prepare(select).get();
+    const row = z.object({ body: z.string() }).parse(record);
     return TurnImage.parse(JSON.parse(row.body));
   } finally { db.close(); }
 }
@@ -1478,6 +1480,36 @@ void test("#27 runs the private seeded Z5 Play, generation, Editor, revisit and 
   assert.deepEqual(relocated.snapshot.world, portableImage.snapshot.world);
   assert.deepEqual(relocated.snapshot.policy, portableImage.snapshot.policy);
   assert.deepEqual(relocated.checkpoint.clocks, portableImage.checkpoint.clocks);
+
+  const transferKey = Buffer.alloc(32, 42);
+  const priorWorkerArchive = decodePortable(packageBytes, owner, transferKey);
+  assert.ok(priorWorkerArchive);
+  for (const entry of priorWorkerArchive) entry.image.checkpoint.adapter_build = priorWorkerTransportAdapter;
+  const priorWorkerPackage = encodePortable(priorWorkerArchive, transferKey);
+  assert.ok(priorWorkerPackage);
+  const decodedPriorWorker = decodePortable(priorWorkerPackage, owner, transferKey);
+  assert.ok(decodedPriorWorker, "The earlier adapter can retain its signed bridge history.");
+  assert.equal(canonicalDigest(decodedPriorWorker), canonicalDigest(priorWorkerArchive));
+  const priorWorkerUpload = take(destination.service.uploadPrivateStory(owner, "combined", storyBytes()));
+  const priorWorker = take(await destination.service.importPrivateSession(
+    owner, priorWorkerUpload, "request:demo-prior-worker-import", priorWorkerPackage));
+  const priorRef = { version, session_id: priorWorker.head.session_id, branch_id: priorWorker.head.branch_id };
+  const priorRead = async () => context.parse(await destination.call("get_turn_context", priorRef)).context;
+  const priorSave = await saveCombined(destination, (await priorRead()).head, "request:demo-prior-worker-save");
+  const priorReturn = { version, target: { ...(await priorRead()).head, request_id: "request:demo-prior-worker-return" }, action: leave };
+  const priorPrepared = prepared.parse(await destination.call("prepare_turn", priorReturn));
+  const returnResult = await destination.call("commit_turn", { ...priorReturn, ...priorPrepared });
+  assert.equal(receipt.parse(returnResult).receipt.time_cost, 0);
+  assert.deepEqual(await destination.call("commit_turn", { ...priorReturn, ...priorPrepared }), returnResult);
+  const priorRoll = await commitFixtureInput(destination, (await priorRead()).head, "request:demo-prior-worker-roll", { kind: "line", text: "roll" });
+  assert.deepEqual(receipt.parse(priorRoll.result).receipt.native_output, [expected.delta]);
+  const priorRestore = { version, target: { ...(await priorRead()).head, request_id: "request:demo-prior-worker-restore" }, save_id: priorSave };
+  await reviewRestore(destination, priorRestore);
+  assert.equal(outcome.parse(await destination.call("restore_session", priorRestore)).status, "RESTORED");
+  const restoredPriorWorker = publishedImage(join(destinationDir, "fixture.sqlite"), { ...priorRef, owner_id: owner });
+  assert.equal(restoredPriorWorker.checkpoint.adapter_build, priorWorkerTransportAdapter);
+  assert.deepEqual(restoredPriorWorker.native, portableImage.native);
+  assert.deepEqual(restoredPriorWorker.snapshot.world, portableImage.snapshot.world);
 
   const otherStory = readFileSync(new URL("../../tests/fixtures/zmachine/heidi/Heidi.z5", import.meta.url));
   const otherUpload = await destination.upload("/private-story", otherStory, "owner", { "x-upload-purpose": "open" });

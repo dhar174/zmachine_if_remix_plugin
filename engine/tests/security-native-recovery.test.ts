@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
-import { spawn, spawnSync } from "node:child_process";
+import childProcess, { spawn, spawnSync } from "node:child_process";
+import type { SpawnOptions } from "node:child_process";
 import { once } from "node:events";
+import { syncBuiltinESMExports } from "node:module";
 import { connect, createServer } from "node:net";
 import type { Socket } from "node:net";
 import { tmpdir } from "node:os";
@@ -133,4 +135,43 @@ void test("aborted native recreation leaves its image unchanged and a fresh recr
   assert.deepEqual(image, before);
   await nextTurn();
   assert.ok(activeProcesses() <= beforeProcesses);
+});
+
+void test("native worker bounds diagnostics across chunks without exposing them", async (context) => {
+  const realSpawn = childProcess.spawn;
+  const worker = fileURLToPath(new URL("../src/native/worker.ts", import.meta.url));
+  const exitSignals: (NodeJS.Signals | null)[] = [];
+  let secondWrite = 8_193;
+  const substitute = (_command: string, args: readonly string[], options: SpawnOptions) => {
+    assert.equal(args.at(-1), worker);
+    const script = `process.stderr.write(Buffer.alloc(8192, 'x'));
+      setTimeout(() => process.stderr.write(Buffer.alloc(${secondWrite}, 'x')), 25);
+      setTimeout(() => process.exit(0), 500);`;
+    const child = realSpawn(process.execPath, ["--eval", script], options);
+    child.once("close", (_code, signal) => { exitSignals.push(signal); });
+    return child;
+  };
+  const mock = context.mock.method(childProcess, "spawn", substitute as typeof childProcess.spawn);
+  syncBuiltinESMExports();
+  try {
+    const owner = OwnerId.parse("owner:diagnostic-bound");
+    const overflow = await openNativeFixture(owner);
+    assert.ok(!overflow.ok);
+    assert.equal(overflow.error.status, "ABORTED");
+    assert.equal(overflow.error.retry, "same_request");
+    assert.doesNotMatch(overflow.error.message, /x{8}/u);
+    assert.equal(exitSignals[0], "SIGTERM");
+
+    secondWrite = 8_192;
+    const atLimit = await openNativeFixture(owner);
+    assert.ok(!atLimit.ok);
+    assert.equal(atLimit.error.status, "CAPABILITY_MISSING");
+    assert.equal(atLimit.error.retry, "none");
+    assert.doesNotMatch(atLimit.error.message, /x{8}/u);
+    assert.equal(exitSignals[1], null);
+    assert.equal(mock.mock.callCount(), 2);
+  } finally {
+    mock.mock.restore();
+    syncBuiltinESMExports();
+  }
 });

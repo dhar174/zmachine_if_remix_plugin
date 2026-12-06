@@ -5,7 +5,7 @@ import { ResolverSnapshot } from "../policy/resolver-contracts.ts";
 import type { EffectRef, EntityProjection } from "../policy/resolver-contracts.ts";
 import { failure, ok } from "../turn/contracts.ts";
 import type { TurnImage } from "../turn/contracts.ts";
-import { checkpointView, entityId, nativeIdentity, nativePayload, nativeStory, objects, priorRelocationAdapter, storyBytes, validateCheckpoint } from "./checkpoint.ts";
+import { checkpointView, entityId, matchesCurrentNativeAdapter, nativeIdentity, nativePayload, nativeStory, objects, priorRelocationAdapter, storyBytes, validateCheckpoint } from "./checkpoint.ts";
 import { relocationCapability } from "./relocation-contract.ts";
 import type { NativeRelocation } from "./relocation-contract.ts";
 
@@ -115,7 +115,7 @@ type RelocationEvidence = "current" | "history";
 export function relocationCoverage(image: TurnImage, operation: NativeRelocation, evidence: RelocationEvidence = "current") {
   const { checkpoint } = image;
   const current = nativeIdentity();
-  const eligibleAdapter = checkpoint.adapter_build === current.adapter_build ||
+  const eligibleAdapter = matchesCurrentNativeAdapter(checkpoint.adapter_build) ||
     evidence === "history" && checkpoint.adapter_build === priorRelocationAdapter;
   if (checkpoint.story_sha256 !== nativeStory || checkpoint.runtime_build !== current.runtime_build ||
       !eligibleAdapter || checkpoint.checkpoint_format !== current.checkpoint_format ||

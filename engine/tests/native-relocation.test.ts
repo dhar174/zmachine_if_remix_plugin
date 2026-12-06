@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { OwnerId } from "../src/contracts.ts";
-import { capture, checkpointView, nativeIdentity, nativePayload, nativeStory, objects, openStory, priorInspectionAdapter, priorRelocationAdapter, send, storyBytes, validateCheckpoint } from "../src/native/checkpoint.ts";
+import { capture, checkpointView, nativeIdentity, nativePayload, nativeStory, objects, openStory, priorInspectionAdapter,
+  priorRelocationAdapter, priorWorkerTransportAdapter, send, storyBytes, validateCheckpoint } from "../src/native/checkpoint.ts";
 import { createNativeFixtureExecutor, openNativeFixture } from "../src/native/executor.ts";
 import { nativeEntities } from "../src/native/profiles.ts";
 import { applyRelocation, brassKeyRelocation, nativeInventoryMatches, nativeInventoryTransitionConsistent, observeRelocation, relocationCoverage } from "../src/native/relocation.ts";
@@ -64,6 +65,8 @@ void test("#29 fails closed at mismatched builds and character input", async () 
   const adapter = heldKey();
   const native = { ...nativePayload.parse(image.native), checkpoint: capture(adapter) };
   assert.equal(relocationCoverage({ ...image, native }, brassKeyRelocation).ok, true);
+  const priorTransport = { ...image, native, checkpoint: { ...image.checkpoint, adapter_build: priorWorkerTransportAdapter } };
+  assert.equal(relocationCoverage(priorTransport, brassKeyRelocation).ok, true);
   for (const mismatch of [
     { story_sha256: "f".repeat(64) },
     { runtime_build: "f".repeat(64) },

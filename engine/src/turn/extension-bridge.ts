@@ -1,6 +1,6 @@
 import { canonicalDigest, canonicalJson } from "../contracts.ts";
 import type { Json } from "../contracts.ts";
-import { checkpointView, nativeIdentity, nativePayload, nativeStory, objects, validateCheckpoint } from "../native/checkpoint.ts";
+import { checkpointView, matchesCurrentNativeAdapter, nativeIdentity, nativePayload, nativeStory, objects, validateCheckpoint } from "../native/checkpoint.ts";
 import { World, worldView } from "../world/model.ts";
 import { pedestalAnchor, pedestalRegion } from "./bridge-contracts.ts";
 import type { BridgeAction, BridgeReceipt, BridgeState } from "./bridge-contracts.ts";
@@ -16,7 +16,7 @@ export const extensionRoomId = (turn: ProducingTurn) =>
 function hasPedestalBuild({ checkpoint }: TurnImage): boolean {
   if (checkpoint.story_sha256 !== nativeStory) return false;
   const identity = nativeIdentity();
-  return checkpoint.runtime_build === identity.runtime_build && checkpoint.adapter_build === identity.adapter_build &&
+  return checkpoint.runtime_build === identity.runtime_build && matchesCurrentNativeAdapter(checkpoint.adapter_build) &&
     checkpoint.checkpoint_format === identity.checkpoint_format;
 }
 
