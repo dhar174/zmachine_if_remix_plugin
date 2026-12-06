@@ -1022,6 +1022,30 @@
           ]
         },
         {
+          "evidence_id": "A15-issue101-packaged-worker-cpu-recovery",
+          "layer": "fault_concurrency",
+          "disposition": "partial",
+          "tested_revision": "2fbb22811945c9cf87430bb0fb2b0209fce49e7f",
+          "fixture_sha256": "96c80b804d4400ed1cf4f9e383727c4d7a0f2925e1eac4e6bbe15bd455190c2b",
+          "policy_sha256": null,
+          "runtime_revision": "d225d898a0c93b7efc020549d16bda391561632c3cc5b06dc62119d498863454",
+          "adapter_revision": "3eecd3dd599d876968539a139def6fa6ff2e4e132fbdc564671ff0a75f3f4a5c",
+          "model": null,
+          "skill_release": null,
+          "artifact_revision": null,
+          "artifact": "docs/evidence/acceptance-report.md#separated-worker-release-gaps",
+          "source_artifact": "https://github.com/dhar174/zmachine_if_remix_plugin/blob/1f51b9d59e8a6f0b826a449694f65ce7ae0d0bb8/docs/evidence/issue-101-worker-termination-rehearsal.md#per-worker-cpu-limit-on-the-mit-preview-package",
+          "source_artifact_revision": "1f51b9d59e8a6f0b826a449694f65ce7ae0d0bb8",
+          "procedure": "Run the pinned two-owner CPU-limit rehearsal with the verified preview archive and public npm tarballs. Compare child limits, signal, cgroup counters, stored rows, and receipt replay.",
+          "execution_ids": [
+            "issue101-packaged-worker-cpu-recovery"
+          ],
+          "result": "The test verified the child soft and hard CPU limits at two seconds. The reporting parent observed SIGKILL with no ordinary exit code. The worker cgroup recorded about two CPU seconds and no new memory-limit or OOM events. The coordinator returned ABORTED with same_request before its deadline.",
+          "limitations": [
+            "The local test broker injected fixed CPU work before one compiled worker entry. The cgroup charge includes the reporting parent. Production supervision and actual client qualification remain open."
+          ]
+        },
+        {
           "evidence_id": "A15-issue101-typed-worker-termination",
           "layer": "fault_concurrency",
           "disposition": "partial",
@@ -2555,6 +2579,30 @@
           ]
         },
         {
+          "evidence_id": "A25-issue101-packaged-worker-cpu-recovery",
+          "layer": "fault_concurrency",
+          "disposition": "partial",
+          "tested_revision": "2fbb22811945c9cf87430bb0fb2b0209fce49e7f",
+          "fixture_sha256": "96c80b804d4400ed1cf4f9e383727c4d7a0f2925e1eac4e6bbe15bd455190c2b",
+          "policy_sha256": null,
+          "runtime_revision": "d225d898a0c93b7efc020549d16bda391561632c3cc5b06dc62119d498863454",
+          "adapter_revision": "3eecd3dd599d876968539a139def6fa6ff2e4e132fbdc564671ff0a75f3f4a5c",
+          "model": null,
+          "skill_release": null,
+          "artifact_revision": null,
+          "artifact": "docs/evidence/acceptance-report.md#separated-worker-release-gaps",
+          "source_artifact": "https://github.com/dhar174/zmachine_if_remix_plugin/blob/1f51b9d59e8a6f0b826a449694f65ce7ae0d0bb8/docs/evidence/issue-101-worker-termination-rehearsal.md#per-worker-cpu-limit-on-the-mit-preview-package",
+          "source_artifact_revision": "1f51b9d59e8a6f0b826a449694f65ce7ae0d0bb8",
+          "procedure": "Run the pinned two-owner CPU-limit rehearsal with the verified preview archive and public npm tarballs. Compare child limits, signal, cgroup counters, stored rows, and receipt replay.",
+          "execution_ids": [
+            "issue101-packaged-worker-cpu-recovery"
+          ],
+          "result": "Two owner sessions used the same request ID. The healthy owner committed while the faulted request held its claim. The identical retry committed the affected turn once, and both exact receipts replayed after SQLite reopened.",
+          "limitations": [
+            "The local test broker injected fixed CPU work before one compiled worker entry. The cgroup charge includes the reporting parent. Production supervision and actual client qualification remain open."
+          ]
+        },
+        {
           "evidence_id": "A25-issue101-integrated-concurrent-recovery",
           "layer": "fault_concurrency",
           "disposition": "partial",
@@ -3034,6 +3082,30 @@
           "result": "The affected head, checkpoint rows, request row, and event rows stayed fixed after a cgroup memory kill. The other session committed while the first request's claim was active.",
           "limitations": [
             "Local synthetic fixtures exercised the compiled coordinator through a test broker. Production supervision and actual client qualification remain open."
+          ]
+        },
+        {
+          "evidence_id": "A28-issue101-packaged-worker-cpu-recovery",
+          "layer": "fault_concurrency",
+          "disposition": "partial",
+          "tested_revision": "2fbb22811945c9cf87430bb0fb2b0209fce49e7f",
+          "fixture_sha256": "96c80b804d4400ed1cf4f9e383727c4d7a0f2925e1eac4e6bbe15bd455190c2b",
+          "policy_sha256": null,
+          "runtime_revision": "d225d898a0c93b7efc020549d16bda391561632c3cc5b06dc62119d498863454",
+          "adapter_revision": "3eecd3dd599d876968539a139def6fa6ff2e4e132fbdc564671ff0a75f3f4a5c",
+          "model": null,
+          "skill_release": null,
+          "artifact_revision": null,
+          "artifact": "docs/evidence/acceptance-report.md#separated-worker-release-gaps",
+          "source_artifact": "https://github.com/dhar174/zmachine_if_remix_plugin/blob/1f51b9d59e8a6f0b826a449694f65ce7ae0d0bb8/docs/evidence/issue-101-worker-termination-rehearsal.md#per-worker-cpu-limit-on-the-mit-preview-package",
+          "source_artifact_revision": "1f51b9d59e8a6f0b826a449694f65ce7ae0d0bb8",
+          "procedure": "Run the pinned two-owner CPU-limit rehearsal with the verified preview archive and public npm tarballs. Compare child limits, signal, cgroup counters, stored rows, and receipt replay.",
+          "execution_ids": [
+            "issue101-packaged-worker-cpu-recovery"
+          ],
+          "result": "After the CPU-limited child exited by SIGKILL, the head checkpoint, linked checkpoint fields, selected request fields, and empty event set matched the pre-fault state. The healthy session committed while the faulted request still held its claim.",
+          "limitations": [
+            "The local test broker injected fixed CPU work before one compiled worker entry. The cgroup charge includes the reporting parent. Production supervision and actual client qualification remain open."
           ]
         },
         {
@@ -7202,6 +7274,77 @@
       "max_active_workers": 2,
       "cleanup_verified": true,
       "source_report": "https://github.com/dhar174/zmachine_if_remix_plugin/blob/78a345b92d4de1e4318cbfdc9a3124fadaa00b90/docs/evidence/issue-101-worker-termination-rehearsal.md#worker-memory-limit-recovery-across-two-sessions"
+    },
+    {
+      "id": "issue101-packaged-worker-cpu-recovery",
+      "disposition": "passed",
+      "tested_revision": "2fbb22811945c9cf87430bb0fb2b0209fce49e7f",
+      "fixture_sha256": "96c80b804d4400ed1cf4f9e383727c4d7a0f2925e1eac4e6bbe15bd455190c2b",
+      "policy_sha256": null,
+      "runtime_revision": "d225d898a0c93b7efc020549d16bda391561632c3cc5b06dc62119d498863454",
+      "adapter_revision": "3eecd3dd599d876968539a139def6fa6ff2e4e132fbdc564671ff0a75f3f4a5c",
+      "model": null,
+      "skill_release": null,
+      "artifact_revision": "1f51b9d59e8a6f0b826a449694f65ce7ae0d0bb8",
+      "observed_on": "2026-12-06",
+      "service_archive_sha256": "4025389e701e4022230ca757dd2aa9bf7a5c12700f403106f1d09fbe1e5997b0",
+      "local_driver_sha256": "2092ad6a4e89dff713602beb72c5758d85a4ad2aaf572ce87ed15f31ca1b5efb",
+      "environment": {
+        "platform": "linux",
+        "node": "24.23.0",
+        "broker_node": "24.13.0",
+        "docker_engine": "29.8.0",
+        "npm": "11.12.1",
+        "image_base": "sha256:6bf06de8117fff9f34ff54aa84eac04906fef1af102cf31f1f685697afca887d",
+        "memory_max_bytes": 201326592,
+        "swap_max_bytes": 0,
+        "cpu_process_limit_seconds": 2,
+        "arch": "amd64",
+        "worker_pid_limit": 64,
+        "worker_cpu_equivalent": 1
+      },
+      "fault": {
+        "child_exit_code": null,
+        "child_signal": "SIGKILL",
+        "status": "ABORTED",
+        "retry_hint": "same_request",
+        "injection": "fixed synthetic CPU load before the compiled worker entry",
+        "signal_origin": "The configured limit and measurements support CPU-limit causation. The signal sender was not independently instrumented."
+      },
+      "trials": [
+        {
+          "worker_cgroup_cpu_usec_delta": 2013041,
+          "worker_wall_ms": 2842,
+          "healthy_commit_ms": 1546,
+          "fault_result_ms": 2875,
+          "memory_events_local_delta": {
+            "max": 0,
+            "oom": 0,
+            "oom_kill": 0
+          },
+          "test_image": "sha256:6fdec4c5d3cc3759c6f5f8ec46d71a0aa0366b5b158ce9e421e6fd73b35c9639"
+        },
+        {
+          "worker_cgroup_cpu_usec_delta": 2008487,
+          "worker_wall_ms": 2864,
+          "healthy_commit_ms": 1563,
+          "fault_result_ms": 2922,
+          "memory_events_local_delta": {
+            "max": 0,
+            "oom": 0,
+            "oom_kill": 0
+          },
+          "test_image": "sha256:180af8e781d13786d66e754c316664ea0925b1eeabcc0a6bc67126a2515d6a7b"
+        }
+      ],
+      "healthy_committed_while_fault_claim_active": true,
+      "identical_retry_published_once": true,
+      "both_exact_receipts_replayed_after_sqlite_reopen": true,
+      "worker_launches_each": 9,
+      "max_active_workers": 2,
+      "cleanup_verified": true,
+      "source_report": "https://github.com/dhar174/zmachine_if_remix_plugin/blob/1f51b9d59e8a6f0b826a449694f65ce7ae0d0bb8/docs/evidence/issue-101-worker-termination-rehearsal.md#per-worker-cpu-limit-on-the-mit-preview-package",
+      "failed_head_checkpoint_linked_metadata_selected_request_fields_and_empty_event_set_preserved": true
     },
     {
       "id": "issue101-integrated-concurrent-worker-recovery",
