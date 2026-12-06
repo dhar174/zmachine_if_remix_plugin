@@ -48,6 +48,18 @@ Use a redistributable fixture and an authenticated owner. Keep opaque identifier
 
 The recorded #27 live trial exercises this sequence in its pinned ChatGPT web configuration. The separate [restore runbook](issue-21-restore-runbook.md) describes replay and crash recovery in detail.
 
+## Prepare the private ChatGPT ZIP
+
+Use the verified, uncompressed canonical TAR for the selected qualification commit. The ChatGPT importer uses root-level skills and a host-specific interface and author manifest. The wrapper preserves the portable manifest, fixture reference, license, and four skills byte for byte. Use the `.app.json` mapping from the existing approved private connection. This step does not create a new connection.
+
+```sh
+python validation/build-private-chatgpt-plugin.py <canonical-tar> <private-app-mapping> \
+  --source <full-source-revision> --archive-sha256 <verified-canonical-sha256> \
+  --output <new-zip-in-restricted-trial-stage>
+```
+
+Check the printed canonical and ZIP digests. Use an access-restricted output directory outside the checkout. Keep the mapping and the resulting ZIP in that stage because they identify the private connection. Add the ZIP as a separate private plugin in signed-in ChatGPT. Verify the package name, the four skills, and the existing connected app before starting a fresh conversation. Record the actual per-client installation and usage controls. The Windows Desktop and Android trials use the same account-private candidate and the independent Windows browser for private authorizations. [Candidate packaging observations](../evidence/release-readiness.md#chatgpt-archive-import-and-private-preflight)
+
 ## Capture evidence from an actual client
 
 Use a fresh trial for each proposed client and record the service source, both archive digests, the seeded fixture digest, and the actual service Node version. Verify which app and skill versions the signed-in client exposes. Record an unavailable version as unavailable and leave the affected qualification open. Use a physical Android device for the Android trial.
