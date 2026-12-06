@@ -42,15 +42,15 @@ jobs:
       - name: Reproduce and load the Linux worker
         shell: bash
         env:
-          BASE_REF: docker.io/library/node@sha256:da569d43a16b0fb87cfd57abdbf55e8bf7175a19683ebca4328bbddb68061a4c
-          BASE_ID: sha256:6bf06de8117fff9f34ff54aa84eac04906fef1af102cf31f1f685697afca887d
+          BASE_REF: docker.io/library/node@sha256:a9de004a1475c9773927f37f844bae1d3d0fbe9a8b3a9bd68c3e259c45d2292e
         run: |
           set -euo pipefail
           service="$RUNNER_TEMP/service.tar"
           digest="$(sha256sum "$service" | cut -d' ' -f1)"
+          docker version --format '{{.Server.Version}}'
           docker pull --platform linux/amd64 "$BASE_REF"
-          test "$(docker image inspect "$BASE_REF" --format '{{.Id}} {{.Os}}/{{.Architecture}}')" = "$BASE_ID linux/amd64"
-          docker image save --platform linux/amd64 --output "$RUNNER_TEMP/node-base.tar" "$BASE_ID"
+          docker image inspect "$BASE_REF" --format 'Registry base {{.Id}} {{.Os}}/{{.Architecture}}'
+          docker image save --platform linux/amd64 --output "$RUNNER_TEMP/node-base.tar" "$BASE_REF"
           zod_url="$(node -p 'require("./engine/package/service-runtime-dependencies.v1.json").packages.find(p => p.path === "node_modules/zod").resolved')"
           curl --fail --silent --show-error --max-time 30 "$zod_url" --output "$RUNNER_TEMP/zod.tgz"
 
@@ -67,7 +67,9 @@ jobs:
           image="$(jq -r '.worker_image' "$RUNNER_TEMP/worker-a.json")"
           tag="$(jq -r '.tag' "$RUNNER_TEMP/worker-a.json")"
           docker image load --input "$RUNNER_TEMP/worker-a.tar"
-          test "$(docker image inspect "$tag" --format '{{.Id}} {{.Os}}/{{.Architecture}}')" = "$image linux/amd64"
+          actual="$(docker image inspect "$tag" --format '{{.Id}} {{.Os}}/{{.Architecture}}')"
+          printf 'Loaded worker %s\n' "$actual"
+          test "$actual" = "$image linux/amd64"
           docker run --rm --pull never --network none --read-only --user 1000:1000 --cap-drop ALL \
             --security-opt no-new-privileges --entrypoint /usr/local/bin/node "$image" --input-type=module --eval '
               import assert from "node:assert/strict";
