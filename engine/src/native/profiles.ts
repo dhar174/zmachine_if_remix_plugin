@@ -55,7 +55,7 @@ export function nativeReceiptMatches(previous: TurnImage | undefined, image: Tur
       const { item_id, to_id } = relocation.data;
       const operation = { kind: "native.relocate" as const, item_id, destination_id: to_id };
       if (old.adapter_build !== current.adapter_build || old.runtime_build !== current.runtime_build ||
-          old.checkpoint_format !== current.checkpoint_format || !relocationCoverage(previous, operation).ok) return false;
+          old.checkpoint_format !== current.checkpoint_format || !relocationCoverage(previous, operation, "history").ok) return false;
       const observed = observeRelocation(before.data.checkpoint, after.data.checkpoint, operation);
       return observed.ok && nonNativeResult && receipt.visibility === "owner" && receipt.time_cost === 0 &&
         canonicalJson(old.clocks) === canonicalJson(current.clocks) && canonicalJson(old.bridge ?? null) === canonicalJson(current.bridge ?? null) &&

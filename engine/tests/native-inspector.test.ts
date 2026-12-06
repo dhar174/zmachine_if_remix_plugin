@@ -2,7 +2,8 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { test } from "node:test";
 import type { Json } from "../src/contracts.ts";
-import { capture, checkpointView, fingerprint, nativeIdentity, nativeStory, objects, openStory, priorFixtureAdapter, restore, send, storyBytes, validateStoryBytes } from "../src/native/checkpoint.ts";
+import { capture, checkpointView, fingerprint, nativeIdentity, nativeStory, objects, openStory, priorFixtureAdapter,
+  priorWorkerTransportAdapter, restore, send, storyBytes, validateStoryBytes } from "../src/native/checkpoint.ts";
 import { inspectFixtureObjects, lookupFixtureCapability } from "../src/native/inspector.ts";
 
 const objectId = (number: number) => `native:${nativeStory}:${number}`;
@@ -18,9 +19,11 @@ void test("fixture inspector binds coverage to exact identity and supported inpu
   assert.ok(capability.value.preconditions.includes("exact current head"));
   assert.ok(capability.value.evidence.includes("engine/tests/fixture-mcp.test.ts"));
   assert.equal(lookupFixtureCapability(identity, "inspect.visible_objects", "character").ok, true);
-  const prior = lookupFixtureCapability({ ...identity, adapter_build: priorFixtureAdapter }, "inspect.visible_objects", "line");
-  assert.equal(prior.ok, true);
-  if (prior.ok) assert.equal(prior.value.identity.adapter_build, priorFixtureAdapter);
+  for (const adapter of [priorFixtureAdapter, priorWorkerTransportAdapter]) {
+    const prior = lookupFixtureCapability({ ...identity, adapter_build: adapter }, "inspect.visible_objects", "line");
+    assert.ok(prior.ok);
+    assert.equal(prior.value.identity.adapter_build, adapter);
+  }
   for (const changed of [
     { ...identity, story_sha256: "0".repeat(64) },
     { ...identity, runtime_build: "0".repeat(64) },

@@ -5,7 +5,8 @@ import { ResolverSnapshot } from "../policy/resolver-contracts.ts";
 import type { EffectRef, EntityProjection } from "../policy/resolver-contracts.ts";
 import { failure, ok } from "../turn/contracts.ts";
 import type { TurnImage } from "../turn/contracts.ts";
-import { checkpointView, entityId, nativeIdentity, nativePayload, nativeStory, objects, storyBytes, validateCheckpoint } from "./checkpoint.ts";
+import { checkpointView, entityId, nativeIdentity, nativePayload, nativeStory, objects, priorRelocationAdapter,
+  priorWorkerTransportAdapter, storyBytes, validateCheckpoint } from "./checkpoint.ts";
 import { relocationCapability } from "./relocation-contract.ts";
 import type { NativeRelocation } from "./relocation-contract.ts";
 
@@ -110,11 +111,15 @@ function eligibility(checkpoint: Json, operation: NativeRelocation) {
   } catch { return invalid(); }
 }
 
-export function relocationCoverage(image: TurnImage, operation: NativeRelocation) {
+type RelocationEvidence = "current" | "history";
+
+export function relocationCoverage(image: TurnImage, operation: NativeRelocation, evidence: RelocationEvidence = "current") {
   const { checkpoint } = image;
   const current = nativeIdentity();
+  const eligibleAdapter = checkpoint.adapter_build === current.adapter_build ||
+    evidence === "history" && (checkpoint.adapter_build === priorRelocationAdapter || checkpoint.adapter_build === priorWorkerTransportAdapter);
   if (checkpoint.story_sha256 !== nativeStory || checkpoint.runtime_build !== current.runtime_build ||
-      checkpoint.adapter_build !== current.adapter_build || checkpoint.checkpoint_format !== current.checkpoint_format ||
+      !eligibleAdapter || checkpoint.checkpoint_format !== current.checkpoint_format ||
       checkpoint.native_state.pending_input.kind !== "line" || checkpoint.bridge?.owner === "remix") return missing();
   return eligibility(nativePayload.parse(image.native).checkpoint, operation);
 }
@@ -164,10 +169,10 @@ export function nativeInventoryPlanningEntities(entities: EntityProjection[], ch
 export const relocationDeclaredEffects: EffectRef[] = [...relocationEffects,
   ...relocationPreconditions.map(({ entity_id, field }) => ({ entity_id, field, change: "read" as const }))];
 
-export function projectRelocation(image: TurnImage, operation: NativeRelocation) {
-  const scope = relocationCoverage(image, operation);
+export function projectRelocation(image: TurnImage, operation: NativeRelocation, evidence: RelocationEvidence = "current") {
+  const scope = relocationCoverage(image, operation, evidence);
   if (!scope.ok) return scope;
-  const identity = nativeIdentity(nativeStory);
+  const identity = { ...nativeIdentity(nativeStory), adapter_build: image.checkpoint.adapter_build };
   const pending = image.checkpoint.native_state.pending_input;
   const capability = { id: relocationCapability, operation: operation.kind, boundary: pending,
     preconditions: relocationPreconditions.map(({ name }) => name), effects: relocationEffects,
