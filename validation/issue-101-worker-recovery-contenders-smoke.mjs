@@ -115,7 +115,7 @@ const authorizeChild = (childMode) => {
   mkdirSync(ticket, { mode: 0o700 });
   markerStat(ticket, true, 0o700);
   assert.deepEqual(readdirSync(ticket), []);
-  return directory;
+  return { directory, parent: manifest.parent };
 };
 
 let directory;
@@ -123,10 +123,15 @@ let tokens;
 let manifestText;
 let parentIdentity;
 let scratchStat;
+let childParentIdentity;
 if (modes.includes(mode)) {
   if (extra.length || (mode === "owner" && targetLease !== undefined) ||
       (mode !== "owner" && (!/^[a-f0-9]{32}$/u.test(targetLease ?? "") || !/^[a-f0-9]{64}$/u.test(targetContainer ?? "")))) refuse();
-  try { directory = authorizeChild(mode); } catch { refuse(); }
+  try {
+    const authorization = authorizeChild(mode);
+    directory = authorization.directory;
+    childParentIdentity = authorization.parent;
+  } catch { refuse(); }
 } else if (mode === undefined && targetLease === undefined && extra.length === 0) {
   assert.equal(process.platform, "linux");
   assert.equal(process.env.ZIRP_101_TEST_RUN, undefined);
@@ -153,6 +158,7 @@ const startGate = directory + "/start";
 const releaseGate = directory + "/release";
 const claim = payloadDigest(Buffer.from("owned-worker-contender-claim"));
 const payload = Buffer.from(JSON.stringify({ request: { kind: "bootstrap" } }));
+const assertChildParent = () => assert.deepEqual(identityOfParent(), childParentIdentity);
 const waitFile = (path) => {
   const deadline = Date.now() + 20_000;
   const sleep = new Int32Array(new SharedArrayBuffer(4));
@@ -163,6 +169,7 @@ const waitFile = (path) => {
 };
 
 if (mode === "owner") {
+  assertChildParent();
   const supervisor = await DockerWorkerSupervisor.start(database);
   const original = SupervisorJournal.prototype.attach;
   SupervisorJournal.prototype.attach = function (lease, container) {
@@ -180,6 +187,7 @@ if (mode === "owner") {
   const original = SupervisorJournal.prototype.recordRemovalTarget;
   SupervisorJournal.prototype.recordRemovalTarget = function (lease, container, token) {
     if (lease === targetLease && container === targetContainer && token) {
+      assertChildParent();
       const row = this.get(lease);
       assert.equal(row?.state, "removing");
       assert.equal(row.token, token);
@@ -189,11 +197,13 @@ if (mode === "owner") {
       assert.equal(this.finish(lease, otherToken), false);
       writeSync(1, JSON.stringify({ kind: "winner-held", identity: currentProcessIdentity(), wrong_token_fenced: true }) + "\n");
       waitFile(releaseGate);
+      assertChildParent();
     }
     return original.call(this, lease, container, token);
   };
   writeSync(1, JSON.stringify({ kind: "ready", identity: currentProcessIdentity() }) + "\n");
   waitFile(startGate);
+  assertChildParent();
   try {
     await DockerWorkerSupervisor.start(database);
     writeSync(1, JSON.stringify({ kind: "winner-complete" }) + "\n");
@@ -201,6 +211,7 @@ if (mode === "owner") {
     // Negative journal checks below must call the real method, not the pause hook.
     SupervisorJournal.prototype.recordRemovalTarget = original;
     assert.equal(error.message, "Another supervisor retains an active worker.");
+    assertChildParent();
     const journal = new SupervisorJournal(database);
     try {
       const row = journal.get(targetLease);
