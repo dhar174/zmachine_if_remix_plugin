@@ -252,7 +252,7 @@ void test("diagnostic overflow during a native commit preserves the store and al
       assert.ok(!rejected.ok);
       assert.equal(rejected.error.status, "ABORTED");
       assert.equal(rejected.error.retry, "same_request");
-      assert.doesNotMatch(rejected.error.message, /x{8}/u);
+      assert.equal(rejected.error.message, "The native candidate did not complete within its worker bounds.");
       assert.equal(diagnosticBytes, 16_385);
       assert.equal(exitSignal, "SIGTERM");
       assert.equal(mock.mock.callCount(), 1);
