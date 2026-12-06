@@ -8,6 +8,7 @@ import { closeSync, constants, existsSync, fstatSync, lstatSync, mkdirSync, open
 import { performance } from "node:perf_hooks";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
+import { DatabaseSync } from "node:sqlite";
 import { fileURLToPath } from "node:url";
 import { DockerWorkerSupervisor, confinedContainer } from "../engine/dist/native/supervisor-docker.js";
 import { SupervisorJournal, currentProcessIdentity, processGone } from "../engine/dist/native/supervisor-journal.js";
@@ -39,6 +40,42 @@ const readMarkerBinding = (path) => {
     return { value: readFileSync(fd, "utf8"), dev: stat.dev, ino: stat.ino };
   } finally { closeSync(fd); }
 };
+const journalStatBinding = (stat) => {
+  assert.equal(stat.isFile(), true);
+  assert.equal(stat.uid, process.getuid());
+  assert.equal(stat.mode & 0o7777, 0o600);
+  assert.equal(stat.nlink, 1);
+  return { dev: stat.dev, ino: stat.ino, uid: stat.uid, mode: stat.mode & 0o7777, nlink: stat.nlink };
+};
+const readJournalBinding = (path) => {
+  const fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+  try { return journalStatBinding(fstatSync(fd)); } finally { closeSync(fd); }
+};
+const assertJournalBinding = (path, binding) => assert.deepEqual(readJournalBinding(path), binding);
+const createJournalBinding = (path) => {
+  const fd = openSync(path, constants.O_CREAT | constants.O_EXCL | constants.O_RDWR | constants.O_NOFOLLOW, 0o600);
+  let binding;
+  try {
+    const stat = fstatSync(fd);
+    assert.equal(stat.size, 0);
+    binding = journalStatBinding(stat);
+  } finally { closeSync(fd); }
+  assert.deepEqual(readJournalBinding(path), binding);
+  return binding;
+};
+const assertAbsent = (path) => {
+  try { lstatSync(path); } catch (error) { if (error?.code === "ENOENT") return; throw error; }
+  throw new Error("Unexpected existing rehearsal journal.");
+};
+const parseJournalBinding = (value) => {
+  const binding = JSON.parse(value ?? "null");
+  assert.deepEqual(Object.keys(binding ?? {}).sort(), ["dev", "ino", "mode", "nlink", "uid"]);
+  for (const key of ["dev", "ino", "uid", "mode", "nlink"]) assert.ok(Number.isSafeInteger(binding[key]) && binding[key] >= 0);
+  assert.equal(binding.uid, process.getuid());
+  assert.equal(binding.mode, 0o600);
+  assert.equal(binding.nlink, 1);
+  return binding;
+};
 const identityOfParent = () => {
   const current = currentProcessIdentity();
   const pid = process.ppid;
@@ -50,7 +87,8 @@ const identityOfParent = () => {
   assert.match(start ?? "", /^\d+$/u);
   return { pid, start, boot: current.boot, namespace: readlinkSync(`/proc/${pid}/ns/pid`) };
 };
-const childEnvironment = (directory, token) => ({ ZIRP_101_TEST_RUN: directory, ZIRP_101_TEST_TOKEN: token });
+const childEnvironment = (directory, token, journal) => ({ ZIRP_101_TEST_RUN: directory, ZIRP_101_TEST_TOKEN: token,
+  ...(journal ? { ZIRP_101_TEST_JOURNAL: JSON.stringify(journal) } : {}) });
 const expectRefusal = (childMode, environment = {}) => {
   const args = childMode === "owner" ? [childMode] : [childMode, "a".repeat(32), "b".repeat(64)];
   const result = spawnSync(process.execPath, ["--disable-warning=ExperimentalWarning", script, ...args],
@@ -103,18 +141,19 @@ const authorizeChild = (childMode, environment = process.env) => {
   assert.match(expected ?? "", /^[a-f0-9]{64}$/u);
   assert.equal(timingSafeEqual(Buffer.from(sha(Buffer.from(token, "hex")), "hex"), Buffer.from(expected, "hex")), true);
   const entries = readdirSync(directory).sort();
-  if (childMode === "owner") assert.deepEqual(entries, ["run.json"]);
+  let journal = null;
+  if (childMode === "owner") {
+    assert.equal(environment.ZIRP_101_TEST_JOURNAL, undefined);
+    assert.deepEqual(entries, ["run.json"]);
+    assertAbsent(join(directory, "journal.sqlite"));
+  }
   else {
     const allowed = new Set(["run.json", "journal.sqlite", "used-owner", "used-contender-a", "used-contender-b"]);
     assert.ok(entries.every((entry) => allowed.has(entry)));
     for (const required of ["run.json", "journal.sqlite", "used-owner"]) assert.ok(entries.includes(required));
     assert.equal(entries.includes("used-" + childMode), false);
-    const journalStat = lstatSync(join(directory, "journal.sqlite"));
-    assert.equal(journalStat.isFile(), true);
-    assert.equal(journalStat.isSymbolicLink(), false);
-    assert.equal(journalStat.uid, process.getuid());
-    assert.equal(journalStat.nlink, 1);
-    assert.equal(journalStat.mode & 0o022, 0);
+    journal = parseJournalBinding(environment.ZIRP_101_TEST_JOURNAL);
+    assert.deepEqual(readJournalBinding(join(directory, "journal.sqlite")), journal);
     for (const entry of entries.filter((name) => name.startsWith("used-"))) {
       markerStat(join(directory, entry), true, 0o700);
       assert.deepEqual(readdirSync(join(directory, entry)), []);
@@ -124,7 +163,7 @@ const authorizeChild = (childMode, environment = process.env) => {
   mkdirSync(ticket, { mode: 0o700 });
   const ticketStat = markerStat(ticket, true, 0o700);
   assert.deepEqual(readdirSync(ticket), []);
-  return { directory, parent: manifest.parent, mode: childMode, tokenHash: expected,
+  return { directory, parent: manifest.parent, mode: childMode, tokenHash: expected, journal,
     directoryId: { dev: dirStat.dev, ino: dirStat.ino }, marker,
     ticketId: { dev: ticketStat.dev, ino: ticketStat.ino } };
 };
@@ -142,6 +181,11 @@ const revalidateChild = (binding, environment = process.env) => {
   assert.equal(manifest.tokens[binding.mode], binding.tokenHash);
   assert.equal(timingSafeEqual(Buffer.from(sha(Buffer.from(token, "hex")), "hex"), Buffer.from(binding.tokenHash, "hex")), true);
   assert.deepEqual(identityOfParent(), binding.parent);
+  if (binding.mode === "owner") assert.equal(environment.ZIRP_101_TEST_JOURNAL, undefined);
+  else assert.deepEqual(parseJournalBinding(environment.ZIRP_101_TEST_JOURNAL), binding.journal);
+  const journalPath = join(binding.directory, "journal.sqlite");
+  if (binding.journal === null) assertAbsent(journalPath);
+  else assertJournalBinding(journalPath, binding.journal);
   const ticket = join(binding.directory, "used-" + binding.mode);
   const ticketStat = markerStat(ticket, true, 0o700);
   assert.deepEqual({ dev: ticketStat.dev, ino: ticketStat.ino }, binding.ticketId);
@@ -235,7 +279,42 @@ if (mode === "--binding-check" && targetLease === undefined && extra.length === 
   renameSync(savedScratch, scratch);
   revalidateChild(binding, environment);
 
-  assert.equal(existsSync(join(scratch, "journal.sqlite")), false);
+  const fixtureJournal = join(scratch, "journal.sqlite");
+  const savedJournal = scratch + "-journal-saved";
+  binding.journal = createJournalBinding(fixtureJournal);
+  const originalDb = new DatabaseSync(fixtureJournal);
+  try { originalDb.exec("PRAGMA user_version=7"); } finally { originalDb.close(); }
+  assertJournalBinding(fixtureJournal, binding.journal);
+  revalidateChild(binding, environment);
+  assertAbsent(savedJournal);
+  renameSync(fixtureJournal, savedJournal);
+  assertJournalBinding(savedJournal, binding.journal);
+  const replacementJournal = createJournalBinding(fixtureJournal);
+  assert.notDeepEqual(replacementJournal, binding.journal);
+  const replacementDb = new DatabaseSync(fixtureJournal);
+  try { replacementDb.exec("PRAGMA user_version=13"); } finally { replacementDb.close(); }
+  assertJournalBinding(fixtureJournal, replacementJournal);
+  rejectAfterGate();
+  assert.throws(() => authorizeChild("contender-a", childEnvironment(scratch, testTokens["contender-a"], binding.journal)));
+  assert.equal(existsSync(join(scratch, "used-contender-a")), false);
+  assert.throws(() => assertJournalBinding(fixtureJournal, binding.journal));
+  const verifyOriginal = new DatabaseSync(savedJournal, { readOnly: true });
+  const verifyReplacement = new DatabaseSync(fixtureJournal, { readOnly: true });
+  try {
+    assert.equal(verifyOriginal.prepare("PRAGMA user_version").get().user_version, 7);
+    assert.equal(verifyReplacement.prepare("PRAGMA user_version").get().user_version, 13);
+  } finally { verifyOriginal.close(); verifyReplacement.close(); }
+  assertJournalBinding(fixtureJournal, replacementJournal);
+  unlinkSync(fixtureJournal);
+  assertJournalBinding(savedJournal, binding.journal);
+  renameSync(savedJournal, fixtureJournal);
+  assertAbsent(savedJournal);
+  revalidateChild(binding, environment);
+  assertJournalBinding(fixtureJournal, binding.journal);
+  unlinkSync(fixtureJournal);
+  binding.journal = null;
+  revalidateChild(binding, environment);
+  assertAbsent(fixtureJournal);
   assert.deepEqual(readMarkerBinding(marker), binding.marker);
   unlinkSync(marker);
   const finalTicket = markerStat(ticket, true, 0o700);
@@ -247,7 +326,8 @@ if (mode === "--binding-check" && targetLease === undefined && extra.length === 
   assert.deepEqual(readdirSync(scratch), []);
   rmdirSync(scratch);
   assert.equal(existsSync(scratch), false);
-  writeSync(1, JSON.stringify({ gate_rejected: ["token", "marker", "ticket", "directory"],
+  writeSync(1, JSON.stringify({ gate_rejected: ["token", "marker", "ticket", "directory", "journal"],
+    contender_authorization_rejected: true, parent_journal_guard_rejected: true,
     original_binding_restored: true, synthetic_scratch_removed: true, docker_started: false }) + "\n");
   process.exit(0);
 }
@@ -271,6 +351,7 @@ if (modes.includes(mode)) {
   assert.equal(process.platform, "linux");
   assert.equal(process.env.ZIRP_101_TEST_RUN, undefined);
   assert.equal(process.env.ZIRP_101_TEST_TOKEN, undefined);
+  assert.equal(process.env.ZIRP_101_TEST_JOURNAL, undefined);
   assert.equal(realpathSync("/tmp"), "/tmp");
   directory = "/tmp/zirp-101-worker-contenders-" + randomBytes(16).toString("hex");
   mkdirSync(directory, { mode: 0o700 });
@@ -298,6 +379,12 @@ const assertChildRun = () => revalidateChild(childBinding);
 
 if (mode === "owner") {
   assertChildRun();
+  childBinding.journal = createJournalBinding(database);
+  assertChildRun();
+  const startPermission = once(process.stdin, "data", { signal: AbortSignal.timeout(10_000) });
+  writeSync(1, JSON.stringify({ kind: "owner-journal", identity: currentProcessIdentity(), journal: childBinding.journal }) + "\n");
+  await startPermission;
+  assertChildRun();
   const supervisor = await DockerWorkerSupervisor.start(database);
   const original = SupervisorJournal.prototype.attach;
   SupervisorJournal.prototype.attach = function (lease, container) {
@@ -307,8 +394,9 @@ if (mode === "owner") {
     assertChildRun();
     return original.call(this, lease, container);
   };
+  const executionPermission = once(process.stdin, "data", { signal: AbortSignal.timeout(10_000) });
   writeSync(1, JSON.stringify({ kind: "owner-ready", identity: currentProcessIdentity() }) + "\n");
-  await once(process.stdin, "data", { signal: AbortSignal.timeout(10_000) });
+  await executionPermission;
   assertChildRun();
   await supervisor.execute(payload, claim, AbortSignal.timeout(30_000));
   throw new Error("The owned coordinator was not interrupted.");
@@ -405,11 +493,12 @@ if (mode === "owner") {
     return result.stdout.trim();
   };
   const children = new Set();
+  let journalBinding;
   const launch = (childMode, lease, container) => {
     const args = ["--disable-warning=ExperimentalWarning", fileURLToPath(import.meta.url), childMode];
     if (lease) args.push(lease, container);
     const child = spawn(process.execPath, args, { stdio: ["pipe", "pipe", "pipe"],
-      env: childEnvironment(directory, tokens[childMode]) });
+      env: childEnvironment(directory, tokens[childMode], childMode === "owner" ? undefined : journalBinding) });
     children.add(child);
     child.once("close", () => children.delete(child));
     let errors = "";
@@ -440,13 +529,27 @@ if (mode === "owner") {
   let journal;
   let failure;
   let receipt;
+  const assertOwnedJournal = () => {
+    assertOwnedScratch();
+    assert.ok(journalBinding);
+    assertJournalBinding(database, journalBinding);
+  };
   try {
     const owner = launch("owner");
-    const ready = await owner.read();
-    assert.equal(ready.kind, "owner-ready");
+    const created = await owner.read();
+    assert.equal(created.kind, "owner-journal");
     assertOwnedScratch();
+    journalBinding = parseJournalBinding(JSON.stringify(created.journal));
+    assertOwnedJournal();
+    const readyPromise = owner.read();
+    owner.child.stdin.write("start\n");
+    const ready = await readyPromise;
+    assert.equal(ready.kind, "owner-ready");
+    assert.deepEqual(ready.identity, created.identity);
+    assertOwnedJournal();
     const priorJournalHash = sha(readFileSync(database));
     expectRefusal("owner", childEnvironment(directory, tokens.owner));
+    assertOwnedJournal();
     assert.equal(sha(readFileSync(database)), priorJournalHash);
     const windowPromise = owner.read();
     owner.child.stdin.write("go\n");
@@ -454,7 +557,7 @@ if (mode === "owner") {
     assert.equal(window.kind, "owner-window");
     assert.match(window.lease, /^[a-f0-9]{32}$/u);
     assert.match(window.container, /^[a-f0-9]{64}$/u);
-    assertOwnedScratch();
+    assertOwnedJournal();
     journal = new SupervisorJournal(database);
     const initial = journal.get(window.lease);
     assert.equal(initial.state, "intent");
@@ -468,6 +571,7 @@ if (mode === "owner") {
     await terminate(owner.child);
     assert.equal(processGone(ready.identity, currentProcessIdentity()), true);
 
+    assertOwnedJournal();
     const first = launch("contender-a", window.lease, window.container);
     const second = launch("contender-b", window.lease, window.container);
     const [firstReady, secondReady] = await Promise.all([first.read(), second.read()]);
@@ -490,7 +594,7 @@ if (mode === "owner") {
     const winner = held === 0 ? first : second;
     const winnerIdentity = held === 0 ? firstReady.identity : secondReady.identity;
     assert.deepEqual(results[held].identity, winnerIdentity);
-    assertOwnedScratch();
+    assertOwnedJournal();
     const during = journal.get(window.lease);
     assert.equal(during.state, "removing");
     assert.equal(during.container, null);
@@ -506,12 +610,12 @@ if (mode === "owner") {
     assert.equal(readFileSync(releaseGate, "utf8"), "go");
     assert.equal((await completion).kind, "winner-complete");
     assert.equal(find(window.lease), "");
-    assertOwnedScratch();
+    assertOwnedJournal();
     const finished = journal.get(window.lease);
     assert.equal(finished.state, "reaped");
     assert.equal(finished.confirmed, 1);
     assert.equal(finished.container, window.container);
-    assertOwnedScratch();
+    assertOwnedJournal();
     const rows = journal.rows();
     assert.ok(rows.length >= 3);
     assert.ok(rows.every((row) => row.state === "reaped" && row.confirmed === 1));
@@ -534,8 +638,15 @@ if (mode === "owner") {
       } catch (error) { cleanupErrors.push(error); }
     }
     let owned = false;
-    try { assertOwnedScratch(); owned = true; } catch (error) { cleanupErrors.push(error); }
-    if (owned && !journal && existsSync(database)) {
+    try {
+      assertOwnedScratch();
+      if (journalBinding) { assertOwnedJournal(); owned = true; }
+      else {
+        try { assertAbsent(database); }
+        catch { cleanupErrors.push(new Error("Unbound rehearsal journal; cleanup refused.")); }
+      }
+    } catch (error) { cleanupErrors.push(error); }
+    if (owned && !journal) {
       try { journal = new SupervisorJournal(database); } catch (error) { cleanupErrors.push(error); }
     }
     if (owned && journal) {
