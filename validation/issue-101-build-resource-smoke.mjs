@@ -2,8 +2,8 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
-import { dirname, join, resolve, sep } from "node:path";
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { dirname, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -30,6 +30,35 @@ const pin = JSON.parse(docker("run", "--rm", "--pull", "never", "--network", "no
 assert.equal(pin.version, 1);
 assert.equal(pin.image, worker);
 assert.match(pin.adapter_build, /^[a-f0-9]{64}$/u);
+const localAdapter = command(process.execPath, ["--input-type=module", "--eval",
+  "import('./engine/dist/native/checkpoint.js').then(m=>console.log(m.nativeIdentity().adapter_build))"]);
+assert.equal(pin.adapter_build, localAdapter);
+const fileTree = (directory) => {
+  const entries = [];
+  const visit = (current) => {
+    for (const entry of readdirSync(current, { withFileTypes: true }).sort((a, b) => a.name < b.name ? -1 : a.name > b.name ? 1 : 0)) {
+      assert.equal(entry.isSymbolicLink(), false);
+      const file = join(current, entry.name);
+      if (entry.isDirectory()) visit(file);
+      else if (entry.isFile()) entries.push([relative(directory, file).split(sep).join("/"), sha(readFileSync(file))]);
+      else throw new Error("Unexpected compiled entry.");
+    }
+  };
+  visit(directory);
+  return sha(Buffer.from(JSON.stringify(entries)));
+};
+const compiledTree = fileTree(join(root, "engine/dist"));
+const treeReader = `const fs=require('node:fs'),path=require('node:path'),crypto=require('node:crypto');
+  const root='/fixture/engine/dist',rows=[],sha=b=>crypto.createHash('sha256').update(b).digest('hex');
+  function visit(dir){for(const e of fs.readdirSync(dir,{withFileTypes:true}).sort((a,b)=>a.name<b.name?-1:a.name>b.name?1:0)){
+    if(e.isSymbolicLink())throw Error('symlink');const p=path.join(dir,e.name);
+    if(e.isDirectory())visit(p);else if(e.isFile())rows.push([path.relative(root,p).split(path.sep).join('/'),sha(fs.readFileSync(p))]);
+    else throw Error('unexpected entry');}}visit(root);process.stdout.write(sha(Buffer.from(JSON.stringify(rows))));`;
+for (const image of [worker, coordinator]) {
+  const observed = docker("run", "--rm", "--pull", "never", "--network", "none", "--read-only", "--user", "1000:1000",
+    "--cap-drop", "ALL", "--entrypoint", "/usr/local/bin/node", image, "--eval", treeReader);
+  assert.equal(observed, compiledTree, "The image's compiled engine differs from the checked source build.");
+}
 const reporter = readFileSync(join(root, "engine/dist/native/supervisor-reporter.js"), "utf8");
 const reporterHash = sha(Buffer.from(reporter));
 const insideHash = docker("run", "--rm", "--pull", "never", "--network", "none", "--entrypoint", "/usr/bin/sha256sum",
@@ -192,7 +221,7 @@ finally {
   }
   for (const volume of volumes) {
     try {
-      const names = docker("volume", "ls", "--filter", "name=^" + volume + "$", "--format", "{{.Name}}").split("\n").filter(Boolean);
+      const names = docker("volume", "ls", "--format", "{{.Name}}").split("\n").filter((name) => name === volume);
       assert.ok(names.length <= 1);
       if (names.length) {
         assert.equal(names[0], volume);
@@ -203,7 +232,7 @@ finally {
         assert.equal(docker("volume", "rm", volume), volume);
         if (removed) cleanupErrors.push(new Error("Journaled resource workers required forced cleanup."));
       }
-      assert.equal(docker("volume", "ls", "--filter", "name=^" + volume + "$", "--format", "{{.Name}}"), "");
+      assert.equal(docker("volume", "ls", "--format", "{{.Name}}").split("\n").filter((name) => name === volume).length, 0);
     } catch (error) { cleanupErrors.push(error); }
   }
   try {
@@ -215,4 +244,4 @@ finally {
 if (failure) throw failure;
 process.stdout.write(JSON.stringify({ source_revision: revision, source_tree: tree, clean_worker_image: worker,
   clean_coordinator_image: coordinator, clean_test_coordinator_image: cleanCoordinator,
-  compiled_reporter_sha256: reporterHash, results, synthetic_volumes_removed: true }) + "\n");
+  compiled_tree_sha256: compiledTree, compiled_reporter_sha256: reporterHash, results, synthetic_volumes_removed: true }) + "\n");
