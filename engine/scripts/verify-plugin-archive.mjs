@@ -66,7 +66,7 @@ function verify() {
   try {
     for (const archive of [first, second]) {
       run("git", [
-        "archive", "--format=tar", "--prefix=zmachine-if-remix/",
+        "-c", "core.autocrlf=false", "-c", "core.eol=lf", "archive", "--format=tar", "--prefix=zmachine-if-remix/",
         `--output=${archive}`, commit, ...archivePaths,
       ]);
     }
