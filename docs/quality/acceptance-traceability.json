@@ -4776,6 +4776,26 @@
       "status": "partial",
       "evidence": [
         {
+          "evidence_id": "A39-issue32-paired-v1-plugin-archive",
+          "layer": "static",
+          "disposition": "partial",
+          "tested_revision": "2fbb22811945c9cf87430bb0fb2b0209fce49e7f",
+          "fixture_sha256": null,
+          "policy_sha256": null,
+          "runtime_revision": null,
+          "adapter_revision": null,
+          "model": null,
+          "skill_release": "1.0.0",
+          "artifact_revision": null,
+          "artifact": "docs/evidence/acceptance-report.md#component-and-earlier-host-intake",
+          "source_artifact": "https://github.com/dhar174/zmachine_if_remix_plugin/blob/536bf8bc575eb1481a5a68bb86b375ed0ca4708e/docs/evidence/release-readiness.md#restore-across-the-native-transport-update",
+          "source_artifact_revision": "536bf8bc575eb1481a5a68bb86b375ed0ca4708e",
+          "procedure": "Build the companion plugin archive twice at the exact service source and compare it with the retained bytes. Verify the committed paths, MIT notice, and bounded privacy scan. Run the v1 layout regression.",
+          "execution_ids": ["issue32-paired-v1-plugin-archive"],
+          "result": "Two independent builds and the retained plugin archive matched. The v1 layout regression rejected an unlisted file and a missing reference. Older pinned archive layouts reproduced under the updated checker.",
+          "limitations": ["This verifies the archive and bounded privacy indicators. Actual installation and client invocation remain open."]
+        },
+        {
           "evidence_id": "A39-issue32-native-transport-linux-package",
           "layer": "native_adapter",
           "disposition": "partial",
@@ -6486,6 +6506,35 @@
       "stale_head_denied": true,
       "temporary_stage_removed": true,
       "source_report": "https://github.com/dhar174/zmachine_if_remix_plugin/blob/97d12c27a27ac691ea5f97f06b55f50e26228edd/docs/evidence/release-readiness.md#rebuild-with-the-confirmed-mit-scope"
+    },
+    {
+      "id": "issue32-paired-v1-plugin-archive",
+      "disposition": "passed",
+      "tested_revision": "2fbb22811945c9cf87430bb0fb2b0209fce49e7f",
+      "fixture_sha256": null,
+      "policy_sha256": null,
+      "runtime_revision": null,
+      "adapter_revision": null,
+      "model": null,
+      "skill_release": "1.0.0",
+      "artifact_revision": "536bf8bc575eb1481a5a68bb86b375ed0ca4708e",
+      "checker_revision": "536bf8bc575eb1481a5a68bb86b375ed0ca4708e",
+      "observed_on": "2026-12-06",
+      "environment": {
+        "platform": "win32",
+        "arch": "x64",
+        "archive_node": "24.13.0",
+        "layout_test_node_versions": ["24.13.0", "26.0.0"]
+      },
+      "service_archive_sha256": "4025389e701e4022230ca757dd2aa9bf7a5c12700f403106f1d09fbe1e5997b0",
+      "plugin_archive_sha256": "9aae2e01d6653c2409166fe23897e0c3971cc4b939f7c79db41269d066839183",
+      "plugin_archive_bytes": 51200,
+      "plugin_archive_files": 7,
+      "repeated_and_retained_archives_identical": true,
+      "plugin_license_included": true,
+      "bounded_privacy_marker_categories_clear": 6,
+      "unlisted_file_and_missing_reference_denied": true,
+      "source_report": "https://github.com/dhar174/zmachine_if_remix_plugin/blob/536bf8bc575eb1481a5a68bb86b375ed0ca4708e/docs/evidence/release-readiness.md#restore-across-the-native-transport-update"
     },
     {
       "id": "issue32-native-transport-linux-package",
