@@ -1,0 +1,49 @@
+{
+  "observation": "Private fixture import and pending directive",
+  "evidence_scope": "Selected redacted service trace fields and separate route shutdown receipt",
+  "source_revision": "2fbb22811945c9cf87430bb0fb2b0209fce49e7f",
+  "service_archive_sha256": "4025389e701e4022230ca757dd2aa9bf7a5c12700f403106f1d09fbe1e5997b0",
+  "fixture_sha256": "96c80b804d4400ed1cf4f9e383727c4d7a0f2925e1eac4e6bbe15bd455190c2b",
+  "host": "ChatGPT web",
+  "browser": "Chrome 158.0.8127.108",
+  "operating_system": "Windows 10.0.26340.0",
+  "displayed_model": "6.2 Astra High",
+  "installed_private_plugin_version": "1.0.1",
+  "measured_tool_calls": 2,
+  "model_token_count": null,
+  "service_observations": [
+    {
+      "sequence": 1,
+      "tool": "open_story_session",
+      "elapsed_ms": 999,
+      "result": "CONTEXT",
+      "launch_alias": "<launch-1>",
+      "session_alias": "<session-2>",
+      "branch_alias": "<branch-3>",
+      "draft_state": "draft",
+      "mode": "PLAY",
+      "clocks": null
+    },
+    {
+      "sequence": 2,
+      "tool": "set_input_mode",
+      "elapsed_ms": 100,
+      "result": "NEEDS_BROWSER_CONTROL",
+      "session_alias": "<session-2>",
+      "branch_alias": "<branch-3>",
+      "current_mode": "PLAY",
+      "requested_mode": "EDITOR"
+    }
+  ],
+  "route_shutdown": {
+    "observed_utc": "2026-12-06T05:32:40.259Z",
+    "fixture_listener_closed": true,
+    "tunnel_listener_closed": true
+  },
+  "reached": {
+    "private_import": true,
+    "initial_directive_activation": false,
+    "editor_change": false,
+    "save_and_restore": false
+  }
+}
