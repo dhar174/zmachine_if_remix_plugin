@@ -3325,6 +3325,26 @@
       "status": "partial",
       "evidence": [
         {
+          "evidence_id": "A31-issue32-native-transport-package-upgrade",
+          "layer": "native_adapter",
+          "disposition": "partial",
+          "tested_revision": "2fbb22811945c9cf87430bb0fb2b0209fce49e7f",
+          "fixture_sha256": "96c80b804d4400ed1cf4f9e383727c4d7a0f2925e1eac4e6bbe15bd455190c2b",
+          "policy_sha256": null,
+          "runtime_revision": null,
+          "adapter_revision": "3eecd3dd599d876968539a139def6fa6ff2e4e132fbdc564671ff0a75f3f4a5c",
+          "model": null,
+          "skill_release": null,
+          "artifact_revision": null,
+          "artifact": "docs/evidence/acceptance-report.md#component-and-earlier-host-intake",
+          "source_artifact": "https://github.com/dhar174/zmachine_if_remix_plugin/blob/cd5f43e2d013373d53219a7412d2a61037dd0c7e/docs/evidence/release-readiness.md#restore-across-the-native-transport-update",
+          "source_artifact_revision": "cd5f43e2d013373d53219a7412d2a61037dd0c7e",
+          "procedure": "Create a character-prompt save on the earlier compiled MIT service, open a backup with the updated service, restore, and compare continuation with the earlier control and rollback copy.",
+          "execution_ids": ["issue32-native-transport-package-upgrade"],
+          "result": "The new coordinator restored a fresh generation and preserved the prior adapter identity, native checkpoint, clocks, policy and world. Character continuation matched the prior and rollback controls.",
+          "limitations": ["One seeded story and two specific compiled archives on the same Windows Node 24.13.0 runtime with synthetic authentication."]
+        },
+        {
           "evidence_id": "A31-issue32-integrated-g6-backup-rollback",
           "layer": "native_adapter",
           "disposition": "partial",
@@ -3976,6 +3996,30 @@
       },
       "status": "partial",
       "evidence": [
+        {
+          "evidence_id": "A34-issue30-native-history-identity",
+          "layer": "native_adapter",
+          "disposition": "partial",
+          "tested_revision": "f61c8e6e6bef6b3e19468cb4b232abba3468b0e6",
+          "fixture_sha256": "96c80b804d4400ed1cf4f9e383727c4d7a0f2925e1eac4e6bbe15bd455190c2b",
+          "policy_sha256": null,
+          "runtime_revision": null,
+          "adapter_revision": "8ada59b6acbd6e651bdd66033a87c16de4354cef857f6e27edd277dcaa67899e",
+          "model": null,
+          "skill_release": null,
+          "artifact_revision": null,
+          "artifact": "docs/evidence/acceptance-report.md#separated-worker-release-gaps",
+          "source_artifact": "https://github.com/dhar174/zmachine_if_remix_plugin/blob/f61c8e6e6bef6b3e19468cb4b232abba3468b0e6/engine/tests/fixture-mcp.test.ts",
+          "source_artifact_revision": "f61c8e6e6bef6b3e19468cb4b232abba3468b0e6",
+          "procedure": "Run the authenticated fixture relocation and complete seeded replay regressions on Windows Node 24.13.0 and 26.0.0. Check a mismatched adjacent native identity with and without a receipt and import the same-identity signed history controls.",
+          "execution_ids": [
+            "issue30-native-history-identity"
+          ],
+          "result": "The history validator refused both mismatched transitions. The synthetic histories with a consistent earlier identity retained their verified receipts and imported successfully.",
+          "limitations": [
+            "The rejected transitions were in-memory validator inputs. The signed controls were synthesized from the seeded fixture trace."
+          ]
+        },
         {
           "evidence_id": "A34-issue32-windows-node-version-save-boundary",
           "layer": "native_adapter",
@@ -4731,6 +4775,26 @@
       },
       "status": "partial",
       "evidence": [
+        {
+          "evidence_id": "A39-issue32-native-transport-package-upgrade",
+          "layer": "native_adapter",
+          "disposition": "partial",
+          "tested_revision": "2fbb22811945c9cf87430bb0fb2b0209fce49e7f",
+          "fixture_sha256": "96c80b804d4400ed1cf4f9e383727c4d7a0f2925e1eac4e6bbe15bd455190c2b",
+          "policy_sha256": null,
+          "runtime_revision": null,
+          "adapter_revision": "3eecd3dd599d876968539a139def6fa6ff2e4e132fbdc564671ff0a75f3f4a5c",
+          "model": null,
+          "skill_release": null,
+          "artifact_revision": null,
+          "artifact": "docs/evidence/acceptance-report.md#component-and-earlier-host-intake",
+          "source_artifact": "https://github.com/dhar174/zmachine_if_remix_plugin/blob/cd5f43e2d013373d53219a7412d2a61037dd0c7e/docs/evidence/release-readiness.md#restore-across-the-native-transport-update",
+          "source_artifact_revision": "cd5f43e2d013373d53219a7412d2a61037dd0c7e",
+          "procedure": "Build the updated service archive twice, verify its extracted path set and inventory, install the locked production dependencies offline, and run the compiled loopback checks.",
+          "execution_ids": ["issue32-native-transport-package-upgrade"],
+          "result": "Both archives matched. The clean install passed browser approval, native relocation, combined restore, character replay, and stale-head denial. The package stage was removed.",
+          "limitations": ["Local Windows Node 24.13.0 service rehearsal with synthetic authentication. Release candidate, actual ChatGPT clients and production supervision remain open."]
+        },
         {
           "evidence_id": "A39-issue32-integrated-mit-scope-package",
           "layer": "native_adapter",
@@ -6402,6 +6466,59 @@
       "stale_head_denied": true,
       "temporary_stage_removed": true,
       "source_report": "https://github.com/dhar174/zmachine_if_remix_plugin/blob/97d12c27a27ac691ea5f97f06b55f50e26228edd/docs/evidence/release-readiness.md#rebuild-with-the-confirmed-mit-scope"
+    },
+    {
+      "id": "issue32-native-transport-package-upgrade",
+      "disposition": "passed",
+      "tested_revision": "2fbb22811945c9cf87430bb0fb2b0209fce49e7f",
+      "fixture_sha256": "96c80b804d4400ed1cf4f9e383727c4d7a0f2925e1eac4e6bbe15bd455190c2b",
+      "policy_sha256": null,
+      "runtime_revision": null,
+      "adapter_revision": "3eecd3dd599d876968539a139def6fa6ff2e4e132fbdc564671ff0a75f3f4a5c",
+      "model": null,
+      "skill_release": null,
+      "artifact_revision": "cd5f43e2d013373d53219a7412d2a61037dd0c7e",
+      "observed_on": "2026-12-06",
+      "environment": {
+        "platform": "win32",
+        "arch": "x64",
+        "node": "24.13.0",
+        "npm": "11.12.1"
+      },
+      "prior_source_revision": "d81ed13799c58643c1eb74b68b65cabd46380099",
+      "prior_service_archive_sha256": "29d70e7d1d0de85c15efa966e035e304f46ad7c317be676d68c86a4837da263e",
+      "prior_adapter_revision": "dcd0848a105798679f43c542a8402ea4df28cd1b7ced4aea843f2251430b4e49",
+      "service_archive_sha256": "4025389e701e4022230ca757dd2aa9bf7a5c12700f403106f1d09fbe1e5997b0",
+      "driver_sha256": "89f5521cd11b74df71d4eb2dbc3cef0429f1b5e994e3a0c6ea92f8d3b5f92a05",
+      "archives_identical": true,
+      "offline_install_relocation_restore_and_character_replay": "passed",
+      "prior_character_save_restored_in_fresh_generation": true,
+      "prior_adapter_identity_preserved": true,
+      "rollback_and_backup_integrity_verified": true,
+      "temporary_stages_removed": true,
+      "source_report": "https://github.com/dhar174/zmachine_if_remix_plugin/blob/cd5f43e2d013373d53219a7412d2a61037dd0c7e/docs/evidence/release-readiness.md#restore-across-the-native-transport-update"
+    },
+    {
+      "id": "issue30-native-history-identity",
+      "disposition": "passed",
+      "tested_revision": "f61c8e6e6bef6b3e19468cb4b232abba3468b0e6",
+      "fixture_sha256": "96c80b804d4400ed1cf4f9e383727c4d7a0f2925e1eac4e6bbe15bd455190c2b",
+      "policy_sha256": null,
+      "runtime_revision": null,
+      "adapter_revision": "8ada59b6acbd6e651bdd66033a87c16de4354cef857f6e27edd277dcaa67899e",
+      "model": null,
+      "skill_release": null,
+      "artifact_revision": "f61c8e6e6bef6b3e19468cb4b232abba3468b0e6",
+      "observed_on": "2026-12-06",
+      "environment": {
+        "platform": "win32",
+        "arch": "x64",
+        "node_versions": ["24.13.0", "26.0.0"]
+      },
+      "ordinary_identity_change_denied": true,
+      "receiptless_identity_change_denied": true,
+      "same_identity_prior_bridge_and_relocation_imports_passed": true,
+      "source_report": "https://github.com/dhar174/zmachine_if_remix_plugin/blob/f61c8e6e6bef6b3e19468cb4b232abba3468b0e6/docs/security/threat-model.md#native-worker-filesystem-permission-control"
     },
     {
       "id": "issue32-integrated-mit-scope-package-node26",
