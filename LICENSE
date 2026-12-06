@@ -1,6 +1,17 @@
 MIT License
 
-This license applies to the project-authored engine and plugin code.
+This license applies to the project-authored engine and plugin code and
+the following runtime support files:
+
+  experiments/vm-checkpoint/lib/checkpoint-contract.js
+  experiments/vm-checkpoint/lib/checkpoint-core.js
+  experiments/vm-checkpoint/lib/checkpoint-format.js
+  experiments/vm-checkpoint/lib/fingerprint.js
+  experiments/vm-checkpoint/lib/runner.js
+  experiments/vm-checkpoint/lib/transport-limits.js
+  experiments/vm-io/adapters/ifvms-adapter.js
+  experiments/vm-io/glksim.js
+
 Third-party components and fixtures retain their accompanying terms.
 
 Copyright (c) 2026 Charles I Niswander II
