@@ -11,14 +11,15 @@ import { payloadDigest } from "../engine/dist/native/supervisor-protocol.js";
 
 const mode = process.argv[2];
 const fault = mode === "child" ? process.argv[3] : mode;
-assert.ok(fault === "before-attach" || fault === "before-finish");
+assert.ok(fault === "before-attach" || fault === "before-finish" || fault === "recovery-confinement");
+const beforeAttachment = fault !== "before-finish";
 const path = "/tmp/zirp-101-orphan-" + fault + ".sqlite";
 const payload = Buffer.from(JSON.stringify({ request: { kind: "bootstrap" } }));
 const claim = payloadDigest(Buffer.from("orphan-test-claim"));
 
 if (mode === "child") {
   const supervisor = await DockerWorkerSupervisor.start(path);
-  if (fault === "before-attach") {
+  if (beforeAttachment) {
     const original = SupervisorJournal.prototype.attach;
     SupervisorJournal.prototype.attach = function (lease, container) {
       writeSync(1, JSON.stringify({ kind: "window", lease, container }) + "\n");
@@ -71,9 +72,10 @@ if (mode === "child") {
     const before = journal.get(window.lease);
     assert.ok(before);
     const listed = () => docker("ps", "-a", "--no-trunc", "--filter", "id=" + window.container, "--format", "{{.ID}}");
-    if (fault === "before-attach") {
+    if (beforeAttachment) {
       assert.equal(before.state, "intent");
       assert.equal(before.container, null);
+      assert.equal(before.confirmed, 0);
       assert.equal(listed(), window.container);
       const inspected = JSON.parse(docker("inspect", window.container));
       assert.equal(inspected.length, 1);
@@ -93,14 +95,34 @@ if (mode === "child") {
     assert.equal(code, null);
     assert.equal(signal, "SIGKILL");
     assert.equal(errors, "");
-    const replacement = await DockerWorkerSupervisor.start(path);
-    assert.equal(listed(), "");
-    assert.equal(journal.get(window.lease)?.state, "reaped");
-    await replacement.recover(false);
-    assert.equal(listed(), "");
-    assert.equal(journal.get(window.lease)?.state, "reaped");
-    process.stdout.write(JSON.stringify({ fault, observed_window: true, prior_process_exited: true,
-      replacement_cleaned: true, cleanup_replayed: true }) + "\n");
+    if (fault === "recovery-confinement") {
+      try {
+        assert.equal(docker("container", "update", "--pids-limit", "63", window.container), window.container);
+        const [changed] = JSON.parse(docker("inspect", window.container));
+        assert.equal(changed.HostConfig.PidsLimit, 63);
+        await assert.rejects(DockerWorkerSupervisor.start(path), /identity or confinement differs/u);
+        assert.equal(listed(), window.container);
+        assert.equal(journal.get(window.lease)?.state, "removing");
+        assert.equal(journal.get(window.lease)?.confirmed, 0);
+      } finally {
+        if (listed() === window.container) assert.equal(docker("rm", "--force", window.container), window.container);
+        assert.equal(listed(), "");
+      }
+      process.stdout.write(JSON.stringify({ fault, observed_window: true, prior_process_exited: true,
+        supervisor_refused_control: true, synthetic_fixture_cleanup: true }) + "\n");
+    } else {
+      const replacement = await DockerWorkerSupervisor.start(path);
+      assert.equal(listed(), "");
+      const reaped = journal.get(window.lease);
+      assert.equal(reaped?.state, "reaped");
+      assert.equal(reaped?.container, window.container);
+      assert.equal(reaped?.confirmed, 1);
+      await replacement.recover(false);
+      assert.equal(listed(), "");
+      assert.deepEqual(journal.get(window.lease), reaped);
+      process.stdout.write(JSON.stringify({ fault, observed_window: true, prior_process_exited: true,
+        replacement_cleaned: true, creation_confirmed: true, cleanup_replayed: true }) + "\n");
+    }
   } finally {
     journal?.close();
     if (!closed) child.kill("SIGKILL");

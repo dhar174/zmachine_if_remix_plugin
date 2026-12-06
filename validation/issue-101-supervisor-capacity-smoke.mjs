@@ -15,9 +15,10 @@ const payload = Buffer.from(JSON.stringify({ request: { kind: "bootstrap" } }));
 const digest = payloadDigest(payload);
 assert.equal(journal.reserve(first, digest, claim, image), true);
 assert.equal(journal.reserve(second, digest, claim, image), true);
+const beforeWait = journal.rows();
 const timeout = await supervisor.execute(payload, claim, AbortSignal.timeout(80));
 assert.equal(timeout.kind, "timeout");
-assert.equal(journal.rows().filter((row) => row.state !== "reaped").length, 2);
+assert.deepEqual(journal.rows(), beforeWait);
 
 const pending = supervisor.execute(payload, claim, AbortSignal.timeout(4_000));
 await delay(40);
@@ -27,11 +28,8 @@ assert.equal(journal.beginRemoval(first), true);
 assert.equal(journal.finish(first), true);
 const denied = await pending;
 assert.equal(denied.kind, "unavailable");
-const rows = journal.rows();
-const newlyAdmitted = rows.filter((row) => row.lease !== first && row.lease !== second && row.confirmed === 0);
-assert.equal(newlyAdmitted.length, 1);
-assert.ok(newlyAdmitted.every((row) => row.state === "reaped" && row.container === null));
+assert.deepEqual(journal.rows().map((row) => row.lease), beforeWait.map((row) => row.lease));
 assert.equal(journal.beginRemoval(second), true);
 assert.equal(journal.finish(second), true);
 process.stdout.write(JSON.stringify({ slot_timeout: timeout.kind, failure_while_waiting: denied.kind,
-  created_after_failure: false, injected_failure: true }) + "\n");
+  created_after_failure: false, unconfirmed_intents_from_waiters: 0, injected_failure: true }) + "\n");
