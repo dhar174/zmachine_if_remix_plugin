@@ -2323,6 +2323,30 @@
           ]
         },
         {
+          "evidence_id": "A25-issue101-integrated-worker-result-binding",
+          "layer": "fault_concurrency",
+          "disposition": "partial",
+          "tested_revision": "a92d59bf4db86c1dbc09da3a4d7500465898dc99",
+          "fixture_sha256": "96c80b804d4400ed1cf4f9e383727c4d7a0f2925e1eac4e6bbe15bd455190c2b",
+          "policy_sha256": null,
+          "runtime_revision": null,
+          "adapter_revision": "dcd0848a105798679f43c542a8402ea4df28cd1b7ced4aea843f2251430b4e49",
+          "model": null,
+          "skill_release": null,
+          "artifact_revision": null,
+          "artifact": "docs/evidence/acceptance-report.md#separated-worker-release-gaps",
+          "source_artifact": "https://github.com/dhar174/zmachine_if_remix_plugin/blob/d2b2d0a46a7db4893abebf416663a0d36cf61c06/docs/evidence/issue-101-worker-termination-rehearsal.md#binding-worker-results-to-their-launches",
+          "source_artifact_revision": "d2b2d0a46a7db4893abebf416663a0d36cf61c06",
+          "procedure": "Use two owner sessions with the same request ID. Query the test receiver's binding check with launch metadata, deliver the healthy result on its matching slot, and verify ordinary compiled retry and receipt replay for the held result.",
+          "execution_ids": [
+            "issue101-integrated-worker-result-binding"
+          ],
+          "result": "The test receiver rejected probes with metadata reused after consumption and after the launch slot closed. The compiled coordinator replayed both owners' exact receipts after SQLite reopened, with one successful identical retry for the held turn.",
+          "limitations": [
+            "The local harness supplied metadata to a test receiver check. Authenticated result origin, result validity under the production supervisor, and host isolation remain unqualified."
+          ]
+        },
+        {
           "evidence_id": "A25-issue101-integrated-recovery-claim-takeover",
           "layer": "fault_concurrency",
           "disposition": "partial",
@@ -2759,6 +2783,30 @@
             "Issue #30 remains open and final qualification includes issue #29."
           ],
           "source_artifact_revision": "2800d726144a57945f3f078b13730181431ccb8e"
+        },
+        {
+          "evidence_id": "A28-issue101-integrated-worker-result-binding",
+          "layer": "fault_concurrency",
+          "disposition": "partial",
+          "tested_revision": "a92d59bf4db86c1dbc09da3a4d7500465898dc99",
+          "fixture_sha256": "96c80b804d4400ed1cf4f9e383727c4d7a0f2925e1eac4e6bbe15bd455190c2b",
+          "policy_sha256": null,
+          "runtime_revision": null,
+          "adapter_revision": "dcd0848a105798679f43c542a8402ea4df28cd1b7ced4aea843f2251430b4e49",
+          "model": null,
+          "skill_release": null,
+          "artifact_revision": null,
+          "artifact": "docs/evidence/acceptance-report.md#separated-worker-release-gaps",
+          "source_artifact": "https://github.com/dhar174/zmachine_if_remix_plugin/blob/d2b2d0a46a7db4893abebf416663a0d36cf61c06/docs/evidence/issue-101-worker-termination-rehearsal.md#binding-worker-results-to-their-launches",
+          "source_artifact_revision": "d2b2d0a46a7db4893abebf416663a0d36cf61c06",
+          "procedure": "Use two owner sessions with the same request ID. Query the test receiver's binding check with launch metadata, deliver the healthy result on its matching slot, and verify ordinary compiled retry and receipt replay for the held result.",
+          "execution_ids": [
+            "issue101-integrated-worker-result-binding"
+          ],
+          "result": "The test receiver rejected each launch's metadata at the other launch slot. The correctly bound second result reached the executor while the first result was held. The held request's inspected rows stayed unchanged until retry.",
+          "limitations": [
+            "The local harness supplied metadata to a test receiver check. Authenticated result origin, result validity under the production supervisor, and host isolation remain unqualified."
+          ]
         },
         {
           "evidence_id": "A28-issue101-integrated-recovery-claim-takeover",
@@ -6268,6 +6316,64 @@
       "test_stores_and_container_removed": true,
       "synthetic_payloads_retained": false,
       "source_report": "https://github.com/dhar174/zmachine_if_remix_plugin/blob/1c89e456b5fa686ccf5660918a6d925890956f0c/docs/evidence/release-readiness.md#signed-combined-save-runtime-boundary"
+    },
+    {
+      "id": "issue101-integrated-worker-result-binding",
+      "disposition": "passed",
+      "tested_revision": "a92d59bf4db86c1dbc09da3a4d7500465898dc99",
+      "fixture_sha256": "96c80b804d4400ed1cf4f9e383727c4d7a0f2925e1eac4e6bbe15bd455190c2b",
+      "policy_sha256": null,
+      "runtime_revision": null,
+      "adapter_revision": "dcd0848a105798679f43c542a8402ea4df28cd1b7ced4aea843f2251430b4e49",
+      "model": null,
+      "skill_release": null,
+      "artifact_revision": "d2b2d0a46a7db4893abebf416663a0d36cf61c06",
+      "observed_on": "2026-12-06",
+      "service_archive_sha256": "876bcc47b1fb1aa5d41c9afd2bd160cacefd7cd0f7f8743ea4b7a6eb96f77381",
+      "local_driver_sha256": "da3b2cc367a7e92bfa1a13ffa2a205c9c3c53277bba453ad244e205e7bb1a720",
+      "environment": {
+        "platform": "linux",
+        "node": "24.23.0",
+        "docker_engine": "29.8.0",
+        "image_base": "sha256:6bf06de8117fff9f34ff54aa84eac04906fef1af102cf31f1f685697afca887d"
+      },
+      "test_receiver": {
+        "same_request_id_different_scope": true,
+        "healthy_result_forwarded_while_first_held": true,
+        "probe_accepted": {
+          "swapped_into_first": false,
+          "swapped_into_second": false,
+          "duplicate": false,
+          "late": false
+        }
+      },
+      "fault": {
+        "status": "ABORTED",
+        "retry_hint": "same_request"
+      },
+      "trials": [
+        {
+          "healthy_commit_ms": 1823,
+          "held_result_timeout_ms": 5002,
+          "test_image": "sha256:daaa8d428e94da36937b5daa45348a549e961605cb2d3f06e41dc3f80207d8b9"
+        },
+        {
+          "healthy_commit_ms": 1830,
+          "held_result_timeout_ms": 5002,
+          "test_image": "sha256:068b022fa0b3fb9f328114d3062be794e5aeebeef12fa78b991c2fa7095f20c9"
+        }
+      ],
+      "failed_request_fields_unchanged": [
+        "head",
+        "checkpoint_rows",
+        "request_row",
+        "event_rows"
+      ],
+      "healthy_committed_while_fault_claim_active": true,
+      "identical_retry_published_once": true,
+      "both_exact_receipts_replayed_after_sqlite_reopen": true,
+      "disposable_containers_and_images_removed": true,
+      "source_report": "https://github.com/dhar174/zmachine_if_remix_plugin/blob/d2b2d0a46a7db4893abebf416663a0d36cf61c06/docs/evidence/issue-101-worker-termination-rehearsal.md#binding-worker-results-to-their-launches"
     },
     {
       "id": "issue101-integrated-recovery-claim-takeover",
