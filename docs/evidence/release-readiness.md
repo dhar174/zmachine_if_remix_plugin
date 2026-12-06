@@ -208,9 +208,9 @@ A fresh ChatGPT web conversation displayed `6.2 Astra High`. The existing privat
 | --- | --- |
 | Owner browser upload | One approved seeded fixture upload, correlated as `<launch-1>` by the single staged upload and its subsequent consumption. |
 | Service tool sequence 1 | `open_story_session` received `<launch-1>` and returned `CONTEXT` with the pinned story digest in 999 ms. |
-| Service tool sequence 2 | `set_input_mode` returned `NEEDS_BROWSER_CONTROL` for Editor in 100 ms. The returned Editor control link opened an independent browser sign-in. The mode-selection page remained beyond that sign-in checkpoint. |
+| Service tool sequence 2 | `set_input_mode` returned `NEEDS_BROWSER_CONTROL` for Editor in 100 ms. The returned Editor control link opened an independent browser sign-in. The model requested a mode switch before activating the initial directive. An inactive draft uses this control to record the initial directive and has no persistent mode-switch buttons. |
 
-The host displayed 32 seconds for the initial response and 11 seconds for the reconnect response. Model token counts were unavailable. At this checkpoint no directive or turn had committed. The Web observation applies to the existing installed plugin and the `2fbb228` service archive. Installing the separately rebuilt plugin, completing the directive and restore sequence, and testing desktop and Android remain separate qualification work.
+The host displayed 32 seconds for the initial response and 11 seconds for the reconnect response. Model token counts were unavailable. At this checkpoint the store held one private story, zero staged uploads, zero published session heads, and zero turn requests. The Web observation applies to the existing installed plugin and the `2fbb228` service archive. Installing the separately rebuilt plugin, completing the directive and restore sequence, and testing desktop and Android remain separate qualification work.
 
 ## Release decision
 
