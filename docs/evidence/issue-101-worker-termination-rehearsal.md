@@ -436,3 +436,18 @@ The successor required the journaled claimant to match the observed process and 
 The healthy owner committed while the affected request's claim was active. Both affected requests returned `ABORTED` with `same_request`, preserved the inspected head, checkpoint, request, and event rows, and committed once on identical retry. Both owners' exact receipts replayed after the coordinator's SQLite database reopened. The test removed its launch journals, containers, and disposable images.
 
 The local `g6-worker-claim-takeover.mjs` driver has SHA-256 `319f8b9d93e98061d04e3ce73407bb7506c6883d82c1f1cfdc3e04387d77b595` and takes the same exact service archive and public npm tarball directory. The harness observed the actual exit of the child it had launched and chose when to invoke takeover. The rejected late write was a deliberate SQLite update using the former claim. Automatic proof that a claimant has exited and handling of out-of-date worker results or external termination requests remain open for the configured supervisor.
+
+## Binding worker results to their launches
+
+Two runs used the exact integrated service archive, pinned base image, Linux Node 24.23.0 coordinator and workers, and the same confinement limits. Two owners submitted the same request ID. The test receiver registered a unique launch ID, a digest of the owner, session, branch, generation, request and candidate, and a digest of the worker input. The two launches had different scope digests. Both native workers completed and produced ordinary results.
+
+The harness queried the receiver's binding check with each launch's metadata at the other launch's slot. Both probes were rejected before either turn result reached the executor. It then forwarded the correctly bound result for the second launch while holding the first launch's result. The second owner committed while the first request still held its claim. The receiver rejected a probe with the second launch's reused metadata after consuming its result, and a probe with the first launch's metadata after the deadline closed its slot.
+
+| Run | Healthy turn committed | Held turn returned `ABORTED` | Disposable image |
+| --- | ---: | ---: | --- |
+| First | 1,823 ms | 5,002 ms | `sha256:daaa8d428e94da36937b5daa45348a549e961605cb2d3f06e41dc3f80207d8b9` |
+| Repeat | 1,830 ms | 5,002 ms | `sha256:068b022fa0b3fb9f328114d3062be794e5aeebeef12fa78b991c2fa7095f20c9` |
+
+The held turn returned `ABORTED` with `same_request`, preserved the inspected head, checkpoint, request, and event rows, and committed once on identical retry. Both exact receipts replayed after SQLite reopened without new worker launches. The driver verified removal of the test containers and trial images.
+
+The local `g6-worker-result-binding.mjs` driver has SHA-256 `da3b2cc367a7e92bfa1a13ffa2a205c9c3c53277bba453ad244e205e7bb1a720` and takes the same archive and public npm tarballs. The mismatch, duplicate, and late checks passed metadata to a predicate in the test receiver. The compiled coordinator exercised ordinary native execution and recovery. Authenticated result origin, result validity under the production supervisor, and the configured host's isolation still require qualification.
