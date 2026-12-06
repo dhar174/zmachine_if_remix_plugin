@@ -1,0 +1,82 @@
+name: native-worker-package
+
+on:
+  pull_request:
+    paths:
+      - .github/workflows/native-worker-package.yml
+      - engine/.node-version
+      - engine/package/**
+      - engine/package*.json
+      - engine/scripts/**
+      - engine/src/**
+      - engine/tsconfig*.json
+      - experiments/vm-checkpoint/lib/**
+      - experiments/vm-io/**
+      - tests/fixtures/zmachine/**
+      - validation/assemble-native-worker-image.py
+
+permissions:
+  contents: read
+
+jobs:
+  linux-amd64-reproduction:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: engine/.node-version
+      - run: npm install --global npm@11.12.1
+      - working-directory: engine
+        run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Build the verified service package
+        shell: bash
+        run: |
+          set -euo pipefail
+          node engine/scripts/verify-service-package.mjs "$(git rev-parse HEAD)" \
+            --output "$RUNNER_TEMP/service.tar"
+      - name: Reproduce and load the Linux worker
+        shell: bash
+        env:
+          BASE_REF: docker.io/library/node@sha256:da569d43a16b0fb87cfd57abdbf55e8bf7175a19683ebca4328bbddb68061a4c
+          BASE_ID: sha256:6bf06de8117fff9f34ff54aa84eac04906fef1af102cf31f1f685697afca887d
+        run: |
+          set -euo pipefail
+          service="$RUNNER_TEMP/service.tar"
+          digest="$(sha256sum "$service" | cut -d' ' -f1)"
+          docker pull --platform linux/amd64 "$BASE_REF"
+          test "$(docker image inspect "$BASE_REF" --format '{{.Id}} {{.Os}}/{{.Architecture}}')" = "$BASE_ID linux/amd64"
+          docker image save --platform linux/amd64 --output "$RUNNER_TEMP/node-base.tar" "$BASE_ID"
+          zod_url="$(node -p 'require("./engine/package/service-runtime-dependencies.v1.json").packages.find(p => p.path === "node_modules/zod").resolved')"
+          curl --fail --silent --show-error --max-time 30 "$zod_url" --output "$RUNNER_TEMP/zod.tgz"
+
+          assemble() {
+            python3 validation/assemble-native-worker-image.py "$service" "$RUNNER_TEMP/node-base.tar" \
+              "$RUNNER_TEMP/zod.tgz" --service-sha256 "$digest" --output "$1"
+          }
+          assemble "$RUNNER_TEMP/worker-a.tar" > "$RUNNER_TEMP/worker-a.json"
+          assemble "$RUNNER_TEMP/worker-b.tar" > "$RUNNER_TEMP/worker-b.json"
+          cmp "$RUNNER_TEMP/worker-a.tar" "$RUNNER_TEMP/worker-b.tar"
+          cmp "$RUNNER_TEMP/worker-a.json" "$RUNNER_TEMP/worker-b.json"
+          cat "$RUNNER_TEMP/worker-a.json"
+          sha256sum "$RUNNER_TEMP/worker-a.tar"
+          image="$(jq -r '.worker_image' "$RUNNER_TEMP/worker-a.json")"
+          tag="$(jq -r '.tag' "$RUNNER_TEMP/worker-a.json")"
+          docker image load --input "$RUNNER_TEMP/worker-a.tar"
+          test "$(docker image inspect "$tag" --format '{{.Id}} {{.Os}}/{{.Architecture}}')" = "$image linux/amd64"
+          docker run --rm --pull never --network none --read-only --user 1000:1000 --cap-drop ALL \
+            --security-opt no-new-privileges --entrypoint /usr/local/bin/node "$image" --input-type=module --eval '
+              import assert from "node:assert/strict";
+              import { createHash } from "node:crypto";
+              import { readFileSync } from "node:fs";
+              import { nativeIdentity } from "/fixture/engine/dist/native/checkpoint.js";
+              assert.equal(process.version, "v24.23.0");
+              assert.equal(process.versions.v8, "13.6.233.17-node.66");
+              const fixture = readFileSync("/fixture/tests/fixtures/zmachine/fixture.z5");
+              assert.equal(createHash("sha256").update(fixture).digest("hex"), "96c80b804d4400ed1cf4f9e383727c4d7a0f2925e1eac4e6bbe15bd455190c2b");
+              console.log(JSON.stringify(nativeIdentity()));
+            '
