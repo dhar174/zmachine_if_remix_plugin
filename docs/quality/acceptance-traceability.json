@@ -1034,8 +1034,8 @@
           "skill_release": null,
           "artifact_revision": null,
           "artifact": "docs/evidence/acceptance-report.md#separated-worker-release-gaps",
-          "source_artifact": "https://github.com/dhar174/zmachine_if_remix_plugin/blob/1f51b9d59e8a6f0b826a449694f65ce7ae0d0bb8/docs/evidence/issue-101-worker-termination-rehearsal.md#per-worker-cpu-limit-on-the-mit-preview-package",
-          "source_artifact_revision": "1f51b9d59e8a6f0b826a449694f65ce7ae0d0bb8",
+          "source_artifact": "https://github.com/dhar174/zmachine_if_remix_plugin/blob/a651a9aeb893aa3cbb894f741de3f612610ecb00/docs/evidence/issue-101-worker-termination-rehearsal.md#per-worker-cpu-limit-on-the-mit-preview-package",
+          "source_artifact_revision": "a651a9aeb893aa3cbb894f741de3f612610ecb00",
           "procedure": "Run the pinned two-owner CPU-limit rehearsal with the verified preview archive and public npm tarballs. Compare child limits, signal, cgroup counters, stored rows, and receipt replay.",
           "execution_ids": [
             "issue101-packaged-worker-cpu-recovery"
@@ -2591,8 +2591,8 @@
           "skill_release": null,
           "artifact_revision": null,
           "artifact": "docs/evidence/acceptance-report.md#separated-worker-release-gaps",
-          "source_artifact": "https://github.com/dhar174/zmachine_if_remix_plugin/blob/1f51b9d59e8a6f0b826a449694f65ce7ae0d0bb8/docs/evidence/issue-101-worker-termination-rehearsal.md#per-worker-cpu-limit-on-the-mit-preview-package",
-          "source_artifact_revision": "1f51b9d59e8a6f0b826a449694f65ce7ae0d0bb8",
+          "source_artifact": "https://github.com/dhar174/zmachine_if_remix_plugin/blob/a651a9aeb893aa3cbb894f741de3f612610ecb00/docs/evidence/issue-101-worker-termination-rehearsal.md#per-worker-cpu-limit-on-the-mit-preview-package",
+          "source_artifact_revision": "a651a9aeb893aa3cbb894f741de3f612610ecb00",
           "procedure": "Run the pinned two-owner CPU-limit rehearsal with the verified preview archive and public npm tarballs. Compare child limits, signal, cgroup counters, stored rows, and receipt replay.",
           "execution_ids": [
             "issue101-packaged-worker-cpu-recovery"
@@ -3097,8 +3097,8 @@
           "skill_release": null,
           "artifact_revision": null,
           "artifact": "docs/evidence/acceptance-report.md#separated-worker-release-gaps",
-          "source_artifact": "https://github.com/dhar174/zmachine_if_remix_plugin/blob/1f51b9d59e8a6f0b826a449694f65ce7ae0d0bb8/docs/evidence/issue-101-worker-termination-rehearsal.md#per-worker-cpu-limit-on-the-mit-preview-package",
-          "source_artifact_revision": "1f51b9d59e8a6f0b826a449694f65ce7ae0d0bb8",
+          "source_artifact": "https://github.com/dhar174/zmachine_if_remix_plugin/blob/a651a9aeb893aa3cbb894f741de3f612610ecb00/docs/evidence/issue-101-worker-termination-rehearsal.md#per-worker-cpu-limit-on-the-mit-preview-package",
+          "source_artifact_revision": "a651a9aeb893aa3cbb894f741de3f612610ecb00",
           "procedure": "Run the pinned two-owner CPU-limit rehearsal with the verified preview archive and public npm tarballs. Compare child limits, signal, cgroup counters, stored rows, and receipt replay.",
           "execution_ids": [
             "issue101-packaged-worker-cpu-recovery"
@@ -7285,7 +7285,7 @@
       "adapter_revision": "3eecd3dd599d876968539a139def6fa6ff2e4e132fbdc564671ff0a75f3f4a5c",
       "model": null,
       "skill_release": null,
-      "artifact_revision": "1f51b9d59e8a6f0b826a449694f65ce7ae0d0bb8",
+      "artifact_revision": "a651a9aeb893aa3cbb894f741de3f612610ecb00",
       "observed_on": "2026-12-06",
       "service_archive_sha256": "4025389e701e4022230ca757dd2aa9bf7a5c12700f403106f1d09fbe1e5997b0",
       "local_driver_sha256": "2092ad6a4e89dff713602beb72c5758d85a4ad2aaf572ce87ed15f31ca1b5efb",
@@ -7343,7 +7343,7 @@
       "worker_launches_each": 9,
       "max_active_workers": 2,
       "cleanup_verified": true,
-      "source_report": "https://github.com/dhar174/zmachine_if_remix_plugin/blob/1f51b9d59e8a6f0b826a449694f65ce7ae0d0bb8/docs/evidence/issue-101-worker-termination-rehearsal.md#per-worker-cpu-limit-on-the-mit-preview-package",
+      "source_report": "https://github.com/dhar174/zmachine_if_remix_plugin/blob/a651a9aeb893aa3cbb894f741de3f612610ecb00/docs/evidence/issue-101-worker-termination-rehearsal.md#per-worker-cpu-limit-on-the-mit-preview-package",
       "failed_head_checkpoint_linked_metadata_selected_request_fields_and_empty_event_set_preserved": true
     },
     {
