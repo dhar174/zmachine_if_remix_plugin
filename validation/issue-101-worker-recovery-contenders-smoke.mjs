@@ -62,6 +62,8 @@ if (mode === "owner") {
     await DockerWorkerSupervisor.start(database);
     writeSync(1, JSON.stringify({ kind: "winner-complete" }) + "\n");
   } catch (error) {
+    // Negative journal checks below must call the real method, not the pause hook.
+    SupervisorJournal.prototype.recordRemovalTarget = original;
     assert.equal(error.message, "Another supervisor retains an active worker.");
     const journal = new SupervisorJournal(database);
     try {
