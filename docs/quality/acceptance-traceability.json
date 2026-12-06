@@ -5088,6 +5088,31 @@
           ]
         },
         {
+          "evidence_id": "A39-issue32-supervised-packaged-http",
+          "layer": "native_adapter",
+          "disposition": "partial",
+          "tested_revision": "2376837c89d5682010bed6f10d287e86af4b7e8c",
+          "fixture_sha256": "96c80b804d4400ed1cf4f9e383727c4d7a0f2925e1eac4e6bbe15bd455190c2b",
+          "policy_sha256": null,
+          "runtime_revision": "6ac63e6b61144d4353a168df16c4ad5c22526f88",
+          "adapter_revision": "e6ccc32a15cd79307891a906fb38de477d2ce6c3450bfbbde09ba73a50ccd05c",
+          "model": null,
+          "skill_release": null,
+          "artifact_revision": null,
+          "artifact": "docs/evidence/acceptance-report.md#component-and-earlier-host-intake",
+          "source_artifact": "https://github.com/dhar174/zmachine_if_remix_plugin/blob/fa14c2662cd1015d42d8b79b8d84e22d87420822/docs/evidence/release-readiness.md#packaged-supervised-http-rehearsal",
+          "source_artifact_revision": "fa14c2662cd1015d42d8b79b8d84e22d87420822",
+          "procedure": "Install the verified service archive offline in the matched local Linux coordinator. Select docker-linux-v1 and run the compiled HTTP rehearsal with synthetic OAuth and independent browser approval.",
+          "execution_ids": [
+            "issue32-supervised-packaged-http"
+          ],
+          "result": "The supervised compiled HTTP service passed independent synthetic browser approval, native relocation, combined save and restore, character replay and stale-head denial. The journal recorded 19 confirmed worker cleanups, and no additional labeled worker remained.",
+          "limitations": [
+            "The same #101 revision had an independently scoped admission test failure. The positive synthetic HTTP scenario did not exercise that fault. Broader interruption, two-owner, and release-candidate qualification remain separate.",
+            "This local scenario adds no actual ChatGPT client or device coverage."
+          ]
+        },
+        {
           "evidence_id": "A39-issue32-confined-linux-clean-restore",
           "layer": "native_adapter",
           "disposition": "partial",
@@ -6357,6 +6382,49 @@
       "stale_head_denied": true,
       "disposable_listeners_container_and_tls_removed": true,
       "source_report": "https://github.com/dhar174/zmachine_if_remix_plugin/blob/1340ecfa9d80270c0b4265227e03772f6c981c0d/docs/evidence/release-readiness.md#offline-linux-package-rehearsal"
+    },
+    {
+      "id": "issue32-supervised-packaged-http",
+      "disposition": "partial",
+      "tested_revision": "2376837c89d5682010bed6f10d287e86af4b7e8c",
+      "artifact_revision": "fa14c2662cd1015d42d8b79b8d84e22d87420822",
+      "fixture_sha256": "96c80b804d4400ed1cf4f9e383727c4d7a0f2925e1eac4e6bbe15bd455190c2b",
+      "policy_sha256": null,
+      "runtime_revision": "6ac63e6b61144d4353a168df16c4ad5c22526f88",
+      "runtime_build": "d225d898a0c93b7efc020549d16bda391561632c3cc5b06dc62119d498863454",
+      "adapter_revision": "e6ccc32a15cd79307891a906fb38de477d2ce6c3450bfbbde09ba73a50ccd05c",
+      "model": null,
+      "skill_release": null,
+      "observed_on": "2026-12-06",
+      "supervisor_source": "01405a53f27629b1c76901581e4345d19b48d649",
+      "service_archive_sha256": "bb20446ef78d6f9a90b1149c8c5d34a5cac390c5ce9b409a9b4bca6bf9a9c12a",
+      "environment": {
+        "platform": "linux",
+        "arch": "amd64",
+        "node": "24.23.0",
+        "npm": "11.12.1",
+        "docker": "29.8.0",
+        "supervision_profile": "docker-linux-v1",
+        "coordinator_image": "sha256:11cd20ffef93a38d9776fda1bdba96c28fc0c4c01e0f75c898222065c17b038b",
+        "worker_image": "sha256:6fde63f786dc83ebb927e966bb64db34342d873a1c84f62ccf3d5700fd0b2839"
+      },
+      "initial_launcher_result": "exited_before_service_start",
+      "launcher_correction": "explicit command-shell entry point",
+      "compiled_rehearsal": {
+        "offline_install": true,
+        "verified_file_count": 87,
+        "browser_approval": "passed",
+        "native_relocation": "passed",
+        "save_and_restore": "passed",
+        "character_replay": "passed",
+        "stale_head_denied": true,
+        "completed_worker_launches": 19,
+        "coordinator_oom_kill_delta": 0,
+        "elapsed_ms": 23874,
+        "listeners_and_test_artifacts_removed": true,
+        "additional_worker_containers_left": 0
+      },
+      "source_report": "https://github.com/dhar174/zmachine_if_remix_plugin/blob/fa14c2662cd1015d42d8b79b8d84e22d87420822/docs/evidence/release-readiness.md#packaged-supervised-http-rehearsal"
     },
     {
       "id": "issue32-preview-node26",
