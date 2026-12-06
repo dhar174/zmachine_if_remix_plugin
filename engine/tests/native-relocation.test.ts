@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { OwnerId } from "../src/contracts.ts";
 import { capture, checkpointView, nativeIdentity, nativePayload, nativeStory, objects, openStory, priorInspectionAdapter,
-  priorRelocationAdapter, priorWorkerTransportAdapter, send, storyBytes, validateCheckpoint } from "../src/native/checkpoint.ts";
+  priorRelocationAdapter, priorSupervisorAdapter, priorWorkerTransportAdapter, send, storyBytes, validateCheckpoint } from "../src/native/checkpoint.ts";
 import { createNativeFixtureExecutor, openNativeFixture } from "../src/native/executor.ts";
 import { nativeEntities } from "../src/native/profiles.ts";
 import { applyRelocation, brassKeyRelocation, nativeInventoryMatches, nativeInventoryTransitionConsistent, observeRelocation, relocationCoverage } from "../src/native/relocation.ts";
@@ -65,8 +65,10 @@ void test("#29 fails closed at mismatched builds and character input", async () 
   const adapter = heldKey();
   const native = { ...nativePayload.parse(image.native), checkpoint: capture(adapter) };
   assert.equal(relocationCoverage({ ...image, native }, brassKeyRelocation).ok, true);
-  const priorTransport = { ...image, native, checkpoint: { ...image.checkpoint, adapter_build: priorWorkerTransportAdapter } };
-  assert.equal(relocationCoverage(priorTransport, brassKeyRelocation, "history").ok, true);
+  for (const adapterBuild of [priorWorkerTransportAdapter, priorSupervisorAdapter]) {
+    const priorTransport = { ...image, native, checkpoint: { ...image.checkpoint, adapter_build: adapterBuild } };
+    assert.equal(relocationCoverage(priorTransport, brassKeyRelocation, "history").ok, true);
+  }
   for (const mismatch of [
     { story_sha256: "f".repeat(64) },
     { runtime_build: "f".repeat(64) },
@@ -74,6 +76,7 @@ void test("#29 fails closed at mismatched builds and character input", async () 
     { adapter_build: priorInspectionAdapter },
     { adapter_build: priorRelocationAdapter },
     { adapter_build: priorWorkerTransportAdapter },
+    { adapter_build: priorSupervisorAdapter },
     { checkpoint_format: "format:other" },
   ]) {
     const denied = relocationCoverage({ ...image, native, checkpoint: { ...image.checkpoint, ...mismatch } }, brassKeyRelocation);
@@ -86,8 +89,10 @@ void test("#29 fails closed at mismatched builds and character input", async () 
   assert.equal(checkpointView(character).pending.kind, "character");
   assert.equal(relocationCoverage({ ...image, native: { ...native, checkpoint: character } }, brassKeyRelocation).ok, false);
 
-  const previous = { ...image, checkpoint: { ...image.checkpoint, adapter_build: priorInspectionAdapter } };
   const executor = createNativeFixtureExecutor();
-  assert.equal(executor.verifyRestore(previous).ok, true);
-  assert.equal((await executor.recreateNative?.(previous, AbortSignal.timeout(5_000)))?.ok, true);
+  for (const adapterBuild of [priorInspectionAdapter, priorSupervisorAdapter]) {
+    const previous = { ...image, checkpoint: { ...image.checkpoint, adapter_build: adapterBuild } };
+    assert.equal(executor.verifyRestore(previous).ok, true);
+    assert.equal((await executor.recreateNative?.(previous, AbortSignal.timeout(5_000)))?.ok, true);
+  }
 });

@@ -1821,7 +1821,29 @@ void test("#25 crosses the pedestal with a frozen native checkpoint and an autho
   const returnAction = { kind: "bridge.return", anchor_id };
   const importedReturn = { version, action: returnAction, target: { ...importedContext.head, request_id: "request:imported-return" } };
   const importedStage = prepared.parse(await destination.call("prepare_turn", importedReturn));
-  assert.equal(receipt.parse(await destination.call("commit_turn", { ...importedReturn, ...importedStage })).receipt.time_cost, 0);
+  const bridgeExecutor = Object.getOwnPropertyDescriptor(destination.service, "executor")?.value as Required<Pick<TurnExecutor, "recreateNative">>;
+  const originalRecreate = bridgeExecutor.recreateNative.bind(bridgeExecutor);
+  let witnessedClaim = false;
+  const recreateSpy = t.mock.method(bridgeExecutor, "recreateNative", async (...args: Parameters<typeof originalRecreate>) => {
+    const [, , , claim] = args;
+    assert.ok(claim);
+    assert.deepEqual(claim.identity, { owner_id: owner, session_id: importedContext.head.session_id,
+      branch_id: importedContext.head.branch_id, generation_id: importedContext.head.generation_id,
+      request_id: importedReturn.target.request_id });
+    assert.equal(claim.candidate_id, importedStage.candidate_id);
+    const db = new DatabaseSync(join(destinationPath, "fixture.sqlite"), { readOnly: true });
+    try {
+      const active = db.prepare("SELECT claim FROM requests WHERE claim IS NOT NULL").all();
+      assert.equal(active.length, 1);
+      assert.equal(active[0]?.claim, claim.claim);
+    } finally { db.close(); }
+    witnessedClaim = true;
+    return originalRecreate(...args);
+  });
+  try {
+    assert.equal(receipt.parse(await destination.call("commit_turn", { ...importedReturn, ...importedStage })).receipt.time_cost, 0);
+    assert.equal(witnessedClaim, true);
+  } finally { recreateSpy.mock.restore(); }
   assert.deepEqual(publishedImage(join(destinationPath, "fixture.sqlite")).native, before.native);
 
   const leave = await args(returnAction);
