@@ -6,7 +6,7 @@ Send `version: "1.0.0"` on every call. Read typed data in `structuredContent.res
 | --- | --- |
 | `open_story_session` | Pass the exact browser `launch_handle`. Keep the returned IDs. A draft becomes active after its initial commit. |
 | `get_turn_context` | Pass `session_id` and `branch_id`. Use the returned `head` for subsequent actions. For exact freshness and focused retrieval, pass `expected_head` and optionally `focus_entity_id`. For compilation, add the owner's `source_ref` and corresponding `request_id`. |
-| `set_input_mode` | Pass session and branch IDs, a fresh `request_id`, and `mode` (`PLAY` or `EDITOR`). Follow the returned browser link to record a directive or change mode. |
+| `set_input_mode` | Pass session and branch IDs, a fresh `request_id`, and `mode` (`PLAY` or `EDITOR`). For a draft, the returned browser link opens the initial directive form after sign-in. Active sessions can use the link to record directives or switch persistent input mode. |
 | `prepare_turn` | Pass `target` with the returned head fields plus your `request_id`. Use an advertised action, a directive interpretation, or `{ "kind": "mixed" }` when intent needs clarification. |
 | `commit_turn` | Pass the original `target`, `action`, `candidate_id`, and `diff_digest`. Omit `interpretation` from the directive action at commit. |
 | `inspect_session` | Pass session and branch IDs and the smallest relevant `query` listed below. Pass the current `expected_head` when answering a question tied to a specific revision. |

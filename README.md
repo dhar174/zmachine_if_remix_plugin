@@ -1,12 +1,22 @@
 # Z-Machine IF Remix Plugin
 
-**Project status.** [Decisions D01–D37](docs/decisions/decision-register.md) record the approved design direction. D38 remains deferred and unapproved. The [roadmap](docs/ROADMAP.md#g1-closeout-status-2026-11-09) links the accepted G1 feasibility evidence and the closure gate for the first G2 foundation. The [G1 and G2-A owner decisions](docs/decisions/decision-register.md#g1-and-g2-a-owner-decisions) record the provisional interpreter, toolchain, and private development boundaries.
-
 **An AI-first, chat-driven way to play and deliberately remix classic interactive fiction.**
 
 The original game remains the default authority for its fiction and mechanics. A user's initial remix prompt defines permitted changes, protected content, and where spontaneous generation is allowed. Later editor instructions can revise that agreement. Ordinary play remains in-character: an attempted action is not permission to rewrite reality.
 
-> This repository contains design contracts, a redistributable fixture, and isolated native I/O, VM recovery, and chat-host experiments. The playable plugin and production engine are future milestones.
+The repository contains a bounded fixture engine, an MCP service, and four ChatGPT skills. In the recorded private ChatGPT trial, the model played the seeded story, generated a room and character, committed an approved Editor change, and restored a combined save. Native editing covers verified operations on the exact seeded story and adapter. Release and broader host qualification are open. [Integrated ChatGPT trial](docs/evidence/g4-integrated-demo.md) · [Release readiness](docs/evidence/release-readiness.md)
+
+## Local quickstart
+
+With Node 24 or 26 and npm 11.12.1, run the following from the repository root. The test runs the seeded Z5 story through an authenticated loopback service using test credentials.
+
+```sh
+npm --prefix engine ci
+npm --prefix engine run build
+node --test --test-name-pattern='private seeded Z5 Play, generation, Editor, revisit and recovery loop' engine/tests/fixture-mcp.test.ts
+```
+
+For a clean install of the compiled service archive and a browser-approved restoration rehearsal, see the [internal package procedure](docs/contracts/issue-32-service-package-v1.md). The [operator runbook](docs/contracts/issue-32-operator-runbook.md) covers private configuration, startup, data handling, and backups.
 
 ## The experience
 
@@ -20,7 +30,7 @@ Use **Editor Mode** for authorial specifications: “The bartender and I really 
 
 The initial prompt and editor instructions can change both **world state** and **world policy**, but those are different operations. “Give me a key” changes state once. “Allow new shops beyond the original map” changes future generation permissions. Neither turns every future play utterance into an editor command.
 
-## Proposed architecture
+## Architecture
 
 ```text
 User in a chatbot
@@ -35,6 +45,8 @@ User in a chatbot
 AI is a core product feature. Deterministic engine operations are the mechanism that makes AI-created changes durable and testable, not an alternative product without AI. A custom UI is optional and secondary; a map or approval panel should not become a mandatory nested terminal.
 
 ## Start reading
+
+[Decisions D01–D37](docs/decisions/decision-register.md) record the approved design direction. D38 remains deferred. The [G1 and G2-A owner decisions](docs/decisions/decision-register.md#g1-and-g2-a-owner-decisions) record the provisional interpreter, toolchain, and private development boundaries.
 
 | Document | Purpose |
 | --- | --- |
