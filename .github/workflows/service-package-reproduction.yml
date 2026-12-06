@@ -32,12 +32,23 @@ jobs:
         with:
           node-version-file: engine/.node-version
       - run: npm install --global npm@11.12.1
-      - working-directory: engine
-        run: npm ci --ignore-scripts --no-audit --no-fund
       - name: Verify the compiled service package
         id: package
         shell: pwsh
         run: |
+          $npmRoot = npm root --global
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $npmCli = Join-Path $npmRoot 'npm/bin/npm-cli.js'
+          $npmVersion = node $npmCli --version
+          if ($LASTEXITCODE -ne 0 -or $npmVersion -ne '11.12.1') { throw 'Unexpected npm CLI' }
+          $env:ZIRP_PACKAGE_NPM_CLI = $npmCli
+          $env:NPM_CONFIG_CACHE = Join-Path $env:RUNNER_TEMP 'service-package-npm-cache'
+          node $npmCli ci --prefix engine --include=dev --ignore-scripts --no-audit --no-fund
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $production = (Get-Content -Raw -LiteralPath engine/package/service-runtime-dependencies.v1.json | ConvertFrom-Json).packages.resolved
+          node $npmCli cache add @production
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
           $revision = git rev-parse HEAD
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $archive = Join-Path $env:RUNNER_TEMP 'service-package.tar'
