@@ -992,9 +992,9 @@
           "artifact": "docs/evidence/acceptance-report.md#native-diagnostic-overflow-and-durable-retry",
           "source_artifact": "https://github.com/dhar174/zmachine_if_remix_plugin/blob/93a4492edb89ec13740734f31b68d717043792bf/docs/security/threat-model.md#native-worker-filesystem-permission-control",
           "source_artifact_revision": "93a4492edb89ec13740734f31b68d717043792bf",
-          "procedure": "During a staged seeded native turn, inject one worker whose diagnostic output exceeds the existing cap and compare persisted state before and after the rejection.",
+          "procedure": "During a staged seeded native turn, substitute a child whose diagnostic output exceeds the existing cap and compare the inspected persisted fields before and after the rejection.",
           "execution_ids": ["issue30-diagnostic-publication-retry"],
-          "result": "After observing 16,385 diagnostic bytes and the worker's SIGTERM, the service returned ABORTED with same_request. The saved native clock and key holder, published head, checkpoint rows and links, staged candidate, and event count matched the prior store.",
+          "result": "After the test observed 16,385 diagnostic bytes and the substitute child's SIGTERM exit, the service returned ABORTED with same_request. The saved native clock and key holder, published head, checkpoint rows and links, staged candidate, and event count matched their before values.",
           "limitations": ["One injected diagnostic fault on a local seeded session. Production supervision remains open."]
         },
         {
@@ -2359,7 +2359,7 @@
           "source_artifact_revision": "93a4492edb89ec13740734f31b68d717043792bf",
           "procedure": "After the worker aborts on excess diagnostics, reopen the SQLite database and retry the identical candidate. Reopen again and replay its receipt.",
           "execution_ids": ["issue30-diagnostic-publication-retry"],
-          "result": "The retry published one checkpoint and receipt, moved the brass key to the player, and advanced the native clock by one. The next reopen returned the identical receipt with an unchanged store.",
+          "result": "The retry published one checkpoint and receipt, moved the brass key to the player, and advanced the native clock by one. The next reopen returned the identical receipt and left the inspected rows and event count unchanged.",
           "limitations": ["One sequential retry and replay under local test conditions."]
         },
         {
@@ -2841,7 +2841,7 @@
           "source_artifact_revision": "93a4492edb89ec13740734f31b68d717043792bf",
           "procedure": "Reopen the SQLite store after a native worker diagnostic abort before publication and inspect the persisted rows and claim.",
           "execution_ids": ["issue30-diagnostic-publication-retry"],
-          "result": "The published head and rows matched the pre-attempt store after reopening. The claim was cleared and the original candidate could commit once on retry.",
+          "result": "The inspected head, checkpoint and request rows, and event count matched their pre-attempt values after reopening. The claim was cleared and the original candidate could commit once on retry.",
           "limitations": ["Injected worker abort before publication in a local test. Coordinator process death and production supervisor recovery are separate cases."]
         },
         {
@@ -6728,11 +6728,11 @@
         "arch": "x64",
         "node_versions": ["24.13.0", "26.0.0"]
       },
-      "worker_stderr_bytes": 16385,
-      "worker_exit_signal": "SIGTERM",
+      "substitute_child_stderr_bytes": 16385,
+      "substitute_child_exit_signal": "SIGTERM",
       "service_status": "ABORTED",
       "retry": "same_request",
-      "store_unchanged_after_abort_and_reopen": true,
+      "inspected_rows_and_event_count_unchanged_after_abort_and_reopen": true,
       "checkpoint_and_receipt_count_added_on_retry": 1,
       "native_tick_added_on_retry": 1,
       "native_key_held_by_player_after_retry": true,
