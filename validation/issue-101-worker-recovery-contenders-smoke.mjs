@@ -1,22 +1,158 @@
 // Owned fixture only: race recovery starters while one claimant holds an actual worker.
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
+import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import { once } from "node:events";
-import { existsSync, mkdirSync, readFileSync, writeFileSync, writeSync } from "node:fs";
+import { closeSync, constants, existsSync, fstatSync, lstatSync, mkdirSync, openSync, readdirSync,
+  readFileSync, readlinkSync, realpathSync, unlinkSync, writeFileSync, writeSync } from "node:fs";
 import { performance } from "node:perf_hooks";
+import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 import { DockerWorkerSupervisor, confinedContainer } from "../engine/dist/native/supervisor-docker.js";
 import { SupervisorJournal, currentProcessIdentity, processGone } from "../engine/dist/native/supervisor-journal.js";
 import { payloadDigest } from "../engine/dist/native/supervisor-protocol.js";
 
-const directory = "/tmp/zirp-101-worker-contenders";
+const modes = ["owner", "contender-a", "contender-b"];
+const refusal = "Internal rehearsal mode requires a valid parent-owned scratch run.\n";
+const [mode, targetLease, targetContainer, ...extra] = process.argv.slice(2);
+const script = fileURLToPath(import.meta.url);
+const sha = (value) => createHash("sha256").update(value).digest("hex");
+const refuse = () => { writeSync(2, refusal); process.exit(2); };
+const markerStat = (path, directory, permission) => {
+  const stat = lstatSync(path);
+  assert.equal(directory ? stat.isDirectory() : stat.isFile(), true);
+  assert.equal(stat.isSymbolicLink(), false);
+  assert.equal(stat.uid, process.getuid());
+  assert.equal(stat.mode & 0o777, permission);
+  if (!directory) assert.equal(stat.nlink, 1);
+  return stat;
+};
+const readMarker = (path) => {
+  const fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW);
+  try {
+    const stat = fstatSync(fd);
+    assert.equal(stat.isFile(), true);
+    assert.equal(stat.uid, process.getuid());
+    assert.equal(stat.mode & 0o777, 0o600);
+    assert.equal(stat.nlink, 1);
+    return readFileSync(fd, "utf8");
+  } finally { closeSync(fd); }
+};
+const identityOfParent = () => {
+  const current = currentProcessIdentity();
+  const pid = process.ppid;
+  const stat = readFileSync(`/proc/${pid}/stat`, "utf8");
+  const closing = stat.lastIndexOf(")");
+  assert.ok(closing > 0);
+  assert.equal(Number(stat.slice(0, stat.indexOf(" "))), pid);
+  const start = stat.slice(closing + 1).trim().split(/\s+/u)[19];
+  assert.match(start ?? "", /^\d+$/u);
+  return { pid, start, boot: current.boot, namespace: readlinkSync(`/proc/${pid}/ns/pid`) };
+};
+const childEnvironment = (directory, token) => ({ ZIRP_101_TEST_RUN: directory, ZIRP_101_TEST_TOKEN: token });
+const expectRefusal = (childMode, environment = {}) => {
+  const args = childMode === "owner" ? [childMode] : [childMode, "a".repeat(32), "b".repeat(64)];
+  const result = spawnSync(process.execPath, ["--disable-warning=ExperimentalWarning", script, ...args],
+    { env: environment, encoding: "utf8", timeout: 5_000 });
+  assert.ifError(result.error);
+  assert.equal(result.status, 2);
+  assert.equal(result.signal, null);
+  assert.equal(result.stdout, "");
+  assert.equal(result.stderr, refusal);
+};
+const directChecks = () => {
+  for (const childMode of modes) {
+    expectRefusal(childMode);
+    expectRefusal(childMode, childEnvironment("/tmp/not-a-rehearsal-run", "0".repeat(64)));
+  }
+};
+if (mode === "--guard-check" && targetLease === undefined && extra.length === 0) {
+  directChecks();
+  writeSync(1, JSON.stringify({ direct_mode_attempts_refused: modes.length * 2, docker_started: false }) + "\n");
+  process.exit(0);
+}
+
+const authorizeChild = (childMode) => {
+  const directory = process.env.ZIRP_101_TEST_RUN;
+  const token = process.env.ZIRP_101_TEST_TOKEN;
+  assert.equal(process.platform, "linux");
+  assert.match(directory ?? "", /^\/tmp\/zirp-101-worker-contenders-[a-f0-9]{32}$/u);
+  assert.match(token ?? "", /^[a-f0-9]{64}$/u);
+  assert.equal(realpathSync(directory), directory);
+  const dirStat = markerStat(directory, true, 0o700);
+  const manifest = JSON.parse(readMarker(join(directory, "run.json")));
+  assert.deepEqual(Object.keys(manifest).sort(), ["dev", "directory", "ino", "parent", "tokens", "uid", "version"]);
+  assert.equal(manifest.version, 1);
+  assert.equal(manifest.directory, directory);
+  assert.equal(manifest.uid, process.getuid());
+  assert.equal(manifest.dev, dirStat.dev);
+  assert.equal(manifest.ino, dirStat.ino);
+  assert.deepEqual(manifest.parent, identityOfParent());
+  assert.deepEqual(Object.keys(manifest.tokens).sort(), [...modes].sort());
+  const expected = manifest.tokens[childMode];
+  assert.match(expected ?? "", /^[a-f0-9]{64}$/u);
+  assert.equal(timingSafeEqual(Buffer.from(sha(Buffer.from(token, "hex")), "hex"), Buffer.from(expected, "hex")), true);
+  const entries = readdirSync(directory).sort();
+  if (childMode === "owner") assert.deepEqual(entries, ["run.json"]);
+  else {
+    const allowed = new Set(["run.json", "journal.sqlite", "used-owner", "used-contender-a", "used-contender-b"]);
+    assert.ok(entries.every((entry) => allowed.has(entry)));
+    for (const required of ["run.json", "journal.sqlite", "used-owner"]) assert.ok(entries.includes(required));
+    assert.equal(entries.includes("used-" + childMode), false);
+    const journalStat = lstatSync(join(directory, "journal.sqlite"));
+    assert.equal(journalStat.isFile(), true);
+    assert.equal(journalStat.isSymbolicLink(), false);
+    assert.equal(journalStat.uid, process.getuid());
+    assert.equal(journalStat.nlink, 1);
+    assert.equal(journalStat.mode & 0o022, 0);
+    for (const entry of entries.filter((name) => name.startsWith("used-"))) {
+      markerStat(join(directory, entry), true, 0o700);
+      assert.deepEqual(readdirSync(join(directory, entry)), []);
+    }
+  }
+  const ticket = join(directory, "used-" + childMode);
+  mkdirSync(ticket, { mode: 0o700 });
+  markerStat(ticket, true, 0o700);
+  assert.deepEqual(readdirSync(ticket), []);
+  return directory;
+};
+
+let directory;
+let tokens;
+let manifestText;
+let parentIdentity;
+let scratchStat;
+if (modes.includes(mode)) {
+  if (extra.length || (mode === "owner" && targetLease !== undefined) ||
+      (mode !== "owner" && (!/^[a-f0-9]{32}$/u.test(targetLease ?? "") || !/^[a-f0-9]{64}$/u.test(targetContainer ?? "")))) refuse();
+  try { directory = authorizeChild(mode); } catch { refuse(); }
+} else if (mode === undefined && targetLease === undefined && extra.length === 0) {
+  assert.equal(process.platform, "linux");
+  assert.equal(process.env.ZIRP_101_TEST_RUN, undefined);
+  assert.equal(process.env.ZIRP_101_TEST_TOKEN, undefined);
+  assert.equal(realpathSync("/tmp"), "/tmp");
+  directory = "/tmp/zirp-101-worker-contenders-" + randomBytes(16).toString("hex");
+  mkdirSync(directory, { mode: 0o700 });
+  assert.equal(realpathSync(directory), directory);
+  const stat = markerStat(directory, true, 0o700);
+  scratchStat = { dev: stat.dev, ino: stat.ino };
+  assert.deepEqual(readdirSync(directory), []);
+  parentIdentity = currentProcessIdentity();
+  tokens = Object.fromEntries(modes.map((name) => [name, randomBytes(32).toString("hex")]));
+  const hashes = Object.fromEntries(modes.map((name) => [name, sha(Buffer.from(tokens[name], "hex"))]));
+  manifestText = JSON.stringify({ version: 1, directory, dev: stat.dev, ino: stat.ino,
+    uid: process.getuid(), parent: parentIdentity, tokens: hashes });
+  writeFileSync(join(directory, "run.json"), manifestText, { flag: "wx", mode: 0o600 });
+  assert.equal(readMarker(join(directory, "run.json")), manifestText);
+  assert.deepEqual(readdirSync(directory), ["run.json"]);
+} else refuse();
+
 const database = directory + "/journal.sqlite";
 const startGate = directory + "/start";
 const releaseGate = directory + "/release";
 const claim = payloadDigest(Buffer.from("owned-worker-contender-claim"));
 const payload = Buffer.from(JSON.stringify({ request: { kind: "bootstrap" } }));
-const [mode, targetLease, targetContainer] = process.argv.slice(2);
 const waitFile = (path) => {
   const deadline = Date.now() + 20_000;
   const sleep = new Int32Array(new SharedArrayBuffer(4));
@@ -81,7 +217,37 @@ if (mode === "owner") {
   }
 } else {
   assert.equal(mode, undefined);
-  mkdirSync(directory);
+  const assertOwnedScratch = () => {
+    assert.equal(realpathSync(directory), directory);
+    const stat = markerStat(directory, true, 0o700);
+    assert.equal(stat.dev, scratchStat.dev);
+    assert.equal(stat.ino, scratchStat.ino);
+    assert.equal(readMarker(join(directory, "run.json")), manifestText);
+    assert.deepEqual(currentProcessIdentity(), parentIdentity);
+  };
+  assertOwnedScratch();
+  directChecks();
+  const wrongToken = tokens.owner === "0".repeat(64) ? "1".repeat(64) : "0".repeat(64);
+  expectRefusal("owner", childEnvironment(directory, wrongToken));
+  for (const name of ["contender-a", "contender-b"]) expectRefusal(name, childEnvironment(directory, tokens[name]));
+  const helper = `const {spawnSync}=require('node:child_process');
+    const r=spawnSync(process.execPath,['--disable-warning=ExperimentalWarning',process.argv[1],'owner'],{env:process.env,encoding:'utf8',timeout:5000});
+    process.stdout.write(JSON.stringify({status:r.status,signal:r.signal,stdout:r.stdout,stderr:r.stderr}));`;
+  const indirect = spawnSync(process.execPath, ["--eval", helper, script],
+    { env: childEnvironment(directory, tokens.owner), encoding: "utf8", timeout: 10_000 });
+  assert.ifError(indirect.error);
+  assert.equal(indirect.status, 0);
+  assert.equal(indirect.stderr, "");
+  assert.deepEqual(JSON.parse(indirect.stdout), { status: 2, signal: null, stdout: "", stderr: refusal });
+  const sentinel = "owned-preexisting-journal-sentinel";
+  writeFileSync(database, sentinel, { flag: "wx", mode: 0o600 });
+  assert.equal(readFileSync(database, "utf8"), sentinel);
+  expectRefusal("owner", childEnvironment(directory, tokens.owner));
+  assert.equal(readFileSync(database, "utf8"), sentinel);
+  unlinkSync(database);
+  assert.equal(existsSync(database), false);
+  assertOwnedScratch();
+  assert.deepEqual(readdirSync(directory), ["run.json"]);
   const pin = JSON.parse(readFileSync(new URL("../engine/native-worker-image.json", import.meta.url), "utf8"));
   assert.match(pin.image, /^sha256:[a-f0-9]{64}$/u);
   const docker = (...args) => {
@@ -96,7 +262,8 @@ if (mode === "owner") {
   const launch = (childMode, lease, container) => {
     const args = ["--disable-warning=ExperimentalWarning", fileURLToPath(import.meta.url), childMode];
     if (lease) args.push(lease, container);
-    const child = spawn(process.execPath, args, { stdio: ["pipe", "pipe", "pipe"], env: {} });
+    const child = spawn(process.execPath, args, { stdio: ["pipe", "pipe", "pipe"],
+      env: childEnvironment(directory, tokens[childMode]) });
     children.add(child);
     child.once("close", () => children.delete(child));
     let errors = "";
@@ -131,12 +298,17 @@ if (mode === "owner") {
     const owner = launch("owner");
     const ready = await owner.read();
     assert.equal(ready.kind, "owner-ready");
+    assertOwnedScratch();
+    const priorJournalHash = sha(readFileSync(database));
+    expectRefusal("owner", childEnvironment(directory, tokens.owner));
+    assert.equal(sha(readFileSync(database)), priorJournalHash);
     const windowPromise = owner.read();
     owner.child.stdin.write("go\n");
     const window = await windowPromise;
     assert.equal(window.kind, "owner-window");
     assert.match(window.lease, /^[a-f0-9]{32}$/u);
     assert.match(window.container, /^[a-f0-9]{64}$/u);
+    assertOwnedScratch();
     journal = new SupervisorJournal(database);
     const initial = journal.get(window.lease);
     assert.equal(initial.state, "intent");
@@ -194,7 +366,9 @@ if (mode === "owner") {
     const rows = journal.rows();
     assert.ok(rows.length >= 3);
     assert.ok(rows.every((row) => row.state === "reaped" && row.confirmed === 1));
-    receipt = { fixed_worker_image: pin.image, ready_contenders: 2, winning_claimants: 1,
+    receipt = { fixed_worker_image: pin.image, unauthorised_direct_attempts_refused: 6,
+      wrong_token_refused: true, wrong_parent_refused: true, preexisting_journal_refused: true,
+      repeated_owner_refused: true, ready_contenders: 2, winning_claimants: 1,
       loser_refused: true, loser_claim_and_target_fenced: true, winner_wrong_token_fenced: true,
       owned_worker_survived_denial: true, normal_recovery_removed_worker: true,
       journal_confirmed_reaped: true, confirmed_reaped_rows: rows.length, elapsed_to_denial_ms: afterDenial };
@@ -210,10 +384,12 @@ if (mode === "owner") {
         }
       } catch (error) { cleanupErrors.push(error); }
     }
-    if (!journal && existsSync(database)) {
+    let owned = false;
+    try { assertOwnedScratch(); owned = true; } catch (error) { cleanupErrors.push(error); }
+    if (owned && !journal && existsSync(database)) {
       try { journal = new SupervisorJournal(database); } catch (error) { cleanupErrors.push(error); }
     }
-    if (journal) {
+    if (owned && journal) {
       try {
         for (const row of journal.rows()) {
           const id = find(row.lease);
@@ -230,6 +406,7 @@ if (mode === "owner") {
       } catch (error) { cleanupErrors.push(error); }
       journal.close();
     }
+    if (!owned) journal?.close();
     if (cleanupErrors.length) failure = new AggregateError([...(failure ? [failure] : []), ...cleanupErrors], "Owned worker cleanup failed or was forced.");
   }
   if (failure) throw failure;
