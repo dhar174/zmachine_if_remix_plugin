@@ -149,3 +149,63 @@ through follow-up inspection took 327 ms; the command exited zero in 6.64
 seconds. Its named staging, direct-check and run containers were absent, as
 were matching labeled workers. The successful run exercised a live parent;
 it did not inject parent death after either gate.
+
+## Post-gate scratch binding follow-up
+
+At public base `b05371200b388ff7e8a2208e877c22b16b8a9593`, review identified
+that the prior post-gate checks revalidated the parent process but did not
+recheck the scratch path and markers. The validation-only follow-up at
+`cba3dfd2c2849d717e18a38959d3f54ac6f64e59`, tree
+`1f094d253f65a46828765834151d80e687772384`, keeps `engine/src` at
+`fe50080d923c909c3a5f1926ae89ca2d52ea85b9`. Initial child authorization now
+captures the scratch directory's device and inode, the no-follow run marker's
+bytes and identity, the role token digest, and the consumed ticket's device
+and inode. A reusable read-only check verifies these bindings, marker and
+directory ownership and modes, ticket emptiness, and the live parent identity
+after each gate and before the child's supervisor or journal operations. It
+does not issue a second ticket. The parent also checks its original marker
+identity before its journal observations and cleanup.
+
+The driver's SHA-256 was
+`4ec9e5368b5bacd47c09acfeb5028205ab303b98e3e7af1d895cb1ecad1de4e2`,
+verified on disk and in disposable coordinator image
+`sha256:fd079eba76701b1eb9cdf511d776aae56a5a114e39f661600054621a7a28bd09`,
+derived from the fixed coordinator image by adding the driver and a test
+label. Windows Node 24.13.0 and a Linux Node 24.23.0 container without a
+Docker socket each repeated the six direct-mode refusals.
+
+The following Linux check used no Docker socket or host data mount. A Node
+test parent launched the check as its same-container child so the existing
+parent-identity check could read that child's actual parent:
+
+```powershell
+docker run --rm --pull never --name zirp-101-binding-negative-4ec9e536b --label org.zirp.issue101=binding-negative --network none --pid host --cpus 1 --memory 192m --memory-swap 192m --pids-limit 128 --read-only --cap-drop ALL --security-opt no-new-privileges --tmpfs /tmp:rw,nosuid,nodev,noexec,size=64m --entrypoint /usr/local/bin/node sha256:fd079eba76701b1eb9cdf511d776aae56a5a114e39f661600054621a7a28bd09 --disable-warning=ExperimentalWarning --eval 'const r=require("node:child_process").spawnSync(process.execPath,["--disable-warning=ExperimentalWarning","/fixture/validation/issue-101-worker-recovery-contenders-smoke.mjs","--binding-check"],{stdio:"inherit"});if(r.error){process.stderr.write(String(r.error));process.exit(1)}process.exit(r.status??1)'
+```
+
+Within its exclusively created temporary fixture, the check signaled a test
+gate and verified rejection of a wrong token, an identical-content replacement
+run marker, a replacement consumed ticket, and a replacement scratch
+directory. It verified the original binding again after each restoration and
+removed the synthetic scratch without starting Docker or creating a journal.
+The first no-socket invocation launched the check as the container's top
+process and failed before journal or worker creation because it could not read
+its host parent's PID namespace link after capabilities were dropped. The
+same-container parent command above passed; the failed container's temporary
+filesystem was discarded.
+
+The real owned-worker rehearsal then ran with the same derived image:
+
+```powershell
+docker run --rm --pull never --name zirp-101-binding-run-4ec9e536 --label org.zirp.issue101=binding-run --network none --pid host --cpus 1 --memory 192m --memory-swap 192m --pids-limit 128 --read-only --cap-drop ALL --security-opt no-new-privileges --tmpfs /tmp:rw,nosuid,nodev,noexec,size=64m --mount type=bind,source=/var/run/docker.sock,target=/var/run/docker.sock --entrypoint /usr/local/bin/node sha256:fd079eba76701b1eb9cdf511d776aae56a5a114e39f661600054621a7a28bd09 --disable-warning=ExperimentalWarning /fixture/validation/issue-101-worker-recovery-contenders-smoke.mjs
+```
+
+It again rejected the wrong-token,
+wrong-parent, pre-existing-journal and repeated-owner cases. Two contenders
+produced one winner; the loser was fenced, the exact owned worker remained
+present through denial and was removed by normal winner recovery, and all
+three journal rows were confirmed reaped. Gate release through worker
+inspection took 352 ms; the command exited zero in 7.03 seconds. The stage,
+direct-check, both negative-check and run containers were absent afterward,
+as were matching labeled workers. The synthetic replacement check exercises
+the shared post-gate validation function; it does not simulate an adversary
+controlling the same host account or a real story.
