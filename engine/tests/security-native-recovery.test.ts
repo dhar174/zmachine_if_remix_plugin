@@ -14,7 +14,7 @@ import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
 import { setImmediate as nextTurn } from "node:timers/promises";
 import { OwnerId } from "../src/contracts.ts";
-import { nativePayload } from "../src/native/checkpoint.ts";
+import { checkpointView, nativePayload, objects } from "../src/native/checkpoint.ts";
 import { createNativeFixtureExecutor, nativeWorkerOptions, openNativeFixture } from "../src/native/executor.ts";
 import { coveredInput } from "../src/native/profiles.ts";
 import { TurnService } from "../src/turn/service.ts";
@@ -191,11 +191,17 @@ void test("diagnostic overflow during a native commit preserves the store and al
     try {
       return {
         heads: reader.prepare(`
-          SELECT heads.checkpoint, json_extract(checkpoints.body, '$.checkpoint.clocks.native') AS native_tick
+          SELECT heads.checkpoint,
+                 json_extract(checkpoints.body, '$.checkpoint.clocks.native') AS native_tick,
+                 json_extract(checkpoints.body, '$.native') AS payload
           FROM heads JOIN checkpoints ON checkpoints.id = heads.checkpoint
-        `).all(),
-        images: reader.prepare("SELECT id, digest, published FROM checkpoints ORDER BY id").all(),
-        requests: reader.prepare("SELECT receipt, claim FROM requests").all(),
+        `).all().map(({ checkpoint, native_tick, payload }) => ({
+          checkpoint, native_tick,
+          holder: checkpointView(nativePayload.parse(JSON.parse(String(payload)) as unknown).checkpoint).holder,
+        })),
+        images: reader.prepare("SELECT id, digest, body, published, claim FROM checkpoints ORDER BY id").all(),
+        links: reader.prepare("SELECT * FROM checkpoint_links ORDER BY id").all(),
+        requests: reader.prepare("SELECT id, envelope, proposal, stage, receipt, claim, cancelled, checkpoint FROM requests ORDER BY id").all(),
         events: reader.prepare("SELECT COUNT(*) AS count FROM events").get(),
       };
     } finally {
@@ -221,12 +227,23 @@ void test("diagnostic overflow during a native commit preserves the store and al
     const candidate = prepared.handle.candidate_id;
     const before = readStore();
     assert.deepEqual(before.requests.map(({ claim, receipt }) => [claim, receipt]), [[null, null]]);
+    assert.equal(before.heads[0]?.holder, objects.chamber);
 
     const realSpawn = childProcess.spawn;
     const worker = fileURLToPath(new URL("../src/native/worker.ts", import.meta.url));
+    let diagnosticBytes = 0;
+    let exitSignal: NodeJS.Signals | null | undefined;
     const substitute = (_command: string, args: readonly string[], options: SpawnOptions) => {
       assert.equal(args.at(-1), worker);
-      return realSpawn(process.execPath, ["--eval", "process.stderr.write(Buffer.alloc(16385, 'x'))"], options);
+      const script = `process.stdin.resume();
+        process.stdin.once('end', () => {
+          process.stderr.write(Buffer.alloc(16385, 'x'));
+          setTimeout(() => process.exit(0), 500);
+        });`;
+      const child = realSpawn(process.execPath, ["--eval", script], options);
+      child.stderr?.on("data", (chunk: Buffer) => { diagnosticBytes += chunk.length; });
+      child.once("close", (_code, signal) => { exitSignal = signal; });
+      return child;
     };
     const mock = context.mock.method(childProcess, "spawn", substitute as typeof childProcess.spawn);
     syncBuiltinESMExports();
@@ -236,6 +253,8 @@ void test("diagnostic overflow during a native commit preserves the store and al
       assert.equal(rejected.error.status, "ABORTED");
       assert.equal(rejected.error.retry, "same_request");
       assert.doesNotMatch(rejected.error.message, /x{8}/u);
+      assert.equal(diagnosticBytes, 16_385);
+      assert.equal(exitSignal, "SIGTERM");
       assert.equal(mock.mock.callCount(), 1);
       assert.deepEqual(readStore(), before);
     } finally {
@@ -253,9 +272,11 @@ void test("diagnostic overflow during a native commit preserves the store and al
     assert.equal(committed.receipt.revision, initial.checkpoint.revision + 1);
     const after = readStore();
     assert.equal(after.images.length, before.images.length + 1);
-    assert.ok(after.images.every(({ published }) => published === 1));
-    assert.deepEqual(after.heads.map(({ checkpoint, native_tick }) => [checkpoint, native_tick]),
-      [[committed.receipt.post_checkpoint, initial.checkpoint.clocks.native + 1]]);
+    assert.ok(after.images.every(({ published, claim }) => published === 1 && claim === null));
+    assert.equal(after.links.length, before.links.length + 1);
+    assert.equal(after.links.find(({ id }) => id === committed.receipt.post_checkpoint)?.parent, initial.checkpoint.checkpoint_id);
+    assert.deepEqual(after.heads, [{ checkpoint: committed.receipt.post_checkpoint,
+      native_tick: initial.checkpoint.clocks.native + 1, holder: objects.player }]);
     assert.equal(after.requests.filter(({ claim, receipt }) => claim === null && typeof receipt === "string").length, 1);
     assert.equal(after.requests.length, 1);
     assert.equal(after.events?.count, Number(before.events?.count) + committed.receipt.event_ids.length);
