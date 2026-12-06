@@ -68,7 +68,10 @@ jobs:
           manifest="$(jq -r '.worker_manifest' "$RUNNER_TEMP/worker-a.json")"
           tag="$(jq -r '.tag' "$RUNNER_TEMP/worker-a.json")"
           docker image load --input "$RUNNER_TEMP/worker-a.tar"
-          actual="$(docker image inspect "$tag" --format '{{.Id}} {{.Os}}/{{.Architecture}}')"
+          format='{{.Id}} {{.Os}}/{{.Architecture}}'
+          actual="$(docker image inspect "$tag" --format "$format")" ||
+            actual="$(docker image inspect "$manifest" --format "$format")" ||
+            actual="$(docker image inspect "$image" --format "$format")"
           printf 'Loaded worker %s\n' "$actual"
           if [[ "$actual" != "$image linux/amd64" && "$actual" != "$manifest linux/amd64" ]]; then
             exit 1

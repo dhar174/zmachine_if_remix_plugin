@@ -193,8 +193,12 @@ def write_image(output, config, layers, revision):
     manifest_descriptor = {
         **descriptor("manifest.v1+json", json_bytes(manifest)),
         "platform": {"os": "linux", "architecture": "amd64"},
-        "annotations": {"org.opencontainers.image.ref.name": tag},
+        "annotations": {
+            "io.containerd.image.name": "docker.io/library/" + tag,
+            "org.opencontainers.image.ref.name": revision[:12],
+        },
     }
+    index = {"schemaVersion": 2, "mediaType": MEDIA + "index.v1+json", "manifests": [manifest_descriptor]}
     blobs = [(manifest_descriptor, json_bytes(manifest)), (manifest["config"], json_bytes(config))]
     blobs.extend(zip(manifest["layers"], layers, strict=True))
     # Docker save/load uses this index alongside the OCI layout. Both refer to the same blobs.
@@ -204,7 +208,7 @@ def write_image(output, config, layers, revision):
         try:
             with tarfile.open(fileobj=stream, mode="w", format=tarfile.USTAR_FORMAT) as archive:
                 tar_member(archive, "oci-layout", b'{"imageLayoutVersion":"1.0.0"}')
-                tar_member(archive, "index.json", json_bytes({"schemaVersion": 2, "manifests": [manifest_descriptor]}))
+                tar_member(archive, "index.json", json_bytes(index))
                 tar_member(archive, "manifest.json", json_bytes(docker_manifest))
                 for asset, data in sorted(blobs, key=lambda blob: blob[0]["digest"]):
                     tar_member(archive, blob_path(asset), data)
