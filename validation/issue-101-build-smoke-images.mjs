@@ -123,7 +123,8 @@ try {
   const validation = join(temporary, "validation");
   mkdirSync(validation);
   for (const name of ["issue-101-supervised-service-smoke.mjs", "issue-101-supervised-cancel-smoke.mjs", "issue-101-supervised-kill-smoke.mjs",
-    "issue-101-supervisor-capacity-smoke.mjs", "issue-101-journal-process-smoke.mjs", "issue-101-supervisor-orphan-smoke.mjs"]) {
+    "issue-101-supervisor-capacity-smoke.mjs", "issue-101-journal-process-smoke.mjs", "issue-101-supervisor-orphan-smoke.mjs",
+    "issue-101-supervisor-concurrency-smoke.mjs"]) {
     const script = join(root, "validation", name);
     const copied = join(validation, name);
     copyFileSync(script, copied);
@@ -151,13 +152,14 @@ try {
   const processFence = run("-process", "issue-101-journal-process-smoke.mjs");
   const orphanBeforeId = run("-orphan-attach", "issue-101-supervisor-orphan-smoke.mjs", "before-attach");
   const orphanAfterRemoval = run("-orphan-finish", "issue-101-supervisor-orphan-smoke.mjs", "before-finish");
+  const concurrency = run("-concurrent", "issue-101-supervisor-concurrency-smoke.mjs");
   const after = docker("ps", "-a", "--no-trunc", "--filter", "label=org.zirp.role=native-worker-v1", "--format", "{{.ID}}").split("\n").filter(Boolean);
   assert.deepEqual(after.filter((id) => !before.has(id)), [], "A test worker remained after the rehearsal.");
   assert.equal(git("status", "--porcelain", "--untracked-files=normal"), "", "Rehearsal source changed during the run.");
   receipt = { source_revision: revision, source_tree: tree, base_image: base, worker_image: workerImage,
     coordinator_image: coordinatorImage, adapter_build: adapter, compiled_tree_sha256: compiledDigest, zod_tree_sha256: dependencyDigest,
     docker_cli_sha256: dockerDigest, smoke: result, cancellation, worker_kill: workerKill, worker_timeout: workerTimeout, admission,
-    process_fence: processFence, orphan_before_id: orphanBeforeId, orphan_after_removal: orphanAfterRemoval,
+    process_fence: processFence, orphan_before_id: orphanBeforeId, orphan_after_removal: orphanAfterRemoval, concurrency,
     worker_cleanup: "verified" };
 } catch (error) {
   failure = error;
@@ -165,7 +167,7 @@ try {
   const cleanupErrors = [];
   for (const [name, label, expectedImage] of [
     [workerStage, "worker-stage", base], [coordinatorStage, "coordinator-stage", workerImage],
-    ...["-normal", "-cancel", "-kill", "-timeout", "-capacity", "-process", "-orphan-attach", "-orphan-finish"]
+    ...["-normal", "-cancel", "-kill", "-timeout", "-capacity", "-process", "-orphan-attach", "-orphan-finish", "-concurrent"]
       .map((suffix) => [runName + suffix, "service-smoke", coordinatorImage]),
   ]) {
     try { cleanupNamed(name, label, expectedImage); } catch (error) { cleanupErrors.push(error); }
