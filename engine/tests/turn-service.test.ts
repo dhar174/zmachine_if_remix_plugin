@@ -163,9 +163,40 @@ void test("inspection and clarification keep head and clocks unchanged, and canc
     await Promise.resolve();
     take(service.cancelTurn(input.access, input.envelope, stage.handle.candidate_id));
     release();
-    rejects(await committing, "ABORTED");
+    const cancelled = await committing;
+    assert.ok(!cancelled.ok);
+    assert.equal(cancelled.error.status, "ABORTED");
+    assert.equal(cancelled.error.retry, "none");
+    assert.deepEqual(await service.commitTurn(input.access, input.envelope, stage.handle.candidate_id), cancelled);
     assert.deepEqual(database(path).head, input.state);
   } finally { release(); service.close(); }
+});
+
+void test("durable cancellation keeps its terminal result after the coordinator closes", async (t) => {
+  const path = temp(t);
+  let release = () => {};
+  const gate = new Promise<void>((resolve) => { release = resolve; });
+  const fixture = makeFixture(undefined, () => gate);
+  let service: TurnService | undefined = new TurnService(path, fixture);
+  try {
+    const input = play();
+    take(service.initialize(input.state));
+    const stage = prepared(service, input);
+    const committing = service.commitTurn(input.access, input.envelope, stage.handle.candidate_id);
+    await Promise.resolve();
+    assert.equal(fixture.executions, 1);
+    take(service.cancelTurn(input.access, input.envelope, stage.handle.candidate_id));
+    service.close();
+    service = undefined;
+    release();
+    const cancelled = await committing;
+    assert.ok(!cancelled.ok);
+    assert.equal(cancelled.error.status, "ABORTED");
+    assert.equal(cancelled.error.retry, "none");
+    service = new TurnService(path, fixture);
+    assert.deepEqual(await service.commitTurn(input.access, input.envelope, stage.handle.candidate_id), cancelled);
+    assert.deepEqual(database(path).head, input.state);
+  } finally { release(); service?.close(); }
 });
 
 void test("A38 wrong scope, changed proposal, and revoked or expired authority fail before publication", async (t) => {
@@ -238,6 +269,89 @@ void test("A30 a verified #15 subset, policy, overlay patch, grant and receipt p
     assert.equal(saved.candidates[0]?.spent, 1);
     assert.equal(saved.receipts[0]?.receipt, canonicalJson(committed));
     assert.equal(saved.events.length, 1);
+  } finally { service.close(); }
+});
+
+void test("SQLite receipt write failure rolls back publication and permits an identical retry", async (t) => {
+  const path = temp(t);
+  const fixture = makeFixture();
+  let staged: ReturnType<typeof database> | undefined;
+  const service = new TurnService(path, fixture, () => 1000, (point) => {
+    if (point === "after_checkpoint" && !staged) staged = database(path);
+  });
+  const authority = () => {
+    const db = new DatabaseSync(path, { readOnly: true });
+    try { return db.prepare("SELECT area,key,value FROM authority ORDER BY area,key").all(); } finally { db.close(); }
+  };
+  const requests = () => {
+    const db = new DatabaseSync(path, { readOnly: true });
+    try { return db.prepare("SELECT * FROM requests ORDER BY id").all(); } finally { db.close(); }
+  };
+  try {
+    const request = amendment();
+    take(service.initialize(request.state));
+    const { result, permit } = permission(service, request);
+    const before = database(path);
+    const authorityBefore = authority();
+    const requestsBefore = requests();
+    assert.deepEqual(before.head, request.state);
+    assert.deepEqual(before.events, []);
+    assert.deepEqual(before.receipts, []);
+    assert.equal(before.orphan, 0);
+    assert.equal(before.candidates[0]?.spent, 0);
+    assert.equal(requestsBefore.length, 1);
+    assert.equal(requestsBefore[0]?.claim, null);
+    assert.equal(requestsBefore[0]?.receipt, null);
+
+    // The trigger only fires after publication has written the head, event, and consumed approval.
+    const trigger = `CREATE TRIGGER test_fail_receipt BEFORE UPDATE OF receipt ON requests
+        WHEN NEW.receipt IS NOT NULL
+          AND EXISTS (SELECT 1 FROM heads h JOIN checkpoints c ON c.id=h.checkpoint
+                      WHERE c.id=NEW.checkpoint AND c.published=1)
+          AND EXISTS (SELECT 1 FROM events WHERE request=NEW.id)
+          AND EXISTS (SELECT 1 FROM authority WHERE area='candidates' AND json_extract(value,'$.spent')=1)
+        BEGIN SELECT RAISE(ABORT, 'test receipt publication failure'); END`;
+    const db = new DatabaseSync(path);
+    try { db.exec(trigger); } finally { db.close(); }
+
+    const failed = await service.commitTurn(request.access, request.envelope, result.handle.candidate_id, permit);
+    assert.ok(!failed.ok);
+    assert.equal(failed.error.status, "ABORTED");
+    assert.equal(failed.error.retry, "same_request");
+    assert.ok(staged);
+    assert.deepEqual(staged.head, before.head);
+    assert.equal(staged.orphan, 1);
+    const rolledBack = database(path);
+    assert.deepEqual(rolledBack.head, before.head);
+    assert.deepEqual(rolledBack.events, before.events);
+    assert.deepEqual(rolledBack.receipts, before.receipts);
+    assert.deepEqual(authority(), authorityBefore);
+    assert.deepEqual(requests(), requestsBefore);
+    assert.equal(rolledBack.orphan, 1);
+    assert.equal(take(service.collectAbandoned()), 1);
+    assert.equal(database(path).orphan, 0);
+
+    const recovery = new DatabaseSync(path);
+    try { recovery.exec("DROP TRIGGER test_fail_receipt"); } finally { recovery.close(); }
+    const committed = take(await service.commitTurn(request.access, request.envelope, result.handle.candidate_id, permit));
+    assert.deepEqual(take(await service.commitTurn(request.access, request.envelope, result.handle.candidate_id, permit)), committed);
+    const after = database(path);
+    assert.equal(after.head.checkpoint.policy_revision, before.head.checkpoint.policy_revision + 1);
+    assert.equal(after.candidates[0]?.spent, 1);
+    assert.equal(after.events.length, 1);
+    assert.equal(after.receipts.length, 1);
+    assert.equal(after.receipts[0]?.receipt, canonicalJson(committed));
+    assert.equal(after.orphan, 0);
+    assert.equal(fixture.executions, 2);
+
+    // The committed equivalent of the trigger's preconditions produces a real SQLite error.
+    const verification = new DatabaseSync(path);
+    try {
+      verification.exec(trigger);
+      assert.throws(() => verification.prepare("UPDATE requests SET receipt=receipt WHERE receipt IS NOT NULL").run(),
+        /test receipt publication failure/u);
+      verification.exec("DROP TRIGGER test_fail_receipt");
+    } finally { verification.close(); }
   } finally { service.close(); }
 });
 

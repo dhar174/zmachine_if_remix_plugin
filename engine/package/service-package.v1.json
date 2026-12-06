@@ -1,0 +1,46 @@
+{
+  "format": "zirp-service-package-v1",
+  "status": "internal-rehearsal-only",
+  "profile": "native-z5",
+  "entrypoint": "engine/dist/mcp/start.js",
+  "node": ">=24 <25 || >=26 <27",
+  "npm": "11.12.1",
+  "source_paths": [
+    "engine/package.json",
+    "engine/package-lock.json",
+    "engine/tsconfig.json",
+    "engine/tsconfig.build.json",
+    "engine/src",
+    "experiments/vm-checkpoint/lib",
+    "experiments/vm-io/glksim.js",
+    "experiments/vm-io/adapters/ifvms-adapter.js",
+    "experiments/vm-io/vendor/ifvms/src",
+    "experiments/vm-io/vendor/ifvms/package.json",
+    "experiments/vm-io/vendor/ifvms/LICENSE",
+    "tests/fixtures/zmachine/fixture.z5",
+    "tests/fixtures/zmachine/README.md",
+    "tests/fixtures/zmachine/lib/COPYING",
+    "tests/fixtures/zmachine/lib/ARTISTIC"
+  ],
+  "runtime_paths": [
+    "engine/package.json",
+    "engine/package-lock.json",
+    "experiments/vm-checkpoint/lib",
+    "experiments/vm-io/glksim.js",
+    "experiments/vm-io/adapters/ifvms-adapter.js",
+    "experiments/vm-io/vendor/ifvms/src",
+    "experiments/vm-io/vendor/ifvms/package.json",
+    "experiments/vm-io/vendor/ifvms/LICENSE",
+    "tests/fixtures/zmachine/fixture.z5",
+    "tests/fixtures/zmachine/README.md",
+    "tests/fixtures/zmachine/lib/COPYING",
+    "tests/fixtures/zmachine/lib/ARTISTIC"
+  ],
+  "compiled_directory": "engine/dist",
+  "javascript_only_trees": [
+    "experiments/vm-checkpoint/lib",
+    "experiments/vm-io/vendor/ifvms/src"
+  ],
+  "notice_inventory": "notices/npm-inventory.json",
+  "fixture_sha256": "96c80b804d4400ed1cf4f9e383727c4d7a0f2925e1eac4e6bbe15bd455190c2b"
+}

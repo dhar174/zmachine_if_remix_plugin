@@ -1,7 +1,6 @@
 import { createHash, randomBytes } from "node:crypto";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { createLocalJWKSet, jwtVerify } from "jose";
-import type { JSONWebKeySet } from "jose";
 import { z } from "zod";
 import { OwnerId, canonicalDigest } from "../contracts.ts";
 import type { BrowserSession } from "../auth/browser-control.ts";
@@ -74,9 +73,10 @@ export function createFixtureAuth(input: unknown, clock = Date.now, fetcher = fe
     throw new Error("Fixture authentication requires public verification keys.");
   }
   if (config.client_secret_env && !process.env[config.client_secret_env]) throw new Error("Browser client secret is unavailable.");
-  const keys = createLocalJWKSet(config.jwks as JSONWebKeySet);
+  const keys = createLocalJWKSet(config.jwks);
   const flows = new Map<string, { nonce: string; verifier: string; until: number }>();
   const sessions = new Map<string, BrowserSession & { until: number }>();
+  let activeExchanges = 0;
   const callback = new URL("/oauth/callback", origin).href;
   const flags = "Path=/; HttpOnly; SameSite=Lax" + (origin.protocol === "https:" ? "; Secure" : "");
   const token = z.object({ id_token: z.string().min(1).max(12_000) });
@@ -117,7 +117,7 @@ export function createFixtureAuth(input: unknown, clock = Date.now, fetcher = fe
     },
     login(response) {
       clean();
-      if (flows.size >= 20 || sessions.size >= 20) return reply(response, 429);
+      if (flows.size + activeExchanges >= 20 || sessions.size >= 20) return reply(response, 429);
       const state = random(), nonce = random(), verifier = random();
       flows.set(state, { nonce, verifier, until: clock() + 300_000 });
       const location = new URL(config.authorization_endpoint);
@@ -136,6 +136,7 @@ export function createFixtureAuth(input: unknown, clock = Date.now, fetcher = fe
         return reply(response, 401);
       }
       flows.delete(state);
+      activeExchanges++;
       try {
         const body = new URLSearchParams({ grant_type: "authorization_code", code, redirect_uri: callback,
           client_id: config.browser_client_id, code_verifier: flow.verifier });
@@ -160,6 +161,8 @@ export function createFixtureAuth(input: unknown, clock = Date.now, fetcher = fe
         response.end();
       } catch {
         reply(response, 401);
+      } finally {
+        activeExchanges--;
       }
     },
   };
