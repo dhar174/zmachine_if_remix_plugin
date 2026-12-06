@@ -519,8 +519,24 @@ At the 2:37 p.m. Eastern checkpoint the isolated service held one browser-approv
 
 | Client | Candidate checkpoint |
 | --- | --- |
-| Chrome on Windows | Private archive installed and selected in the fresh conversation. Two approved seeded uploads were staged in the same Chrome preflight. Both digests and expiries were verified in the isolated service. Opening the staged upload, gameplay, Editor, and restore remain pending. |
+| Chrome on Windows | One signed-in session opened the newest seeded upload, activated the directive, committed Play and Editor actions, and restored the combined save before resuming Play. See the exact receipt assertions below. Full host qualification still needs the remaining accessibility, retry, and cleanup cases. |
 | ChatGPT desktop on Windows | The x64 application package version `1.2026.190.0` was present. Signed-in candidate discovery and tool use remain unverified. |
 | ChatGPT on physical Android | A physical device is available. Candidate discovery and tool use remain unverified. |
 
 The earlier `2fbb228` store's recorded directive remained inactive and its Windows fixture listener and tunnel closed. The combined qualification store is separate. This candidate still needs actual-client results and release review of rights, distribution, and operational limits. [Existing client procedure](../contracts/issue-32-operator-runbook.md#capture-evidence-from-an-actual-client)
+
+### December 6 signed-in Chrome play, edit, and restore
+
+One signed-in Chrome conversation used the installed candidate with `6.2 Astra High`. The owner approved the seeded upload in the separate browser. The model consumed the newer handle, and the store verified the pinned story digest. The original Probe Chamber opening appeared in chat. The older unused handle expired. The fixture remained inactive with one retained draft and no published head until the approved initial assignment committed.
+
+The initial 75-minute route expired while the draft was inactive. The tunnel closed, and both host and WSL checked the listener was gone. The original launcher recorded a failed shutdown helper invocation. The operator reopened the same pinned coordinator and retained database without reuploading. A stale browser session and the old control link were rejected. Reused Editor request authorization also failed with `NEEDS_CLARIFICATION`. A fresh Editor request and separately recorded source restored the approval flow. The owner explicitly delegated operating the browser for the directive, Editor edit, and restore. Chrome independently displayed and confirmed each exact action using the authenticated account.
+
+| Observed checkpoint | Revision | Mode | Native / remix clocks | Verified result |
+| --- | --- | --- | --- | --- |
+| Initial assignment | 1 | Play | 1 / 0 | One approved `Fixture Room` → `Lantern Room` label assignment. Its receipt cost zero game turns. |
+| Take the brass key and save | 2 | Play | 2 / 0 | Native action cost one turn. The private save retained the inventory, label, policy revision 0, and pending line input. |
+| Switch modes and commit the exact Editor edit | 3 | Editor | 2 / 0 | One approved `Lantern Room` → `Ember Room` label assignment. Its receipt cost zero game turns. |
+| Restore the exact combined save | 4 | Play | 2 / 0 | `Lantern Room`, the held key, and line input were restored in a fresh generation of the same session and branch. The stored native checkpoint matched the saved checkpoint. |
+| Continue with Look | 5 | Play | 3 / 0 | A separate native receipt records one turn and resumes line input. The key remained held in the restored generation. |
+
+Read-only SQLite verification matched the four tool receipts to their durable statuses, revisions, and time costs. The initial assignment's owner-only event was present in storage and concealed in the Play receipt. The saved head's digest matched its stored checkpoint. The restore lineage points to the saved revision and the new native turn points to the restored head. All nine worker launches had confirmed journal cleanup. The two service trace epochs recorded 35 calls and 11,243 ms of summed service execution time. A complete model-latency series and token counts were unavailable. Recovery took extra tool calls after the route expired, including a context validation failure, expired authorization denials, and a fresh logical Editor request. This is one completed core loop on the declared Chrome configuration. Broader A40 coverage, Windows Desktop, Android, exact-candidate spoiler trials, and end-of-batch data cleanup remain open. [Allowlisted Chrome checkpoint](issue-32-chrome-signed-candidate-checkpoint.json)

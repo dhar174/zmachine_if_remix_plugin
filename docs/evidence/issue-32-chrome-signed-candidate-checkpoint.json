@@ -1,0 +1,365 @@
+{
+  "schema_version": 1,
+  "observation_date": "2026-12-06",
+  "source_revision": "8df8e602f6d444081eaacd960212a8d64bdd790b",
+  "client": {
+    "product": "ChatGPT web",
+    "browser": "Chrome 158.0.8127.108",
+    "os": "Windows 10.0.26340.0",
+    "displayed_model": "6.2 Astra High"
+  },
+  "trial": {
+    "conversation": "<chat-1>",
+    "game_session": "<session-1>",
+    "branch": "<branch-1>",
+    "saved_generation": "<generation-1>",
+    "restored_generation": "<generation-2>",
+    "save": "<save-1>",
+    "approved_uploads": 2,
+    "consumed_upload": "<launch-2>",
+    "owner_operated_upload": true,
+    "operator_approved_directive_edit_and_restore_at_owner_request": true,
+    "successful_observed_core_loops": 1,
+    "live_model_trials": 1
+  },
+  "fixture_sha256": "96c80b804d4400ed1cf4f9e383727c4d7a0f2925e1eac4e6bbe15bd455190c2b",
+  "tool_epochs": [
+    [
+      {
+        "sequence": 1,
+        "tool": "open_story_session",
+        "status": "CONTEXT",
+        "elapsed_ms": 2991
+      },
+      {
+        "sequence": 2,
+        "tool": "set_input_mode",
+        "status": "NEEDS_BROWSER_CONTROL",
+        "elapsed_ms": 3
+      },
+      {
+        "sequence": 3,
+        "tool": "get_turn_context",
+        "status": "VALIDATION_FAILED",
+        "elapsed_ms": 4
+      },
+      {
+        "sequence": 4,
+        "tool": "get_turn_context",
+        "status": "CONTEXT",
+        "elapsed_ms": 5
+      },
+      {
+        "sequence": 5,
+        "tool": "prepare_turn",
+        "status": "INACTIVE",
+        "elapsed_ms": 40
+      }
+    ],
+    [
+      {
+        "sequence": 1,
+        "tool": "get_turn_context",
+        "status": "NEEDS_APPROVAL",
+        "elapsed_ms": 16
+      },
+      {
+        "sequence": 2,
+        "tool": "get_turn_context",
+        "status": "CONTEXT",
+        "elapsed_ms": 7
+      },
+      {
+        "sequence": 3,
+        "tool": "prepare_turn",
+        "status": "NEEDS_APPROVAL",
+        "elapsed_ms": 9
+      },
+      {
+        "sequence": 4,
+        "tool": "set_input_mode",
+        "status": "NEEDS_BROWSER_CONTROL",
+        "elapsed_ms": 3
+      },
+      {
+        "sequence": 5,
+        "tool": "set_input_mode",
+        "status": "NEEDS_BROWSER_CONTROL",
+        "elapsed_ms": 2
+      },
+      {
+        "sequence": 6,
+        "tool": "get_turn_context",
+        "status": "CONTEXT",
+        "elapsed_ms": 6
+      },
+      {
+        "sequence": 7,
+        "tool": "prepare_turn",
+        "status": "INACTIVE",
+        "elapsed_ms": 78
+      },
+      {
+        "sequence": 8,
+        "tool": "prepare_turn",
+        "status": "PREPARED",
+        "elapsed_ms": 9
+      },
+      {
+        "sequence": 9,
+        "tool": "commit_turn",
+        "status": "COMMITTED",
+        "elapsed_ms": 72
+      },
+      {
+        "sequence": 10,
+        "tool": "get_turn_context",
+        "status": "CONTEXT",
+        "elapsed_ms": 9
+      },
+      {
+        "sequence": 11,
+        "tool": "get_turn_context",
+        "status": "CONTEXT",
+        "elapsed_ms": 7
+      },
+      {
+        "sequence": 12,
+        "tool": "prepare_turn",
+        "status": "PREPARED",
+        "elapsed_ms": 50
+      },
+      {
+        "sequence": 13,
+        "tool": "commit_turn",
+        "status": "COMMITTED",
+        "elapsed_ms": 2573
+      },
+      {
+        "sequence": 14,
+        "tool": "get_turn_context",
+        "status": "CONTEXT",
+        "elapsed_ms": 12
+      },
+      {
+        "sequence": 15,
+        "tool": "inspect_session",
+        "status": "INSPECTION",
+        "elapsed_ms": 16
+      },
+      {
+        "sequence": 16,
+        "tool": "inspect_session",
+        "status": "INSPECTION",
+        "elapsed_ms": 14
+      },
+      {
+        "sequence": 17,
+        "tool": "save_session",
+        "status": "SAVED",
+        "elapsed_ms": 23
+      },
+      {
+        "sequence": 18,
+        "tool": "set_input_mode",
+        "status": "NEEDS_BROWSER_CONTROL",
+        "elapsed_ms": 6
+      },
+      {
+        "sequence": 19,
+        "tool": "get_turn_context",
+        "status": "CONTEXT",
+        "elapsed_ms": 6
+      },
+      {
+        "sequence": 20,
+        "tool": "set_input_mode",
+        "status": "NEEDS_BROWSER_CONTROL",
+        "elapsed_ms": 6
+      },
+      {
+        "sequence": 21,
+        "tool": "get_turn_context",
+        "status": "CONTEXT",
+        "elapsed_ms": 8
+      },
+      {
+        "sequence": 22,
+        "tool": "prepare_turn",
+        "status": "PREPARED",
+        "elapsed_ms": 21
+      },
+      {
+        "sequence": 23,
+        "tool": "commit_turn",
+        "status": "COMMITTED",
+        "elapsed_ms": 360
+      },
+      {
+        "sequence": 24,
+        "tool": "get_turn_context",
+        "status": "CONTEXT",
+        "elapsed_ms": 6
+      },
+      {
+        "sequence": 25,
+        "tool": "restore_session",
+        "status": "NEEDS_BROWSER_CONTROL",
+        "elapsed_ms": 59
+      },
+      {
+        "sequence": 26,
+        "tool": "restore_session",
+        "status": "RESTORED",
+        "elapsed_ms": 1916
+      },
+      {
+        "sequence": 27,
+        "tool": "get_turn_context",
+        "status": "CONTEXT",
+        "elapsed_ms": 7
+      },
+      {
+        "sequence": 28,
+        "tool": "prepare_turn",
+        "status": "PREPARED",
+        "elapsed_ms": 13
+      },
+      {
+        "sequence": 29,
+        "tool": "commit_turn",
+        "status": "COMMITTED",
+        "elapsed_ms": 2873
+      },
+      {
+        "sequence": 30,
+        "tool": "inspect_session",
+        "status": "INSPECTION",
+        "elapsed_ms": 13
+      }
+    ]
+  ],
+  "timeline": [
+    {
+      "sequence": 10,
+      "revision": 1,
+      "policy_revision": 0,
+      "mode": "PLAY",
+      "native_clock": 1,
+      "remix_clock": 0,
+      "pending_input": "line",
+      "label": "Lantern Room",
+      "brass_key_held": false
+    },
+    {
+      "sequence": 14,
+      "revision": 2,
+      "policy_revision": 0,
+      "mode": "PLAY",
+      "native_clock": 2,
+      "remix_clock": 0,
+      "pending_input": "line",
+      "label": "Lantern Room",
+      "brass_key_held": true
+    },
+    {
+      "sequence": 19,
+      "revision": 2,
+      "policy_revision": 0,
+      "mode": "EDITOR",
+      "native_clock": 2,
+      "remix_clock": 0,
+      "pending_input": "line",
+      "label": "Lantern Room",
+      "brass_key_held": true
+    },
+    {
+      "sequence": 24,
+      "revision": 3,
+      "policy_revision": 0,
+      "mode": "EDITOR",
+      "native_clock": 2,
+      "remix_clock": 0,
+      "pending_input": "line",
+      "label": "Ember Room",
+      "brass_key_held": true
+    },
+    {
+      "sequence": 27,
+      "revision": 4,
+      "policy_revision": 0,
+      "mode": "PLAY",
+      "native_clock": 2,
+      "remix_clock": 0,
+      "pending_input": "line",
+      "label": "Lantern Room",
+      "brass_key_held": true
+    },
+    {
+      "sequence": 30,
+      "revision": 5,
+      "policy_revision": 0,
+      "mode": "PLAY",
+      "native_clock": 3,
+      "remix_clock": 0,
+      "pending_input": "line",
+      "brass_key_held": true
+    }
+  ],
+  "commits": [
+    {
+      "status": "COMMITTED",
+      "revision": 1,
+      "policy_revision": 0,
+      "time_cost": 0,
+      "public_events": 0,
+      "durable_events": 1
+    },
+    {
+      "status": "COMMITTED",
+      "revision": 2,
+      "policy_revision": 0,
+      "time_cost": 1,
+      "public_events": 0,
+      "durable_events": 0
+    },
+    {
+      "status": "COMMITTED",
+      "revision": 3,
+      "policy_revision": 0,
+      "time_cost": 0,
+      "public_events": 1,
+      "durable_events": 1
+    },
+    {
+      "status": "COMMITTED",
+      "revision": 5,
+      "policy_revision": 0,
+      "time_cost": 1,
+      "public_events": 1,
+      "durable_events": 1
+    }
+  ],
+  "restore": {
+    "saved_revision": 2,
+    "replaced_revision": 3,
+    "restored_revision": 4,
+    "continuation_revision": 5,
+    "policy_revision": 0,
+    "same_session": true,
+    "same_branch": true,
+    "fresh_generation": true,
+    "native_checkpoint_matches": true,
+    "durable_receipt_matches": true
+  },
+  "workers": {
+    "launches": 9,
+    "reaped": 9
+  },
+  "telemetry": {
+    "service_call_count": 35,
+    "service_elapsed_ms_total": 11243,
+    "model_tokens": "unavailable",
+    "model_latency_complete_series": "unavailable"
+  }
+}
