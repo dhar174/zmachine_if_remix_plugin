@@ -4732,6 +4732,30 @@
       "status": "partial",
       "evidence": [
         {
+          "evidence_id": "A39-issue32-integrated-mit-scope-package",
+          "layer": "native_adapter",
+          "disposition": "partial",
+          "tested_revision": "d81ed13799c58643c1eb74b68b65cabd46380099",
+          "fixture_sha256": "96c80b804d4400ed1cf4f9e383727c4d7a0f2925e1eac4e6bbe15bd455190c2b",
+          "policy_sha256": null,
+          "runtime_revision": null,
+          "adapter_revision": "dcd0848a105798679f43c542a8402ea4df28cd1b7ced4aea843f2251430b4e49",
+          "model": null,
+          "skill_release": null,
+          "artifact_revision": null,
+          "artifact": "docs/evidence/acceptance-report.md#component-and-earlier-host-intake",
+          "source_artifact": "https://github.com/dhar174/zmachine_if_remix_plugin/blob/97d12c27a27ac691ea5f97f06b55f50e26228edd/docs/evidence/release-readiness.md#rebuild-with-the-confirmed-mit-scope",
+          "source_artifact_revision": "97d12c27a27ac691ea5f97f06b55f50e26228edd",
+          "procedure": "Build the exact MIT-scope preview on Windows Node 24.13.0, verify both retained notices, install the service offline, and run its compiled loopback approval and restore rehearsal.",
+          "execution_ids": [
+            "issue32-integrated-mit-scope-package"
+          ],
+          "result": "Both archives included the authorized notice, the eight covered files matched their source blobs, and the compiled service passed native relocation, combined restore, character replay, and stale-head denial.",
+          "limitations": [
+            "Local loopback with synthetic identity. The separate Chrome preflight ran an earlier package. Production supervisor and candidate host qualification remain open."
+          ]
+        },
+        {
           "evidence_id": "A39-issue32-integrated-g6-package",
           "layer": "native_adapter",
           "disposition": "partial",
@@ -6316,6 +6340,44 @@
       "test_stores_and_container_removed": true,
       "synthetic_payloads_retained": false,
       "source_report": "https://github.com/dhar174/zmachine_if_remix_plugin/blob/1c89e456b5fa686ccf5660918a6d925890956f0c/docs/evidence/release-readiness.md#signed-combined-save-runtime-boundary"
+    },
+    {
+      "id": "issue32-integrated-mit-scope-package",
+      "disposition": "passed",
+      "tested_revision": "d81ed13799c58643c1eb74b68b65cabd46380099",
+      "fixture_sha256": "96c80b804d4400ed1cf4f9e383727c4d7a0f2925e1eac4e6bbe15bd455190c2b",
+      "policy_sha256": null,
+      "runtime_revision": null,
+      "adapter_revision": "dcd0848a105798679f43c542a8402ea4df28cd1b7ced4aea843f2251430b4e49",
+      "model": null,
+      "skill_release": null,
+      "artifact_revision": "97d12c27a27ac691ea5f97f06b55f50e26228edd",
+      "observed_on": "2026-12-06",
+      "environment": {
+        "platform": "win32",
+        "arch": "x64",
+        "node": "24.13.0",
+        "npm": "11.12.1"
+      },
+      "service_archive_sha256": "29d70e7d1d0de85c15efa966e035e304f46ad7c317be676d68c86a4837da263e",
+      "plugin_archive_sha256": "6e178681e53598727b5553cb406b87683b96604405ea3d991b9baff02b282756",
+      "service_archive_files": 83,
+      "plugin_archive_files": 7,
+      "service_independent_archives_identical": true,
+      "plugin_independent_archives_identical": true,
+      "retained_notice_matches_source_in_both": true,
+      "approved_runtime_files_match_source": 8,
+      "unchanged_service_inventory_records": 80,
+      "changed_service_inventory_records": [
+        "LICENSE",
+        "notices/npm-inventory.json"
+      ],
+      "npm_notice_inventory_only_source_revision_changed": true,
+      "production_dependencies": 4,
+      "offline_install_relocation_restore_and_character_replay": "passed",
+      "stale_head_denied": true,
+      "temporary_stage_removed": true,
+      "source_report": "https://github.com/dhar174/zmachine_if_remix_plugin/blob/97d12c27a27ac691ea5f97f06b55f50e26228edd/docs/evidence/release-readiness.md#rebuild-with-the-confirmed-mit-scope"
     },
     {
       "id": "issue101-integrated-worker-result-binding",
