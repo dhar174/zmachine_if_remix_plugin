@@ -209,3 +209,63 @@ direct-check, both negative-check and run containers were absent afterward,
 as were matching labeled workers. The synthetic replacement check exercises
 the shared post-gate validation function; it does not simulate an adversary
 controlling the same host account or a real story.
+
+## Owned journal binding follow-up
+
+At source base `b1ca805e496787b19931e5f092e868afc8801210`, review identified
+that the scratch directory and marker checks did not bind contenders or
+parent cleanup to the original SQLite journal file. The validation-only
+follow-up at `fc0024530bff95393fc888a04b03795e75790a08`, tree
+`7d362c94df6680b544637d91eb825d0e470aaf73`, leaves `engine/src` at
+`fe50080d923c909c3a5f1926ae89ca2d52ea85b9`.
+
+The owner first verifies that the journal is absent, creates an empty `0600`
+file exclusively without following a symbolic link, and reports its device,
+inode, owner, mode and link count to the parent. The parent verifies and pins
+that identity before allowing supervisor startup. Each contender receives
+the pinned identity and checks the same regular, owned, single-link file at
+authorization and at subsequent gate and journal-control checks. Parent
+recovery and cleanup also verify the pinned file and refuse to follow an
+unbound or replaced journal. This is a bounded test harness using a trusted
+parent and isolated temporary filesystem. It checks pathname identity at the
+gates and before invoking startup; it does not defend against a concurrent
+same-account replacement inside production supervisor startup's asynchronous
+preflight and journal-open interval.
+
+The driver SHA-256 was
+`e7bb5cea1550e94c9b7aa66ee30525e4200553f23594c65e56d45ed14f3d06ea`,
+verified on disk and inside disposable coordinator image
+`sha256:2f9cf7bafee9809703b291228790eecc2230312e578fbb355251a109a1eeeac5`,
+derived from the fixed coordinator image by adding the driver and a test
+label. Windows Node 24.13.0 and a Linux Node 24.23.0 container without a
+Docker socket each repeated the six direct-mode refusals.
+
+The no-socket synthetic binding check ran as a same-container child:
+
+```powershell
+docker run --rm --pull never --name zirp-101-journal-negative-e7bb5cea --label org.zirp.issue101=journal-negative --network none --pid host --cpus 1 --memory 192m --memory-swap 192m --pids-limit 128 --read-only --cap-drop ALL --security-opt no-new-privileges --tmpfs /tmp:rw,nosuid,nodev,noexec,size=64m --entrypoint /usr/local/bin/node sha256:2f9cf7bafee9809703b291228790eecc2230312e578fbb355251a109a1eeeac5 --disable-warning=ExperimentalWarning --eval 'const r=require("node:child_process").spawnSync(process.execPath,["--disable-warning=ExperimentalWarning","/fixture/validation/issue-101-worker-recovery-contenders-smoke.mjs","--binding-check"],{stdio:"inherit"});if(r.error){process.stderr.write(String(r.error));process.exit(1)}process.exit(r.status??1)'
+```
+
+After checking the existing token, marker, ticket and directory cases, it
+created two owned SQLite fixtures with different `user_version` values. It
+temporarily replaced the original journal pathname with the second file in
+the same scratch directory. Post-gate child revalidation, contender
+authorization and the shared parent journal-identity check all rejected the
+replacement; both fixture values remained unchanged. The original file was
+restored and the synthetic files and scratch were removed. This checks the
+parent's identity-check function directly; it does not force cleanup of an
+actual worker while a replacement journal is present.
+
+The owned-worker rehearsal then used the same derived image:
+
+```powershell
+docker run --rm --pull never --name zirp-101-journal-run-e7bb5cea --label org.zirp.issue101=journal-run --network none --pid host --cpus 1 --memory 192m --memory-swap 192m --pids-limit 128 --read-only --cap-drop ALL --security-opt no-new-privileges --tmpfs /tmp:rw,nosuid,nodev,noexec,size=64m --mount type=bind,source=/var/run/docker.sock,target=/var/run/docker.sock --entrypoint /usr/local/bin/node sha256:2f9cf7bafee9809703b291228790eecc2230312e578fbb355251a109a1eeeac5 --disable-warning=ExperimentalWarning /fixture/validation/issue-101-worker-recovery-contenders-smoke.mjs
+```
+
+It rejected the prior direct-entry negatives, then observed one winning
+recovery claimant and one fenced loser; the verified owned worker remained
+present through denial and was removed by normal winner recovery. Three
+journal rows were confirmed reaped. Gate release through worker inspection
+took 354 ms, and the command exited zero in 6.77 seconds. Staging, no-socket
+negative, direct-check and run containers were absent afterward, as were
+matching labeled workers. Earlier receipts retain their original pins.
