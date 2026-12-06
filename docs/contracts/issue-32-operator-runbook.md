@@ -30,6 +30,10 @@ Start with `npm run start:fixture -- <local-configuration-file>` from `engine`. 
 
 The access token scopes govern tool access. Browser authentication and the exact candidate approval govern Editor changes and restores. The optional eight-hour local authentication setting is restricted to the one-owner private demo configuration documented in the [#27 runbook](issue-27-integrated-demo-runbook.md). Approval previews have their own expiry.
 
+### Stage the supervised service
+
+For the `docker-linux-v1` candidate, pair the compiled service archive and worker from the same approved revision. On the intended Linux amd64 coordinator, verify the signed pin manifest against the separately approved signer and revision, the exact archive bytes, and the immutable image loaded by the local Docker daemon. Stage the resulting pin as `engine/native-worker-image.json` only when the verifier succeeds. Enable the supervisor in the private configuration and verify readiness before opening the client route. The startup check revalidates the pin and runtime. Record the service and worker archive digests, loaded image ID, adapter build, Node and Docker versions, and worker cleanup outcome with the client trial. [Worker pin verification procedure](https://github.com/dhar174/zmachine_if_remix_plugin/blob/e18f4549ce8621a0bf8b32a5b0e987b73dcd9f30/docs/evidence/issue-101-supervisor-implementation.md#verify-the-worker-pin-before-staging) · [Packaged restore procedure](issue-32-service-package-v1.md#exercise-the-supervised-service-package)
+
 ## Check session receipts
 
 Use a redistributable fixture and an authenticated owner. Keep opaque identifiers and full responses in private operator evidence.
