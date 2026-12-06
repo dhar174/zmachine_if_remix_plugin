@@ -1,0 +1,202 @@
+{
+  "source_revision": "c6e7e9e0e217e1025f07b0f82d9294112607bd06",
+  "recipes": [
+    {
+      "source_package": "alpine-base",
+      "commit": "105b835acd9971b9770fb61f5a1ddcc133c180dc",
+      "installed": [
+        {
+          "name": "alpine-release",
+          "version": "3.24.4-r0"
+        }
+      ],
+      "recipe_url": "https://raw.githubusercontent.com/alpinelinux/aports/105b835acd9971b9770fb61f5a1ddcc133c180dc/main/alpine-base/APKBUILD",
+      "result": "fetched",
+      "recipe_sha256": "dd9dbeb82fe510aadd75305f9999dc7c0fc81c4b4476db0bbb73da3e167b3b05",
+      "recipe_version_expression": "3.24.4-r0",
+      "literal_versions_match": true
+    },
+    {
+      "source_package": "alpine-baselayout",
+      "commit": "60a7585bbab2fa0f762504eb617dbca90216e31f",
+      "installed": [
+        {
+          "name": "alpine-baselayout",
+          "version": "3.7.2-r1"
+        },
+        {
+          "name": "alpine-baselayout-data",
+          "version": "3.7.2-r1"
+        }
+      ],
+      "recipe_url": "https://raw.githubusercontent.com/alpinelinux/aports/60a7585bbab2fa0f762504eb617dbca90216e31f/main/alpine-baselayout/APKBUILD",
+      "result": "fetched",
+      "recipe_sha256": "aef255516b71e39109860b92eb027a0986d90197427fb93ec91ebcd04bf59763",
+      "recipe_version_expression": "3.7.2-r1",
+      "literal_versions_match": true
+    },
+    {
+      "source_package": "alpine-keys",
+      "commit": "b9f23becced4d7b3ccc0fa0f28530243ccd314a0",
+      "installed": [
+        {
+          "name": "alpine-keys",
+          "version": "2.6-r0"
+        }
+      ],
+      "recipe_url": "https://raw.githubusercontent.com/alpinelinux/aports/b9f23becced4d7b3ccc0fa0f28530243ccd314a0/main/alpine-keys/APKBUILD",
+      "result": "fetched",
+      "recipe_sha256": "cb352e13b9e481b424763bd36d3afdb81ac308e508abed15eb7175530050bd3f",
+      "recipe_version_expression": "2.6-r0",
+      "literal_versions_match": true
+    },
+    {
+      "source_package": "apk-tools",
+      "commit": "13685e8f2cf1c103cbba2fb9efcfcf19f4918df0",
+      "installed": [
+        {
+          "name": "apk-tools",
+          "version": "3.0.9-r0"
+        },
+        {
+          "name": "libapk",
+          "version": "3.0.9-r0"
+        }
+      ],
+      "recipe_url": "https://raw.githubusercontent.com/alpinelinux/aports/13685e8f2cf1c103cbba2fb9efcfcf19f4918df0/main/apk-tools/APKBUILD",
+      "result": "fetched",
+      "recipe_sha256": "092d5c1a4957bf585a4c9d27a7c68cfa07e54cffeac57b1eec154675d54d50b0",
+      "recipe_version_expression": "3.0.9-r0",
+      "literal_versions_match": true
+    },
+    {
+      "source_package": "busybox",
+      "commit": "c3ef5d10e6ef6528852c51f0564963e2f8c1be19",
+      "installed": [
+        {
+          "name": "busybox",
+          "version": "1.37.0-r31"
+        },
+        {
+          "name": "busybox-binsh",
+          "version": "1.37.0-r31"
+        },
+        {
+          "name": "ssl_client",
+          "version": "1.37.0-r31"
+        }
+      ],
+      "recipe_url": "https://raw.githubusercontent.com/alpinelinux/aports/c3ef5d10e6ef6528852c51f0564963e2f8c1be19/main/busybox/APKBUILD",
+      "result": "fetched",
+      "recipe_sha256": "98f019f62291aff63cb798f046fb59dfd43340885de63ca2f127651fc21d0450",
+      "recipe_version_expression": "1.37.0-r31",
+      "literal_versions_match": true
+    },
+    {
+      "source_package": "ca-certificates",
+      "commit": "e78f5987166c6ffbe23f6472e2e8f040298fe2da",
+      "installed": [
+        {
+          "name": "ca-certificates-bundle",
+          "version": "20261020-r0"
+        }
+      ],
+      "recipe_url": "https://raw.githubusercontent.com/alpinelinux/aports/e78f5987166c6ffbe23f6472e2e8f040298fe2da/main/ca-certificates/APKBUILD",
+      "result": "fetched",
+      "recipe_sha256": "7b35fb8e11790105578f47d57a3b22831227b0d8ad7d064e575bad146023f3da",
+      "recipe_version_expression": "20261020-r0",
+      "literal_versions_match": true
+    },
+    {
+      "source_package": "gcc",
+      "commit": "423a8ad043d07f2c7546c8ec3e2b0384cda360ae",
+      "installed": [
+        {
+          "name": "libatomic",
+          "version": "15.2.0-r5"
+        },
+        {
+          "name": "libgcc",
+          "version": "15.2.0-r5"
+        },
+        {
+          "name": "libstdc++",
+          "version": "15.2.0-r5"
+        }
+      ],
+      "recipe_url": "https://raw.githubusercontent.com/alpinelinux/aports/423a8ad043d07f2c7546c8ec3e2b0384cda360ae/main/gcc/APKBUILD",
+      "result": "fetched",
+      "recipe_sha256": "71d831dbef88c2b0ff7b36b7422e878a07751419583a44b06cda2e561cdb82d4",
+      "recipe_version_expression": "15.2.0-r5",
+      "literal_versions_match": true
+    },
+    {
+      "source_package": "musl",
+      "commit": "8f79d39391b46d6dbf1800fb68b8212a21d5ee2e",
+      "installed": [
+        {
+          "name": "musl",
+          "version": "1.2.6-r3"
+        },
+        {
+          "name": "musl-utils",
+          "version": "1.2.6-r3"
+        }
+      ],
+      "recipe_url": "https://raw.githubusercontent.com/alpinelinux/aports/8f79d39391b46d6dbf1800fb68b8212a21d5ee2e/main/musl/APKBUILD",
+      "result": "fetched",
+      "recipe_sha256": "22c5adb3f3b68ab84e5ff7d20df68447063d1ecb5c7b39afd5a04a1dfd444a35",
+      "recipe_version_expression": "1.2.6-r3",
+      "literal_versions_match": true
+    },
+    {
+      "source_package": "openssl",
+      "commit": "29b9ec24b1b5b39aeef51fa2a044210e2ec5258e",
+      "installed": [
+        {
+          "name": "libcrypto3",
+          "version": "3.5.9-r0"
+        },
+        {
+          "name": "libssl3",
+          "version": "3.5.9-r0"
+        }
+      ],
+      "recipe_url": "https://raw.githubusercontent.com/alpinelinux/aports/29b9ec24b1b5b39aeef51fa2a044210e2ec5258e/main/openssl/APKBUILD",
+      "result": "fetched",
+      "recipe_sha256": "ea459c051ee8d846c06f1d47d09d0f737778502c01de88c9696e96a208de5943",
+      "recipe_version_expression": "3.5.9-r0",
+      "literal_versions_match": true
+    },
+    {
+      "source_package": "pax-utils",
+      "commit": "c61801eeacb3ffcd9c2025b09e402153bb93fb39",
+      "installed": [
+        {
+          "name": "scanelf",
+          "version": "1.3.9-r1"
+        }
+      ],
+      "recipe_url": "https://raw.githubusercontent.com/alpinelinux/aports/c61801eeacb3ffcd9c2025b09e402153bb93fb39/main/pax-utils/APKBUILD",
+      "result": "fetched",
+      "recipe_sha256": "f33df75f467601dcd73038b4e15029de60338a5f3f7d9a37574475a723b07c20",
+      "recipe_version_expression": "1.3.9-r1",
+      "literal_versions_match": true
+    },
+    {
+      "source_package": "zlib",
+      "commit": "0afa2da0e8c8051c6f8f64a7a388e5a259904245",
+      "installed": [
+        {
+          "name": "zlib",
+          "version": "1.3.2-r1"
+        }
+      ],
+      "recipe_url": "https://raw.githubusercontent.com/alpinelinux/aports/0afa2da0e8c8051c6f8f64a7a388e5a259904245/main/zlib/APKBUILD",
+      "result": "fetched",
+      "recipe_sha256": "c9348892bf3857602fe74fcc1d411e263b408b7d70344170396f5993a62bbe26",
+      "recipe_version_expression": "1.3.2-r1",
+      "literal_versions_match": true
+    }
+  ]
+}

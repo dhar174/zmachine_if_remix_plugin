@@ -6,12 +6,40 @@ import { createServer as createHttpsServer, request as httpsRequest } from "node
 import { createConnection, createServer } from "node:net";
 import { join, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import { pathToFileURL } from "node:url";
 
 const version = "1.0.0";
 const subject = "local-fixture-owner";
 const client = "local-fixture-browser";
 const supervisorProfile = "docker-linux-v1";
 const expectedStory = "96c80b804d4400ed1cf4f9e383727c4d7a0f2925e1eac4e6bbe15bd455190c2b";
+
+async function seededWorkerDiagnostic(stage) {
+  const native = join(stage, "engine/dist/native");
+  const { nativeWorkerOptions } = await import(pathToFileURL(join(native, "executor.js")).href);
+  const story = readFileSync(join(stage, "tests/fixtures/zmachine/fixture.z5"));
+  assert.equal(createHash("sha256").update(story).digest("hex"), expectedStory);
+  const probe = (request) => {
+    const result = spawnSync(process.execPath, [...nativeWorkerOptions, join(native, "worker.js")], {
+      cwd: stage, env: {}, windowsHide: true, encoding: "utf8", timeout: 5000, maxBuffer: 1024 * 1024,
+      input: JSON.stringify({ request, story: story.toString("base64") }),
+    });
+    const code = result.error?.code ?? /\b(?:E_NATIVE|ENOENT|EPERM|EACCES|ERR_[A-Z_]+)\b/u.exec(result.stderr ?? "")?.[0];
+    const evidence = { exit: result.status, code, stderr: Boolean(result.stderr), response: Boolean(result.stdout) };
+    return result.status === 0 && !result.stderr
+      ? { evidence, output: JSON.parse(result.stdout) }
+      : { evidence };
+  };
+  const bootstrap = probe({ kind: "bootstrap" });
+  if (!bootstrap.output) return { bootstrap: bootstrap.evidence };
+  const verify = probe({ kind: "verify", checkpoint: bootstrap.output.checkpoint });
+  return {
+    bootstrap: bootstrap.evidence, verify: verify.evidence,
+    story_matches: bootstrap.output.identity?.story_sha256 === expectedStory,
+    fingerprint_matches: bootstrap.output.fingerprint === verify.output?.fingerprint,
+    checkpoint_matches: JSON.stringify(bootstrap.output.checkpoint) === JSON.stringify(verify.output?.checkpoint),
+  };
+}
 
 function opensslPath() {
   if (process.env.ZIRP_TEST_OPENSSL) return process.env.ZIRP_TEST_OPENSSL;
@@ -31,7 +59,7 @@ function makeCertificate(scratch) {
   const config = join(scratch, "loopback-openssl.cnf");
   writeFileSync(config, "[req]\ndistinguished_name=subject\n[subject]\n");
   const command = spawnSync(opensslPath(), [
-    "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1", "-quiet", "-config", config,
+    "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1", "-config", config,
     "-keyout", key, "-out", certificate, "-subj", "/CN=127.0.0.1",
     "-addext", "subjectAltName=IP:127.0.0.1", "-addext", "basicConstraints=critical,CA:TRUE",
   ], { encoding: "utf8", windowsHide: true });
@@ -285,6 +313,10 @@ export async function runCompiledRestore(stage, scratch, afterReady = () => {}, 
     const launch = /launch:[0-9a-f-]{36}/u.exec(await launchResponse.text())?.[0];
     assert.ok(launch);
     const draft = await call("open_story_session", { version, launch_handle: launch });
+    if (draft.status !== "CONTEXT" && options.supervisedNative !== true) {
+      const evidence = await seededWorkerDiagnostic(stage);
+      assert.fail(`Compiled seeded import returned ${draft.status}. Worker diagnostic ${JSON.stringify(evidence)}`);
+    }
     assert.equal(draft.status, "CONTEXT");
     assert.equal(draft.context.state, "draft");
     assert.equal(draft.context.story_sha256, expectedStory);
