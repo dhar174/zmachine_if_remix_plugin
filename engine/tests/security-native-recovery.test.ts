@@ -2,17 +2,22 @@ import assert from "node:assert/strict";
 import childProcess, { spawn, spawnSync } from "node:child_process";
 import type { SpawnOptions } from "node:child_process";
 import { once } from "node:events";
+import { mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { syncBuiltinESMExports } from "node:module";
 import { connect, createServer } from "node:net";
 import type { Socket } from "node:net";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { getActiveResourcesInfo } from "node:process";
+import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
 import { setImmediate as nextTurn } from "node:timers/promises";
 import { OwnerId } from "../src/contracts.ts";
+import { nativePayload } from "../src/native/checkpoint.ts";
 import { createNativeFixtureExecutor, nativeWorkerOptions, openNativeFixture } from "../src/native/executor.ts";
+import { coveredInput } from "../src/native/profiles.ts";
+import { TurnService } from "../src/turn/service.ts";
 import { take } from "./turn-fixture.ts";
 
 void test("native worker launch grants fixture reads and omits broader process permissions", () => {
@@ -173,5 +178,95 @@ void test("native worker bounds diagnostics across chunks without exposing them"
   } finally {
     mock.mock.restore();
     syncBuiltinESMExports();
+  }
+});
+
+void test("diagnostic overflow during a native commit preserves the store and allows one durable retry", async (context) => {
+  const parent = realpathSync.native(tmpdir());
+  const directory = realpathSync.native(mkdtempSync(join(parent, "zirp-worker-publication-")));
+  assert.equal(dirname(directory), parent);
+  const database = join(directory, "turns.sqlite");
+  const readStore = () => {
+    const reader = new DatabaseSync(database, { readOnly: true });
+    try {
+      return {
+        heads: reader.prepare(`
+          SELECT heads.checkpoint, json_extract(checkpoints.body, '$.checkpoint.clocks.native') AS native_tick
+          FROM heads JOIN checkpoints ON checkpoints.id = heads.checkpoint
+        `).all(),
+        images: reader.prepare("SELECT id, digest, published FROM checkpoints ORDER BY id").all(),
+        requests: reader.prepare("SELECT receipt, claim FROM requests").all(),
+        events: reader.prepare("SELECT COUNT(*) AS count FROM events").get(),
+      };
+    } finally {
+      reader.close();
+    }
+  };
+  let service: TurnService | undefined;
+  try {
+    const initial = take(await openNativeFixture(OwnerId.parse("owner:diagnostic-publication")));
+    const head = initial.snapshot.head;
+    const input = { kind: "line" as const, text: "take brass key" };
+    const envelope = { ...head, version: "1.0.0", request_id: "request:diagnostic-publication", intent: "play", input };
+    const proposal = {
+      ...head, version: envelope.version, request_id: envelope.request_id, mode: "PLAY",
+      operations: [{ kind: "native.line", text: input.text }],
+      declared_effects: take(coveredInput(initial.checkpoint.story_sha256, nativePayload.parse(initial.native).checkpoint, input)),
+      amendment: null,
+    };
+    service = new TurnService(database, createNativeFixtureExecutor());
+    take(service.initialize(initial));
+    const prepared = take(service.prepareTurn(head, envelope, proposal));
+    assert.equal(prepared.kind, "prepared");
+    const candidate = prepared.handle.candidate_id;
+    const before = readStore();
+    assert.deepEqual(before.requests.map(({ claim, receipt }) => [claim, receipt]), [[null, null]]);
+
+    const realSpawn = childProcess.spawn;
+    const worker = fileURLToPath(new URL("../src/native/worker.ts", import.meta.url));
+    const substitute = (_command: string, args: readonly string[], options: SpawnOptions) => {
+      assert.equal(args.at(-1), worker);
+      return realSpawn(process.execPath, ["--eval", "process.stderr.write(Buffer.alloc(16385, 'x'))"], options);
+    };
+    const mock = context.mock.method(childProcess, "spawn", substitute as typeof childProcess.spawn);
+    syncBuiltinESMExports();
+    try {
+      const rejected = await service.commitTurn(head, envelope, candidate);
+      assert.ok(!rejected.ok);
+      assert.equal(rejected.error.status, "ABORTED");
+      assert.equal(rejected.error.retry, "same_request");
+      assert.doesNotMatch(rejected.error.message, /x{8}/u);
+      assert.equal(mock.mock.callCount(), 1);
+      assert.deepEqual(readStore(), before);
+    } finally {
+      mock.mock.restore();
+      syncBuiltinESMExports();
+    }
+
+    service.close();
+    service = undefined;
+    service = new TurnService(database, createNativeFixtureExecutor());
+    assert.deepEqual(readStore(), before);
+    const committed = take(await service.commitTurn(head, envelope, candidate));
+    assert.equal(committed.receipt.in_fiction_result, "success");
+    assert.equal(committed.receipt.time_cost, 1);
+    assert.equal(committed.receipt.revision, initial.checkpoint.revision + 1);
+    const after = readStore();
+    assert.equal(after.images.length, before.images.length + 1);
+    assert.ok(after.images.every(({ published }) => published === 1));
+    assert.deepEqual(after.heads.map(({ checkpoint, native_tick }) => [checkpoint, native_tick]),
+      [[committed.receipt.post_checkpoint, initial.checkpoint.clocks.native + 1]]);
+    assert.equal(after.requests.filter(({ claim, receipt }) => claim === null && typeof receipt === "string").length, 1);
+    assert.equal(after.requests.length, 1);
+    assert.equal(after.events?.count, Number(before.events?.count) + committed.receipt.event_ids.length);
+
+    service.close();
+    service = undefined;
+    service = new TurnService(database, createNativeFixtureExecutor());
+    assert.deepEqual(take(await service.commitTurn(head, envelope, candidate)), committed);
+    assert.deepEqual(readStore(), after);
+  } finally {
+    service?.close();
+    rmSync(directory, { recursive: true });
   }
 });
