@@ -38,8 +38,8 @@ test("bounded plugin privacy checks recognize synthetic markers and ordinary fil
 });
 
 test("plugin archive v1 rejects files outside the documented package", () => {
-  const parent = realpathSync(tmpdir());
-  const scratch = realpathSync(mkdtempSync(join(parent, "zirp-plugin-layout-")));
+  const parent = realpathSync.native(tmpdir());
+  const scratch = realpathSync.native(mkdtempSync(join(parent, "zirp-plugin-layout-")));
   assert.equal(dirname(scratch), parent);
   const scripts = join(scratch, "engine", "scripts");
   const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.toUpperCase().startsWith("GIT_")));
@@ -70,8 +70,8 @@ test("plugin archive v1 rejects files outside the documented package", () => {
       copyFileSync(new URL(name, import.meta.url), join(scripts, name));
     }
     git("init", "-q", "--template=", "--initial-branch=main");
-    assert.equal(realpathSync(git("rev-parse", "--show-toplevel")), scratch);
-    assert.equal(realpathSync(git("rev-parse", "--absolute-git-dir")), join(scratch, ".git"));
+    assert.equal(realpathSync.native(git("rev-parse", "--show-toplevel")), scratch);
+    assert.equal(realpathSync.native(git("rev-parse", "--absolute-git-dir")), join(scratch, ".git"));
     git("config", "core.autocrlf", "false");
     write("plugin/plugin.json");
     write("plugin/references/fixture-mcp.v1.md");
