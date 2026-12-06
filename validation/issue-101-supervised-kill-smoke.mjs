@@ -1,4 +1,4 @@
-// Kill one owned disposable worker container and verify persisted identical retry.
+// Interrupt one owned disposable worker container and verify persisted identical retry.
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { performance } from "node:perf_hooks";
@@ -14,6 +14,8 @@ const take = (result) => { assert.ok(result.ok, JSON.stringify(result.error)); r
 const journalPath = "/tmp/zirp-101-kill-supervisor.sqlite";
 const storePath = "/tmp/zirp-101-kill-service.sqlite";
 const owner = OwnerId.parse("owner:supervisor-kill-smoke");
+const fault = process.argv[2] ?? "kill";
+assert.ok(fault === "kill" || fault === "timeout");
 await enableNativeWorkerSupervision(journalPath);
 const initial = take(await openNativeFixture(owner));
 const head = initial.snapshot.head;
@@ -61,15 +63,17 @@ while (!settled && performance.now() - observationStart < 4_500) {
 }
 assert.ok(active, "The worker container was not observed running before settlement.");
 const killStart = performance.now();
-const killed = docker("kill", "--signal", "KILL", active.container);
-assert.ifError(killed.error);
-assert.equal(killed.status, 0, killed.stderr);
-assert.equal(killed.stderr, "");
-assert.equal(killed.stdout.trim(), active.container);
+const interrupted = docker("kill", "--signal", fault === "kill" ? "KILL" : "STOP", active.container);
+assert.ifError(interrupted.error);
+assert.equal(interrupted.status, 0, interrupted.stderr);
+assert.equal(interrupted.stderr, "");
+assert.equal(interrupted.stdout.trim(), active.container);
 const failed = await pending;
+const responseMs = performance.now() - observationStart;
 assert.equal(failed.ok, false);
 assert.equal(failed.error.status, "ABORTED");
 assert.equal(failed.error.retry, "same_request");
+if (fault === "timeout") assert.ok(responseMs >= 4_500 && responseMs < 8_000);
 assert.deepEqual(state(), before);
 const requestRows = read(storePath, "SELECT cancelled,claim,receipt,stage FROM requests");
 assert.equal(requestRows.length, 1);
@@ -106,5 +110,6 @@ service = new TurnService(storePath, createNativeFixtureExecutor());
 assert.deepEqual(take(await service.commitTurn(head, envelope, staged.handle.candidate_id)), committed);
 assert.deepEqual(state(), after);
 service.close();
-process.stdout.write(JSON.stringify({ injected_container_kill: true, failure: "ABORTED", retry: "same_request",
-  state_unchanged: true, cleanup_ms: Math.round(cleanupMs), identical_retry_committed: true, receipt_replayed: true }) + "\n");
+process.stdout.write(JSON.stringify({ injected_fault: fault, failure: "ABORTED", retry: "same_request",
+  response_ms: Math.round(responseMs), state_unchanged: true, cleanup_ms: Math.round(cleanupMs),
+  identical_retry_committed: true, receipt_replayed: true }) + "\n");

@@ -20,7 +20,7 @@ const imagePin = z.strictObject({ version: z.literal(1), image: z.string().regex
 
 type CommandResult = { code: number | null; output: Buffer; errors: Buffer; interrupted: boolean };
 type WorkerOutcome = { kind: "complete"; code: number; output: Buffer; diagnostics: Buffer } |
-  { kind: "signal"; signal: string } | { kind: "resource_oom" } |
+  { kind: "signal"; signal: string; cpuMicros: number } | { kind: "resource_oom"; kills: number; cpuMicros: number } |
   { kind: "timeout" | "cancelled" | "unavailable" };
 
 async function docker(args: string[], input?: Buffer, signal?: AbortSignal, max: number = supervisorLimits.frame): Promise<CommandResult> {
@@ -220,9 +220,11 @@ export class DockerWorkerSupervisor {
           else if (!this.broken && run.code === 0 && !run.interrupted && !run.errors.length) {
             const frame = new LaunchBinding(lease, digest, claimDigest, process.versions.v8).consume(run.output);
             if (frame?.outcome.kind === "timeout") outcome = { kind: "timeout" };
-            else if (frame?.outcome.kind === "exit" && frame.outcome.oomKills > 0) outcome = { kind: "resource_oom" };
-            else if (frame?.outcome.kind === "exit" && frame.outcome.signal) outcome = { kind: "signal", signal: frame.outcome.signal };
-            else if (frame?.outcome.kind === "exit" && frame.outcome.code !== null) {
+            else if (frame?.outcome.kind === "exit" && frame.outcome.oomKills > 0) {
+              outcome = { kind: "resource_oom", kills: frame.outcome.oomKills, cpuMicros: frame.outcome.cpuMicros };
+            } else if (frame?.outcome.kind === "exit" && frame.outcome.signal) {
+              outcome = { kind: "signal", signal: frame.outcome.signal, cpuMicros: frame.outcome.cpuMicros };
+            } else if (frame?.outcome.kind === "exit" && frame.outcome.code !== null) {
               const output = decodeCanonicalBase64(frame.outcome.stdout, supervisorLimits.payload);
               const diagnostics = decodeCanonicalBase64(frame.outcome.stderr, supervisorLimits.diagnostic);
               if (output && diagnostics) outcome = { kind: "complete", code: frame.outcome.code, output, diagnostics };

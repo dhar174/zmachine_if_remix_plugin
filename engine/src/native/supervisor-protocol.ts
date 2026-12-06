@@ -38,7 +38,7 @@ const exitOutcome = z.strictObject({
   signal: z.string().regex(/^SIG[A-Z0-9]+$/u).max(16).nullable(),
   stdout: z.string().max(Math.ceil(supervisorLimits.payload / 3) * 4),
   stderr: z.string().max(Math.ceil(supervisorLimits.diagnostic / 3) * 4),
-  oomKills: z.int().nonnegative(),
+  oomKills: z.int().nonnegative(), cpuMicros: z.int().nonnegative(),
 }).refine((value) => (value.code === null) !== (value.signal === null));
 
 export const SupervisorFrame = z.strictObject({

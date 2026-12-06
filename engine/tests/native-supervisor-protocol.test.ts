@@ -17,7 +17,7 @@ const proof = {
 };
 const encoded = (value: unknown) => Buffer.from(JSON.stringify(value));
 const frame = (lease = first) => ({ version: 1, lease, digest, claim_digest: claimDigest, attestation: proof,
-  outcome: { kind: "exit", code: 0, signal: null, stdout: "e30=", stderr: "", oomKills: 0 } });
+  outcome: { kind: "exit", code: 0, signal: null, stdout: "e30=", stderr: "", oomKills: 0, cpuMicros: 123 } });
 
 void test("supervisor input is bounded, canonical, and bound to its payload digest", () => {
   const request = { version: 1, lease: first, digest, claim_digest: claimDigest, payload: payload.toString("base64") };
@@ -54,6 +54,8 @@ void test("exit value, signal, timeout, and measured OOM remain distinct", () =>
   assert.equal(observe({ ...exit, code: 137, signal: "SIGKILL" }), undefined);
   assert.equal(observe({ ...exit, code: null, signal: null }), undefined);
   assert.equal(observe({ ...exit, stdout: "not base64" }), undefined);
+  assert.equal(observe({ ...exit, oomKills: -1 }), undefined);
+  assert.equal(observe({ ...exit, cpuMicros: -1 }), undefined);
 });
 
 void test("unattested confinement cannot produce an accepted frame", () => {

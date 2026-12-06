@@ -34,6 +34,13 @@ function oomKills() {
   return Number(match[1]);
 }
 
+function cpuMicros() {
+  const stats = readFileSync("/sys/fs/cgroup/cpu.stat", "utf8");
+  const match = /^usage_usec (\d+)$/mu.exec(stats);
+  if (!match?.[1]) throw new Error("CPU accounting is unavailable.");
+  return Number(match[1]);
+}
+
 async function run() {
   // PID 1 must also expire when its input producer or coordinator disappears.
   const worker: { kill?: () => void } = {};
@@ -55,6 +62,7 @@ async function run() {
   if (!parsed) throw new Error("Invalid supervisor request.");
   const proof = attestation();
   const beforeOom = oomKills();
+  const beforeCpu = cpuMicros();
   const script = fileURLToPath(new URL("worker" + extname(fileURLToPath(import.meta.url)), import.meta.url));
   const child = spawn(process.execPath, [...nativeWorkerOptions, script], { env: {}, stdio: ["pipe", "pipe", "pipe"] });
   worker.kill = () => { child.kill("SIGKILL"); };
@@ -84,11 +92,12 @@ async function run() {
   });
   clearTimeout(timeout);
   const afterOom = oomKills();
-  if (afterOom < beforeOom) throw new Error("Memory accounting moved backwards.");
+  const afterCpu = cpuMicros();
+  if (afterOom < beforeOom || afterCpu < beforeCpu) throw new Error("Resource accounting moved backwards.");
   const outcome = timedOut ? { kind: "timeout" as const } : overflow ? { kind: "overflow" as const } :
     transportError ? { kind: "transport_error" as const } : {
       kind: "exit" as const, code, signal, stdout: Buffer.concat(output).toString("base64"),
-      stderr: Buffer.concat(errors).toString("base64"), oomKills: afterOom - beforeOom,
+      stderr: Buffer.concat(errors).toString("base64"), oomKills: afterOom - beforeOom, cpuMicros: afterCpu - beforeCpu,
     };
   const frame = SupervisorFrame.parse({ version: 1, lease: parsed.request.lease, digest: parsed.request.digest,
     claim_digest: parsed.request.claim_digest,
