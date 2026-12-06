@@ -4,6 +4,9 @@ on:
   pull_request:
     paths:
       - .github/workflows/native-worker-package.yml
+      - .gitattributes
+      - '**/.gitattributes'
+      - docs/evidence/issue-32-runtime-notices-f3e91bd.json
       - engine/.node-version
       - engine/package/**
       - engine/package*.json
@@ -12,6 +15,7 @@ on:
       - engine/tsconfig*.json
       - experiments/vm-checkpoint/lib/**
       - experiments/vm-io/**
+      - LICENSE
       - tests/fixtures/zmachine/**
       - validation/assemble-native-worker-image.py
       - validation/verify-native-worker-pin*.mjs

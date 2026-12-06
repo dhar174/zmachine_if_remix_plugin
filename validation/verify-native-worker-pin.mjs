@@ -1,6 +1,7 @@
 import { spawnSync } from "node:child_process";
 import { createHash, createPublicKey, verify } from "node:crypto";
 import { createReadStream, readFileSync, statSync } from "node:fs";
+import { open } from "node:fs/promises";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
@@ -10,6 +11,9 @@ const digest = /^[a-f0-9]{64}$/u;
 const sourceRevision = /^[a-f0-9]{40}$/u;
 const imageIdentity = /^sha256:[a-f0-9]{64}$/u;
 const sha256 = (bytes) => createHash("sha256").update(bytes).digest("hex");
+const imageType = "application/vnd.oci.image.";
+const tarBlock = 512;
+const maxImageBytes = 256 * 1024 * 1024;
 
 function readBounded(path, max) {
   const info = statSync(path);
@@ -24,6 +28,105 @@ async function archiveDigest(path) {
   const hash = createHash("sha256");
   for await (const chunk of createReadStream(path)) hash.update(chunk);
   return hash.digest("hex");
+}
+
+function requireArchive(condition, message = "Invalid canonical worker archive.") {
+  if (!condition) throw new Error(message);
+}
+
+async function readAt(file, offset, size) {
+  const { buffer, bytesRead } = await file.read(Buffer.alloc(size), 0, size, offset);
+  requireArchive(bytesRead === size);
+  return buffer;
+}
+
+async function workerArchiveEntries(file, length) {
+  const files = new Map();
+  for (let offset = 0; offset + tarBlock <= length;) {
+    const header = await readAt(file, offset, tarBlock);
+    if (header.every((byte) => byte === 0)) {
+      const end = length - offset;
+      requireArchive(end >= 2 * tarBlock && end <= 10240);
+      requireArchive((await readAt(file, offset, end)).every((byte) => byte === 0));
+      return files;
+    }
+    const name = header.toString("latin1", 0, 100).split("\0", 1)[0];
+    const sizeText = header.toString("latin1", 124, 136);
+    const checksumText = header.toString("latin1", 148, 156);
+    requireArchive(header.toString("latin1", 257, 265) === "ustar\0" + "00" &&
+      header[156] === 0x30 && header.subarray(345, 500).every((byte) => byte === 0) &&
+      header.subarray(name.length, 100).every((byte) => byte === 0) &&
+      /^[0-7]{11}\0$/u.test(sizeText) && /^[0-7]{6}\0 $/u.test(checksumText));
+    header.fill(0x20, 148, 156);
+    requireArchive(parseInt(checksumText, 8) === header.reduce((sum, byte) => sum + byte, 0));
+    requireArchive(/^(?:oci-layout|index\.json|manifest\.json|blobs\/sha256\/[a-f0-9]{64})$/u.test(name) &&
+      !files.has(name) && files.size < 32);
+    const size = parseInt(sizeText, 8);
+    const data = offset + tarBlock;
+    offset = data + Math.ceil(size / tarBlock) * tarBlock;
+    requireArchive(offset <= length);
+    files.set(name, { data, size });
+  }
+  throw new Error("Invalid canonical worker archive.");
+}
+
+function blobEntry(files, descriptor, type) {
+  requireArchive(descriptor?.mediaType === imageType + type && typeof descriptor.digest === "string" &&
+    imageIdentity.test(descriptor.digest));
+  const path = "blobs/sha256/" + descriptor.digest.slice(7);
+  const entry = files.get(path);
+  requireArchive(entry && entry.size > 0 && entry.size === descriptor.size);
+  return { ...entry, path };
+}
+
+async function verifyWorkerArchive(path, expectedDigest, expectedImage) {
+  const info = statSync(path);
+  requireArchive(info.isFile() && info.size <= maxImageBytes && info.size % tarBlock === 0);
+  const file = await open(path, "r");
+  try {
+    requireArchive((await file.stat()).size === info.size);
+    const hash = createHash("sha256");
+    for await (const chunk of file.createReadStream({ autoClose: false })) hash.update(chunk);
+    requireArchive(hash.digest("hex") === expectedDigest, "Worker archive digest differs.");
+    const files = await workerArchiveEntries(file, info.size);
+    const json = async (entry, digest) => {
+      requireArchive(entry && entry.size > 0 && entry.size <= 64 * 1024);
+      const bytes = await readAt(file, entry.data, entry.size);
+      if (digest) requireArchive("sha256:" + sha256(bytes) === digest);
+      return JSON.parse(bytes.toString("utf8"));
+    };
+    const layout = await json(files.get("oci-layout"));
+    const index = await json(files.get("index.json"));
+    requireArchive(layout?.imageLayoutVersion === "1.0.0" && index?.schemaVersion === 2 &&
+      index.mediaType === imageType + "index.v1+json" && Array.isArray(index.manifests) && index.manifests.length === 1);
+    const [descriptor] = index.manifests;
+    requireArchive(descriptor?.platform?.os === "linux" && descriptor.platform.architecture === "amd64");
+    const manifest = await json(blobEntry(files, descriptor, "manifest.v1+json"), descriptor.digest);
+    requireArchive(manifest?.schemaVersion === 2 && manifest.mediaType === imageType + "manifest.v1+json" &&
+      Array.isArray(manifest.layers) && manifest.layers.length > 0);
+    const configEntry = blobEntry(files, manifest.config, "config.v1+json");
+    const config = await json(configEntry, manifest.config.digest);
+    requireArchive(config?.os === "linux" && config.architecture === "amd64" && config.rootfs?.type === "layers" &&
+      Array.isArray(config.rootfs.diff_ids) && config.rootfs.diff_ids.length === manifest.layers.length);
+    requireArchive(expectedImage === manifest.config.digest || expectedImage === descriptor.digest,
+      "Signed worker image is not the image described by the archive.");
+    const layers = manifest.layers.map((layer, index) => {
+      requireArchive(layer?.digest === config.rootfs.diff_ids[index]);
+      return blobEntry(files, layer, "layer.v1.tar");
+    });
+    const docker = await json(files.get("manifest.json"));
+    requireArchive(Array.isArray(docker) && docker.length === 1 && docker[0]?.Config === configEntry.path &&
+      Array.isArray(docker[0].Layers) &&
+      JSON.stringify(docker[0].Layers) === JSON.stringify(layers.map(({ path }) => path)));
+    for (const [index, layer] of layers.entries()) {
+      const hash = createHash("sha256");
+      const stream = file.createReadStream({ start: layer.data, end: layer.data + layer.size - 1, autoClose: false });
+      for await (const chunk of stream) hash.update(chunk);
+      requireArchive("sha256:" + hash.digest("hex") === manifest.layers[index].digest);
+    }
+  } finally {
+    await file.close();
+  }
 }
 
 function signedIdentity(bytes, signature, keyBytes, trustedSigner, expectedRevision) {
@@ -63,7 +166,7 @@ export async function verifyWorkerPin({ manifest, signature, signer, trustedSign
   const identity = signedIdentity(readBounded(manifest, 4096), readBounded(signature, 64),
     readBounded(signer, 128), trustedSigner, source);
   if (await archiveDigest(service) !== identity.service_sha256) throw new Error("Service archive digest differs.");
-  if (await archiveDigest(worker) !== identity.worker_sha256) throw new Error("Worker archive digest differs.");
+  await verifyWorkerArchive(worker, identity.worker_sha256, identity.worker_image);
   return { version: 1, image: identity.worker_image, adapter_build: identity.adapter_build };
 }
 

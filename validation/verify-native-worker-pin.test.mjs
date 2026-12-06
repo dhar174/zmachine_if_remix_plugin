@@ -1,20 +1,51 @@
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { createHash, generateKeyPairSync, sign } from "node:crypto";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, rmdirSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { test } from "node:test";
+import { before, test } from "node:test";
+import { fileURLToPath } from "node:url";
 import { verifyWorkerPin } from "./verify-native-worker-pin.mjs";
 
 const sha256 = (value) => createHash("sha256").update(value).digest("hex");
 const domain = "zirp.native-worker-pin.v1\n";
 const service = Buffer.from("synthetic service package");
-const worker = Buffer.from("synthetic worker package");
-const identity = {
-  version: 1, source_revision: "1".repeat(40), service_sha256: sha256(service), worker_sha256: sha256(worker),
-  worker_image: "sha256:" + "2".repeat(64), adapter_build: "3".repeat(64),
-};
+const source = "1".repeat(40);
+let worker;
+let identity;
+let workerManifest;
 const encode = (value) => Buffer.from(domain + JSON.stringify(value) + "\n");
+
+before(() => {
+  const root = mkdtempSync(join(tmpdir(), "zirp-test-worker-archive-"));
+  const archive = join(root, "worker.tar");
+  try {
+    const program = fileURLToPath(new URL("./assemble-native-worker-image.py", import.meta.url));
+    const command = spawnSync(process.platform === "win32" ? "python" : "python3", ["-c", [
+      "import json, runpy, sys",
+      "from pathlib import Path",
+      "tools = runpy.run_path(sys.argv[1])",
+      "config = {'os': 'linux', 'architecture': 'amd64', 'config': {}, 'rootfs': {'type': 'layers', 'diff_ids': []}, 'history': []}",
+      "layer = tools['worker_layer']({'file.txt': b'synthetic'})",
+      "print(json.dumps(tools['write_image'](Path(sys.argv[2]), config, [layer], sys.argv[3])))",
+    ].join("\n"), program, archive, source], { encoding: "utf8", timeout: 5000, windowsHide: true });
+    assert.ifError(command.error);
+    assert.equal(command.status, 0, command.stderr);
+    assert.equal(command.stderr, "");
+    const assembly = JSON.parse(command.stdout);
+    worker = readFileSync(archive);
+    assert.equal(sha256(worker), assembly.worker_archive_sha256);
+    workerManifest = assembly.worker_manifest;
+    identity = {
+      version: 1, source_revision: source, service_sha256: sha256(service), worker_sha256: sha256(worker),
+      worker_image: assembly.worker_image, adapter_build: "3".repeat(64),
+    };
+  } finally {
+    try { unlinkSync(archive); } catch (error) { if (error.code !== "ENOENT") throw error; }
+    rmdirSync(root);
+  }
+});
 
 function prepare(t) {
   const scratch = mkdtempSync(join(tmpdir(), "zirp-test-worker-pin-"));
@@ -35,10 +66,29 @@ function prepare(t) {
 }
 
 test("derive the existing pin only for the trusted signer, chosen revision and exact artifacts", async (t) => {
-  const { inputs } = prepare(t);
+  const { inputs, signManifest } = prepare(t);
   assert.deepEqual(await verifyWorkerPin(inputs), {
     version: 1, image: identity.worker_image, adapter_build: identity.adapter_build,
   });
+  signManifest(encode({ ...identity, worker_image: workerManifest }));
+  assert.equal((await verifyWorkerPin(inputs)).image, workerManifest);
+});
+
+test("reject a correctly signed archive paired with an unrelated immutable image", async (t) => {
+  const { inputs, signManifest } = prepare(t);
+  signManifest(encode({ ...identity, worker_image: "sha256:" + "2".repeat(64) }));
+  await assert.rejects(verifyWorkerPin(inputs), /Signed worker image is not the image described by the archive/u);
+});
+
+test("reject a correctly signed archive if an uncompressed layer differs from its descriptor", async (t) => {
+  const { inputs, signManifest } = prepare(t);
+  const changed = Buffer.from(worker);
+  const position = changed.indexOf("synthetic");
+  assert.ok(position >= 0);
+  changed[position] ^= 1;
+  writeFileSync(inputs.worker, changed);
+  signManifest(encode({ ...identity, worker_sha256: sha256(changed) }));
+  await assert.rejects(verifyWorkerPin(inputs), /Invalid canonical worker archive/u);
 });
 
 test("reject an untrusted signer, modified signature input, or unexpected signed source", async (t) => {
@@ -67,7 +117,9 @@ test("reject changes to either archive and oversized signing input", async (t) =
   writeFileSync(inputs.service, Buffer.from("altered service"));
   await assert.rejects(verifyWorkerPin(inputs), /Service archive digest differs/u);
   writeFileSync(inputs.service, service);
-  writeFileSync(inputs.worker, Buffer.from("altered worker"));
+  const other = Buffer.from(worker);
+  other[0] ^= 1;
+  writeFileSync(inputs.worker, other);
   await assert.rejects(verifyWorkerPin(inputs), /Worker archive digest differs/u);
   writeFileSync(inputs.manifest, Buffer.alloc(4097));
   await assert.rejects(verifyWorkerPin(inputs), /Invalid signed pin input file/u);
