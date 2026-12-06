@@ -4776,6 +4776,26 @@
       "status": "partial",
       "evidence": [
         {
+          "evidence_id": "A39-issue32-native-transport-linux-package",
+          "layer": "native_adapter",
+          "disposition": "partial",
+          "tested_revision": "2fbb22811945c9cf87430bb0fb2b0209fce49e7f",
+          "fixture_sha256": "96c80b804d4400ed1cf4f9e383727c4d7a0f2925e1eac4e6bbe15bd455190c2b",
+          "policy_sha256": null,
+          "runtime_revision": null,
+          "adapter_revision": "3eecd3dd599d876968539a139def6fa6ff2e4e132fbdc564671ff0a75f3f4a5c",
+          "model": null,
+          "skill_release": null,
+          "artifact_revision": null,
+          "artifact": "docs/evidence/acceptance-report.md#component-and-earlier-host-intake",
+          "source_artifact": "https://github.com/dhar174/zmachine_if_remix_plugin/blob/fe045b8108490f7f663dc6c5d323aa163c4e71ed/docs/evidence/release-readiness.md#restore-across-the-native-transport-update",
+          "source_artifact_revision": "fe045b8108490f7f663dc6c5d323aa163c4e71ed",
+          "procedure": "Install the exact updated archive offline in the pinned loopback-only Linux amd64 container, verify the file and notice inventory, and run the compiled restore harness.",
+          "execution_ids": ["issue32-native-transport-linux-package"],
+          "result": "The compiled service passed browser approval, native relocation, combined restore, character replay, and stale-head denial. The test observed no additional OOM kills and verified container and certificate cleanup.",
+          "limitations": ["A local synthetic identity and saves created within the Linux runtime. This records the current worker launcher in a disposable container."]
+        },
+        {
           "evidence_id": "A39-issue32-native-transport-package-upgrade",
           "layer": "native_adapter",
           "disposition": "partial",
@@ -6466,6 +6486,35 @@
       "stale_head_denied": true,
       "temporary_stage_removed": true,
       "source_report": "https://github.com/dhar174/zmachine_if_remix_plugin/blob/97d12c27a27ac691ea5f97f06b55f50e26228edd/docs/evidence/release-readiness.md#rebuild-with-the-confirmed-mit-scope"
+    },
+    {
+      "id": "issue32-native-transport-linux-package",
+      "disposition": "passed",
+      "tested_revision": "2fbb22811945c9cf87430bb0fb2b0209fce49e7f",
+      "fixture_sha256": "96c80b804d4400ed1cf4f9e383727c4d7a0f2925e1eac4e6bbe15bd455190c2b",
+      "policy_sha256": null,
+      "runtime_revision": null,
+      "adapter_revision": "3eecd3dd599d876968539a139def6fa6ff2e4e132fbdc564671ff0a75f3f4a5c",
+      "model": null,
+      "skill_release": null,
+      "artifact_revision": "fe045b8108490f7f663dc6c5d323aa163c4e71ed",
+      "observed_on": "2026-12-06",
+      "environment": {
+        "platform": "linux",
+        "arch": "amd64",
+        "node": "24.23.0",
+        "npm": "11.12.1",
+        "docker": "29.8.0"
+      },
+      "image_digest": "sha256:6bf06de8117fff9f34ff54aa84eac04906fef1af102cf31f1f685697afca887d",
+      "service_archive_sha256": "4025389e701e4022230ca757dd2aa9bf7a5c12700f403106f1d09fbe1e5997b0",
+      "driver_sha256": "bce56cba36b6c77ab66df578f74ddc74eb9000a217007fbd8723953e310ccf94",
+      "offline_install_relocation_restore_and_character_replay": "passed",
+      "service_check_elapsed_ms": 11347,
+      "oom_kill_delta": 0,
+      "listeners_closed": true,
+      "container_and_synthetic_certificate_removed": true,
+      "source_report": "https://github.com/dhar174/zmachine_if_remix_plugin/blob/fe045b8108490f7f663dc6c5d323aa163c4e71ed/docs/evidence/release-readiness.md#restore-across-the-native-transport-update"
     },
     {
       "id": "issue32-native-transport-package-upgrade",
