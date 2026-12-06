@@ -3457,6 +3457,26 @@
       "status": "partial",
       "evidence": [
         {
+          "evidence_id": "A31-issue32-supervised-linux-backup-rollback",
+          "layer": "native_adapter",
+          "disposition": "partial",
+          "tested_revision": "39c53a849555485ee1270f925377f8a9722b1fac",
+          "fixture_sha256": "96c80b804d4400ed1cf4f9e383727c4d7a0f2925e1eac4e6bbe15bd455190c2b",
+          "policy_sha256": null,
+          "runtime_revision": "6ac63e6b61144d4353a168df16c4ad5c22526f88",
+          "adapter_revision": "e6ccc32a15cd79307891a906fb38de477d2ce6c3450bfbbde09ba73a50ccd05c",
+          "model": null,
+          "skill_release": null,
+          "artifact_revision": null,
+          "artifact": "docs/evidence/acceptance-report.md#component-and-earlier-host-intake",
+          "source_artifact": "https://github.com/dhar174/zmachine_if_remix_plugin/blob/36dc8804f1e0695cf20487459185de19a060584a/docs/evidence/release-readiness.md#restore-and-roll-back-a-backup-on-the-same-linux-runtime",
+          "source_artifact_revision": "36dc8804f1e0695cf20487459185de19a060584a",
+          "procedure": "Open a copy of the earlier direct-profile backup in the supervised service, restore its character-prompt save, continue the same input, and compare against the earlier build and an independent rollback copy.",
+          "execution_ids": ["issue32-supervised-linux-backup-rollback"],
+          "result": "The fresh generation retained the saved clocks, policy, world, native checkpoint, and recorded prior adapter. Character continuation matched both controls, six supervisor jobs had confirmed cleanup, SQLite integrity passed, and the original backup digest remained unchanged.",
+          "limitations": ["The upgrade and rollback cover the named archives at one Linux runtime and one seeded character prompt under synthetic browser authority. This execution does not qualify the final candidate or an actual ChatGPT client."]
+        },
+        {
           "evidence_id": "A31-issue32-native-transport-package-upgrade",
           "layer": "native_adapter",
           "disposition": "partial",
@@ -5100,8 +5120,8 @@
           "skill_release": null,
           "artifact_revision": null,
           "artifact": "docs/evidence/acceptance-report.md#component-and-earlier-host-intake",
-          "source_artifact": "https://github.com/dhar174/zmachine_if_remix_plugin/blob/088b0eada310b596300bee67b5ac5f460a3c8057/docs/evidence/release-readiness.md#packaged-supervised-http-rehearsal",
-          "source_artifact_revision": "088b0eada310b596300bee67b5ac5f460a3c8057",
+          "source_artifact": "https://github.com/dhar174/zmachine_if_remix_plugin/blob/36dc8804f1e0695cf20487459185de19a060584a/docs/evidence/release-readiness.md#packaged-supervised-http-rehearsal",
+          "source_artifact_revision": "36dc8804f1e0695cf20487459185de19a060584a",
           "procedure": "Install the verified service archive offline in the matched local Linux coordinator. Select docker-linux-v1 and run the compiled HTTP rehearsal with synthetic OAuth and independent browser approval.",
           "execution_ids": [
             "issue32-supervised-packaged-http"
@@ -5125,13 +5145,13 @@
           "skill_release": null,
           "artifact_revision": null,
           "artifact": "docs/evidence/acceptance-report.md#component-and-earlier-host-intake",
-          "source_artifact": "https://github.com/dhar174/zmachine_if_remix_plugin/blob/088b0eada310b596300bee67b5ac5f460a3c8057/docs/evidence/release-readiness.md#rehearsal-after-the-admission-fix",
-          "source_artifact_revision": "088b0eada310b596300bee67b5ac5f460a3c8057",
+          "source_artifact": "https://github.com/dhar174/zmachine_if_remix_plugin/blob/36dc8804f1e0695cf20487459185de19a060584a/docs/evidence/release-readiness.md#rehearsal-after-the-admission-fix",
+          "source_artifact_revision": "36dc8804f1e0695cf20487459185de19a060584a",
           "procedure": "Rebuild the exact admitted-fix service archive, then run the compiled supervised HTTP scenario in the matching local Linux coordinator and worker images.",
           "execution_ids": [
             "issue32-supervised-packaged-http-after-admission-fix"
           ],
-          "result": "The corrected runtime passed the synthetic packaged browser approval, relocation, line and character restore, character continuation, and stale-head denial. All 19 journaled worker launches had confirmed cleanup.",
+          "result": "The corrected runtime passed the synthetic packaged browser approval, relocation, line and character restore, character continuation, and stale-head denial. All 19 journaled worker launches had confirmed cleanup, and no additional labeled worker remained.",
           "limitations": [
             "The #101 admission fault was exercised in a separate focused test. This execution is a local synthetic packaged service rehearsal.",
             "Release-candidate disposition and actual ChatGPT clients remain separate."
@@ -6412,7 +6432,7 @@
       "id": "issue32-supervised-packaged-http",
       "disposition": "partial",
       "tested_revision": "2376837c89d5682010bed6f10d287e86af4b7e8c",
-      "artifact_revision": "088b0eada310b596300bee67b5ac5f460a3c8057",
+      "artifact_revision": "36dc8804f1e0695cf20487459185de19a060584a",
       "fixture_sha256": "96c80b804d4400ed1cf4f9e383727c4d7a0f2925e1eac4e6bbe15bd455190c2b",
       "policy_sha256": null,
       "runtime_revision": "6ac63e6b61144d4353a168df16c4ad5c22526f88",
@@ -6447,15 +6467,16 @@
         "coordinator_oom_kill_delta": 0,
         "elapsed_ms": 23874,
         "listeners_and_test_artifacts_removed": true,
-        "additional_worker_containers_left": 0
+        "worker_inventory_filter": "org.zirp.role=native-worker-v1",
+        "additional_labeled_worker_containers_left": 0
       },
-      "source_report": "https://github.com/dhar174/zmachine_if_remix_plugin/blob/088b0eada310b596300bee67b5ac5f460a3c8057/docs/evidence/release-readiness.md#packaged-supervised-http-rehearsal"
+      "source_report": "https://github.com/dhar174/zmachine_if_remix_plugin/blob/36dc8804f1e0695cf20487459185de19a060584a/docs/evidence/release-readiness.md#packaged-supervised-http-rehearsal"
     },
     {
       "id": "issue32-supervised-packaged-http-after-admission-fix",
       "disposition": "partial",
       "tested_revision": "39c53a849555485ee1270f925377f8a9722b1fac",
-      "artifact_revision": "088b0eada310b596300bee67b5ac5f460a3c8057",
+      "artifact_revision": "36dc8804f1e0695cf20487459185de19a060584a",
       "fixture_sha256": "96c80b804d4400ed1cf4f9e383727c4d7a0f2925e1eac4e6bbe15bd455190c2b",
       "policy_sha256": null,
       "runtime_revision": "6ac63e6b61144d4353a168df16c4ad5c22526f88",
@@ -6488,9 +6509,10 @@
         "coordinator_oom_kill_delta": 0,
         "elapsed_ms": 29526,
         "listeners_and_test_artifacts_removed": true,
-        "additional_worker_containers_left": 0
+        "worker_inventory_filter": "org.zirp.role=native-worker-v1",
+        "additional_labeled_worker_containers_left": 0
       },
-      "source_report": "https://github.com/dhar174/zmachine_if_remix_plugin/blob/088b0eada310b596300bee67b5ac5f460a3c8057/docs/evidence/release-readiness.md#rehearsal-after-the-admission-fix"
+      "source_report": "https://github.com/dhar174/zmachine_if_remix_plugin/blob/36dc8804f1e0695cf20487459185de19a060584a/docs/evidence/release-readiness.md#rehearsal-after-the-admission-fix"
     },
     {
       "id": "issue32-preview-node26",
@@ -6584,6 +6606,49 @@
       "untouched_backup_digest_preserved": true,
       "sqlite_integrity_checks_passed": true,
       "source_report": "https://github.com/dhar174/zmachine_if_remix_plugin/blob/c911d9b5f35a461e7ccc8a4c3090b4da4ff55e2c/docs/evidence/release-readiness.md#restore-an-earlier-packaged-backup"
+    },
+    {
+      "id": "issue32-supervised-linux-backup-rollback",
+      "disposition": "passed",
+      "tested_revision": "39c53a849555485ee1270f925377f8a9722b1fac",
+      "source_tree": "5afad8a05d818254caa0e5d62b87cc1be910d69f",
+      "artifact_revision": "36dc8804f1e0695cf20487459185de19a060584a",
+      "observed_on": "2026-12-06",
+      "fixture_sha256": "96c80b804d4400ed1cf4f9e383727c4d7a0f2925e1eac4e6bbe15bd455190c2b",
+      "policy_sha256": null,
+      "runtime_revision": "6ac63e6b61144d4353a168df16c4ad5c22526f88",
+      "runtime_build": "d225d898a0c93b7efc020549d16bda391561632c3cc5b06dc62119d498863454",
+      "adapter_revision": "e6ccc32a15cd79307891a906fb38de477d2ce6c3450bfbbde09ba73a50ccd05c",
+      "prior_adapter_revision": "3eecd3dd599d876968539a139def6fa6ff2e4e132fbdc564671ff0a75f3f4a5c",
+      "model": null,
+      "skill_release": null,
+      "service_archive_sha256": "74e3519ba1bf32b0199a8b70ebde86becf83be87448dad475c8048e8a9836d2e",
+      "prior_service_revision": "2fbb22811945c9cf87430bb0fb2b0209fce49e7f",
+      "prior_service_archive_sha256": "4025389e701e4022230ca757dd2aa9bf7a5c12700f403106f1d09fbe1e5997b0",
+      "outer_driver_sha256": "4129e7453b0d6fa9c3ba04dbff0c48b2b3c3dcd7885e4579479f401e6dcc5aeb",
+      "inner_driver_sha256": "4ca80ca0833c349ac1c31d4518c8773692e6e867546613bde3ed3ea191eeedc7",
+      "environment": {
+        "platform": "linux",
+        "arch": "amd64",
+        "node": "24.23.0",
+        "npm": "11.12.1",
+        "docker_engine": "29.8.0",
+        "coordinator_image": "sha256:08dd9bc75569c95d8089b3e75778bfcf88cd7663b40a0b2915137a6ec09b6854",
+        "worker_image": "sha256:1733165ba5cd28cbeef032752d348bfb52d69a1eb177c26d2d7ec737b7d00ef9"
+      },
+      "prior_checkpoint_reopened": true,
+      "prior_combined_save_restored_in_composition": true,
+      "fresh_generation": true,
+      "restored_clock_policy_world_and_native_checkpoint_matched": true,
+      "character_output_and_snapshot_matched": true,
+      "rollback_on_backup_matched": true,
+      "untouched_backup_digest_preserved": true,
+      "sqlite_integrity_checks_passed": true,
+      "confirmed_worker_cleanups": 6,
+      "worker_inventory_filter": "org.zirp.role=native-worker-v1",
+      "additional_labeled_worker_containers_left": 0,
+      "ephemeral_certificate_and_container_removed": true,
+      "source_report": "https://github.com/dhar174/zmachine_if_remix_plugin/blob/36dc8804f1e0695cf20487459185de19a060584a/docs/evidence/release-readiness.md#restore-and-roll-back-a-backup-on-the-same-linux-runtime"
     },
     {
       "id": "issue32-confined-linux-clean-restore",
