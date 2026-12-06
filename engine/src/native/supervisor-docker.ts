@@ -200,6 +200,7 @@ export class DockerWorkerSupervisor {
     let outcome: WorkerOutcome = { kind: "unavailable" };
     try {
       if (signal.aborted) return interrupted();
+      if (this.broken) return { kind: "unavailable" };
       const create = await docker(["create", "--pull", "never", "-i", "--network", "none", "--ipc", "none", "--cgroupns", "private",
         "--cpus", "1", "--memory", "192m", "--memory-swap", "192m", "--pids-limit", "64", "--read-only", "--user", "1000:1000",
         "--cap-drop", "ALL", "--security-opt", "no-new-privileges", "--ulimit", "cpu=2:2", "--ulimit", "core=0:0", "--log-driver", "none",
@@ -208,15 +209,15 @@ export class DockerWorkerSupervisor {
         "-i", "/usr/local/bin/node", "/fixture/engine/dist/native/supervisor-reporter.js"], undefined, signal, 1024);
       const id = create.output.toString("utf8").trim();
       if (signal.aborted) outcome = interrupted();
-      else if (create.code === 0 && !create.interrupted && !create.errors.length && this.journal.attach(lease, id)) {
+      else if (!this.broken && create.code === 0 && !create.interrupted && !create.errors.length && this.journal.attach(lease, id)) {
         const info = await docker(["inspect", id], undefined, signal, 131_072);
         const values = info.code === 0 && !info.interrupted && !info.errors.length ? JSON.parse(info.output.toString("utf8")) as unknown : null;
         const item = this.journal.get(lease);
-        if (item && Array.isArray(values) && values.length === 1 && confinedContainer(values[0], item)) {
+        if (!this.broken && item && Array.isArray(values) && values.length === 1 && confinedContainer(values[0], item)) {
           const request = Buffer.from(JSON.stringify({ version: 1, lease, digest, claim_digest: claimDigest, payload: payload.toString("base64") }));
           const run = await docker(["start", "--attach", "--interactive", id], request, signal);
           if (signal.aborted) outcome = interrupted();
-          else if (run.code === 0 && !run.interrupted && !run.errors.length) {
+          else if (!this.broken && run.code === 0 && !run.interrupted && !run.errors.length) {
             const frame = new LaunchBinding(lease, digest, claimDigest, process.versions.v8).consume(run.output);
             if (frame?.outcome.kind === "timeout") outcome = { kind: "timeout" };
             else if (frame?.outcome.kind === "exit" && frame.outcome.oomKills > 0) outcome = { kind: "resource_oom" };
@@ -239,6 +240,6 @@ export class DockerWorkerSupervisor {
         if (!this.journal.finish(lease)) throw new Error("Worker cleanup not recorded.");
       } catch { this.broken = true; outcome = { kind: "unavailable" }; }
     }
-    return signal.aborted ? interrupted() : outcome;
+    return signal.aborted ? interrupted() : this.broken ? { kind: "unavailable" } : outcome;
   }
 }

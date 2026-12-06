@@ -80,13 +80,29 @@ const temporary = mkdtempSync(join(cache, "zirp-101-smoke-"));
 assert.ok(realpathSync(cache).startsWith(realpathSync(root) + sep));
 assert.ok(realpathSync(temporary).startsWith(realpathSync(cache) + sep));
 let workerImage, coordinatorImage;
-let workerCreated = false, coordinatorCreated = false;
-const before = new Set(docker("ps", "-a", "--no-trunc", "--filter", "label=org.zirp.role=native-worker-v1", "--format", "{{.ID}}").split("\n").filter(Boolean));
+let before = new Set();
+let receipt;
+let failure;
+const cleanupNamed = (name, label, expectedImage) => {
+  const ids = docker("ps", "-a", "--no-trunc", "--filter", "name=^/" + name + "$", "--format", "{{.ID}}").split("\n").filter(Boolean);
+  assert.ok(ids.length <= 1);
+  for (const id of ids) {
+    assert.match(id, /^[a-f0-9]{64}$/u);
+    const inspected = JSON.parse(docker("inspect", id));
+    assert.equal(inspected.length, 1);
+    assert.equal(inspected[0].Id, id);
+    assert.equal(inspected[0].Name, "/" + name);
+    assert.equal(inspected[0].Config.Labels["org.zirp.issue101"], label);
+    if (expectedImage) assert.equal(inspected[0].Image, expectedImage);
+    assert.equal(docker("rm", "--force", id), id);
+  }
+  assert.equal(docker("ps", "-a", "--no-trunc", "--filter", "name=^/" + name + "$", "--format", "{{.ID}}"), "");
+};
 try {
+  before = new Set(docker("ps", "-a", "--no-trunc", "--filter", "label=org.zirp.role=native-worker-v1", "--format", "{{.ID}}").split("\n").filter(Boolean));
   docker("create", "--pull", "never", "--network", "none", "--name", workerStage, "--label", "org.zirp.issue101=worker-stage",
     "--entrypoint", "/bin/mkdir", base, "-p", "/fixture/engine/node_modules", "/fixture/experiments/vm-checkpoint",
     "/fixture/experiments/vm-io/adapters", "/fixture/experiments/vm-io/vendor/ifvms", "/fixture/tests/fixtures/zmachine");
-  workerCreated = true;
   docker("start", "--attach", workerStage);
   for (const [source, destination] of [
     ["engine/dist", "/fixture/engine/"], ["engine/package.json", "/fixture/engine/"], ["engine/node_modules/zod", "/fixture/engine/node_modules/"],
@@ -98,7 +114,7 @@ try {
   ]) docker("cp", source, workerStage + ":" + destination);
   workerImage = docker("commit", "--change", "LABEL org.zirp.issue101=worker-smoke", workerStage);
   assert.match(workerImage, /^sha256:[a-f0-9]{64}$/u);
-  docker("rm", workerStage); workerCreated = false;
+  docker("rm", workerStage);
 
   const pin = JSON.stringify({ version: 1, image: workerImage, adapter_build: adapter });
   const pinPath = join(temporary, "native-worker-image.json");
@@ -106,34 +122,71 @@ try {
   assert.equal(readFileSync(pinPath, "utf8"), pin);
   const validation = join(temporary, "validation");
   mkdirSync(validation);
-  const script = join(root, "validation/issue-101-supervised-service-smoke.mjs");
-  const copied = join(validation, "issue-101-supervised-service-smoke.mjs");
-  copyFileSync(script, copied);
-  assert.equal(sha(readFileSync(copied)), sha(readFileSync(script)));
+  for (const name of ["issue-101-supervised-service-smoke.mjs", "issue-101-supervised-cancel-smoke.mjs", "issue-101-supervised-kill-smoke.mjs",
+    "issue-101-supervisor-capacity-smoke.mjs"]) {
+    const script = join(root, "validation", name);
+    const copied = join(validation, name);
+    copyFileSync(script, copied);
+    assert.equal(sha(readFileSync(copied)), sha(readFileSync(script)));
+  }
   docker("create", "--pull", "never", "--network", "none", "--name", coordinatorStage,
     "--label", "org.zirp.issue101=coordinator-stage", "--entrypoint", "/bin/chmod", workerImage, "+x", "/usr/bin/docker");
-  coordinatorCreated = true;
   docker("cp", dockerBinary, coordinatorStage + ":/usr/bin/docker");
   docker("cp", pinPath, coordinatorStage + ":/fixture/engine/native-worker-image.json");
   docker("cp", validation, coordinatorStage + ":/fixture/");
   docker("start", "--attach", coordinatorStage);
   coordinatorImage = docker("commit", "--change", "LABEL org.zirp.issue101=coordinator-smoke", coordinatorStage);
   assert.match(coordinatorImage, /^sha256:[a-f0-9]{64}$/u);
-  docker("rm", coordinatorStage); coordinatorCreated = false;
-  const result = JSON.parse(docker("run", "--rm", "--pull", "never", "--name", runName, "--label", "org.zirp.issue101=service-smoke",
-    "--network", "none", "--pid", "host", "--cpus", "1", "--memory", "192m", "--memory-swap", "192m", "--pids-limit", "128",
-    "--read-only", "--cap-drop", "ALL", "--security-opt", "no-new-privileges", "--tmpfs", "/tmp:rw,nosuid,nodev,noexec,size=64m",
-    "--mount", "type=bind,source=/var/run/docker.sock,target=/var/run/docker.sock", "--entrypoint", "/usr/local/bin/node", coordinatorImage,
-    "--disable-warning=ExperimentalWarning", "/fixture/validation/issue-101-supervised-service-smoke.mjs"));
+  docker("rm", coordinatorStage);
+  const run = (suffix, script) => JSON.parse(docker("run", "--rm", "--pull", "never", "--name", runName + suffix,
+    "--label", "org.zirp.issue101=service-smoke", "--network", "none", "--pid", "host", "--cpus", "1", "--memory", "192m",
+    "--memory-swap", "192m", "--pids-limit", "128", "--read-only", "--cap-drop", "ALL", "--security-opt", "no-new-privileges",
+    "--tmpfs", "/tmp:rw,nosuid,nodev,noexec,size=64m", "--mount", "type=bind,source=/var/run/docker.sock,target=/var/run/docker.sock",
+    "--entrypoint", "/usr/local/bin/node", coordinatorImage, "--disable-warning=ExperimentalWarning", "/fixture/validation/" + script));
+  const result = run("-normal", "issue-101-supervised-service-smoke.mjs");
+  const cancellation = run("-cancel", "issue-101-supervised-cancel-smoke.mjs");
+  const workerKill = run("-kill", "issue-101-supervised-kill-smoke.mjs");
+  const admission = run("-capacity", "issue-101-supervisor-capacity-smoke.mjs");
   const after = docker("ps", "-a", "--no-trunc", "--filter", "label=org.zirp.role=native-worker-v1", "--format", "{{.ID}}").split("\n").filter(Boolean);
   assert.deepEqual(after.filter((id) => !before.has(id)), [], "A test worker remained after the rehearsal.");
   assert.equal(git("status", "--porcelain", "--untracked-files=normal"), "", "Rehearsal source changed during the run.");
-  process.stdout.write(JSON.stringify({ source_revision: revision, source_tree: tree, base_image: base, worker_image: workerImage,
+  receipt = { source_revision: revision, source_tree: tree, base_image: base, worker_image: workerImage,
     coordinator_image: coordinatorImage, adapter_build: adapter, compiled_tree_sha256: compiledDigest, zod_tree_sha256: dependencyDigest,
-    docker_cli_sha256: dockerDigest, smoke: result, worker_cleanup: "verified" }) + "\n");
+    docker_cli_sha256: dockerDigest, smoke: result, cancellation, worker_kill: workerKill, admission, worker_cleanup: "verified" };
+} catch (error) {
+  failure = error;
 } finally {
-  if (coordinatorCreated) docker("rm", coordinatorStage);
-  if (workerCreated) docker("rm", workerStage);
-  assert.ok(realpathSync(temporary).startsWith(realpathSync(cache) + sep));
-  rmSync(temporary, { recursive: true });
+  const cleanupErrors = [];
+  for (const [name, label, expectedImage] of [
+    [workerStage, "worker-stage", base], [coordinatorStage, "coordinator-stage", workerImage],
+    ...["-normal", "-cancel", "-kill", "-capacity"].map((suffix) => [runName + suffix, "service-smoke", coordinatorImage]),
+  ]) {
+    try { cleanupNamed(name, label, expectedImage); } catch (error) { cleanupErrors.push(error); }
+  }
+  if (workerImage) {
+    try {
+      const ids = docker("ps", "-a", "--no-trunc", "--filter", "label=org.zirp.role=native-worker-v1",
+        "--filter", "ancestor=" + workerImage, "--format", "{{.ID}}").split("\n").filter((id) => id && !before.has(id));
+      for (const id of ids) {
+        assert.match(id, /^[a-f0-9]{64}$/u);
+        const values = JSON.parse(docker("inspect", id));
+        assert.equal(values.length, 1);
+        const found = values[0];
+        const lease = found.Config.Labels["org.zirp.lease"];
+        assert.match(lease, /^[a-f0-9]{32}$/u);
+        assert.equal(found.Name, "/zirp-native-" + lease);
+        assert.equal(found.Image, workerImage);
+        assert.equal(found.Config.Labels["org.zirp.role"], "native-worker-v1");
+        assert.equal(docker("rm", "--force", id), id);
+      }
+      if (ids.length) cleanupErrors.push(new Error("The rehearsal left worker containers that required forced cleanup."));
+    } catch (error) { cleanupErrors.push(error); }
+  }
+  try {
+    assert.ok(realpathSync(temporary).startsWith(realpathSync(cache) + sep));
+    rmSync(temporary, { recursive: true });
+  } catch (error) { cleanupErrors.push(error); }
+  if (cleanupErrors.length) failure = new AggregateError([...(failure ? [failure] : []), ...cleanupErrors], "Rehearsal or cleanup failed.");
 }
+if (failure) throw failure;
+process.stdout.write(JSON.stringify(receipt) + "\n");

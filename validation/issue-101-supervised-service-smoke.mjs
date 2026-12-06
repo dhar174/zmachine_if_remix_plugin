@@ -52,13 +52,13 @@ assert.deepEqual(replay, committed);
 assert.equal(count(), launchesBeforeReplay);
 service.close();
 
-const restoreStart = performance.now();
+const recreationStart = performance.now();
 take(await createNativeFixtureExecutor().recreateNative(initial, AbortSignal.timeout(5_000)));
-const restoreMs = performance.now() - restoreStart;
-assert.ok(restoreMs < 5_000);
+const recreationMs = performance.now() - recreationStart;
+assert.ok(recreationMs < 5_000);
 process.stdout.write(JSON.stringify({ node: process.versions.node, v8: process.versions.v8,
   preflight_ms: Math.round(preflightMs), bootstrap_ms: Math.round(openMs),
   bootstrap_headroom_ms: Math.floor(5_000 - openMs), commit_ms: Math.round(commitMs),
-  commit_headroom_ms: Math.floor(5_000 - commitMs), restore_ms: Math.round(restoreMs),
+  commit_headroom_ms: Math.floor(5_000 - commitMs), native_recreation_ms: Math.round(recreationMs),
   receipt_replayed: true, adapter_build: initial.checkpoint.adapter_build,
   story_sha256: initial.checkpoint.story_sha256 }) + "\n");
