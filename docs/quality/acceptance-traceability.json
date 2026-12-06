@@ -2357,7 +2357,7 @@
           "artifact": "docs/evidence/acceptance-report.md#native-diagnostic-overflow-and-durable-retry",
           "source_artifact": "https://github.com/dhar174/zmachine_if_remix_plugin/blob/93a4492edb89ec13740734f31b68d717043792bf/docs/security/threat-model.md#native-worker-filesystem-permission-control",
           "source_artifact_revision": "93a4492edb89ec13740734f31b68d717043792bf",
-          "procedure": "After the worker aborts on excess diagnostics, reopen the SQLite database and retry the identical candidate. Reopen again and replay its receipt.",
+          "procedure": "After the substitute child exceeds the diagnostic cap during a native turn, reopen the SQLite database and retry the identical candidate. Reopen again and replay its receipt.",
           "execution_ids": ["issue30-diagnostic-publication-retry"],
           "result": "The retry published one checkpoint and receipt, moved the brass key to the player, and advanced the native clock by one. The next reopen returned the identical receipt and left the inspected rows and event count unchanged.",
           "limitations": ["One sequential retry and replay under local test conditions."]
@@ -2839,9 +2839,9 @@
           "artifact": "docs/evidence/acceptance-report.md#native-diagnostic-overflow-and-durable-retry",
           "source_artifact": "https://github.com/dhar174/zmachine_if_remix_plugin/blob/93a4492edb89ec13740734f31b68d717043792bf/docs/security/threat-model.md#native-worker-filesystem-permission-control",
           "source_artifact_revision": "93a4492edb89ec13740734f31b68d717043792bf",
-          "procedure": "Reopen the SQLite store after a native worker diagnostic abort before publication and inspect the persisted rows and claim.",
+          "procedure": "Reopen SQLite after the substitute child exceeds the diagnostic cap before native turn publication. Inspect the persisted rows and claim.",
           "execution_ids": ["issue30-diagnostic-publication-retry"],
-          "result": "The inspected head, checkpoint and request rows, and event count matched their pre-attempt values after reopening. The claim was cleared and the original candidate could commit once on retry.",
+          "result": "The inspected head, checkpoint and request rows, and event count matched their pre-attempt values after reopening. The request had no active claim and the original candidate committed once on retry.",
           "limitations": ["Injected worker abort before publication in a local test. Coordinator process death and production supervisor recovery are separate cases."]
         },
         {
