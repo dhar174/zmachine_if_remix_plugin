@@ -6,7 +6,9 @@ import tarfile
 import tempfile
 import unittest
 import zipfile
+from contextlib import contextmanager
 from pathlib import Path
+from unittest.mock import patch
 
 
 SCRIPT = Path(__file__).with_name("build-private-chatgpt-plugin.py").resolve()
@@ -74,9 +76,37 @@ class PrivateChatGPTPluginTest(unittest.TestCase):
     def test_checkout_output_is_rejected_before_creating_the_zip(self):
         with tempfile.TemporaryDirectory(dir=CHECKOUT) as directory:
             output = Path(directory) / "candidate.zip"
-            with self.assertRaisesRegex(ValueError, "outside the checkout"):
+            with self.assertRaisesRegex(ValueError, "outside Git checkouts and worktrees"):
                 BUILDER["write_verified_zip"](output, b"unused", {})
             self.assertEqual(list(output.parent.iterdir()), [])
+
+    def test_linked_worktree_and_its_child_output_are_rejected(self):
+        with tempfile.TemporaryDirectory() as directory:
+            worktree = Path(directory)
+            (worktree / ".git").write_text("gitdir: /synthetic/worktrees/second", encoding="utf-8")
+            output = worktree / "child" / "candidate.zip"
+            output.parent.mkdir()
+            with self.assertRaisesRegex(ValueError, "outside Git checkouts and worktrees"):
+                BUILDER["write_verified_zip"](output, b"unused", {})
+            self.assertEqual(list(output.parent.iterdir()), [])
+
+    def test_post_publish_cleanup_error_reports_verified_output(self):
+        files = {"skills/fixture/SKILL.md": b"synthetic skill"}
+        payload = BUILDER["build_zip"](files)
+        temporary_directory = tempfile.TemporaryDirectory
+
+        @contextmanager
+        def failing_cleanup(*args, **kwargs):
+            with temporary_directory(*args, **kwargs) as directory:
+                yield directory
+            raise PermissionError("injected staging cleanup failure")
+
+        with temporary_directory() as directory:
+            output = Path(directory) / "candidate.zip"
+            with patch.object(tempfile, "TemporaryDirectory", failing_cleanup):
+                with self.assertRaises(BUILDER["PublishedZipCleanupError"]):
+                    BUILDER["write_verified_zip"](output, payload, files)
+            self.assertEqual(output.read_bytes(), payload)
 
 
 if __name__ == "__main__":

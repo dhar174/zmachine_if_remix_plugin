@@ -26,6 +26,10 @@ SOURCE_FILES = frozenset({
 })
 
 
+class PublishedZipCleanupError(Exception):
+    """The verified final ZIP exists, but staging cleanup failed."""
+
+
 def sha256(content):
     return hashlib.sha256(content).hexdigest()
 
@@ -132,23 +136,30 @@ def build_zip(files):
 def write_verified_zip(output, payload, files):
     parent = output.parent.resolve()
     checkout = Path(__file__).resolve().parents[1]
-    if parent.is_relative_to(checkout):
-        raise ValueError("Private ChatGPT ZIP must be written outside the checkout.")
+    if parent.is_relative_to(checkout) or any((item / ".git").exists() for item in (parent, *parent.parents)):
+        raise ValueError("Private ChatGPT ZIP must be written outside Git checkouts and worktrees.")
 
-    with tempfile.TemporaryDirectory(prefix=".zirp-private-zip-", dir=parent) as directory:
-        staged = Path(directory) / "candidate.zip"
-        descriptor = os.open(staged, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
-        with os.fdopen(descriptor, "wb") as archive:
-            archive.write(payload)
-        if staged.read_bytes() != payload:
-            raise ValueError("Written ChatGPT archive differs.")
-        with zipfile.ZipFile(staged) as archive:
-            if (archive.namelist() != sorted(files) or archive.testzip() is not None
-                    or any(archive.read(path) != content for path, content in files.items())):
-                raise ValueError("Written ChatGPT archive failed verification.")
+    published = False
+    try:
+        with tempfile.TemporaryDirectory(prefix=".zirp-private-zip-", dir=parent) as directory:
+            staged = Path(directory) / "candidate.zip"
+            descriptor = os.open(staged, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+            with os.fdopen(descriptor, "wb") as archive:
+                archive.write(payload)
+            if staged.read_bytes() != payload:
+                raise ValueError("Written ChatGPT archive differs.")
+            with zipfile.ZipFile(staged) as archive:
+                if (archive.namelist() != sorted(files) or archive.testzip() is not None
+                        or any(archive.read(path) != content for path, content in files.items())):
+                    raise ValueError("Written ChatGPT archive failed verification.")
 
-        # The same-directory link publishes verified bytes without replacing an existing path.
-        os.link(staged, parent / output.name)
+            # The same-directory link publishes verified bytes without replacing an existing path.
+            os.link(staged, parent / output.name)
+            published = True
+    except OSError as error:
+        if published:
+            raise PublishedZipCleanupError from error
+        raise
 
 
 def main():
@@ -172,6 +183,8 @@ def main():
         write_verified_zip(args.output, payload, files)
         print(json.dumps({"source_revision": args.source, "canonical_archive_sha256": args.archive_sha256,
                           "chatgpt_zip_sha256": sha256(payload), "verified_bytes": True}))
+    except PublishedZipCleanupError:
+        parser.exit(2, "The verified private ZIP was published. Temporary cleanup failed. Inspect the restricted output directory.\n")
     except (OSError, ValueError, tarfile.TarError, zipfile.BadZipFile):
         parser.exit(1, "Private ChatGPT package verification failed. Check the expected digest, archive, registration and output path.\n")
 
