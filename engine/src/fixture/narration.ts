@@ -18,7 +18,8 @@ export function groundedReceipt(record: DurableReceipt, transition: { image: Tur
   const view = world && worldView(world);
   const notes = world && view ? receipt.narration_facts.flatMap((text) => worldNoteProof(text, world, receipt.revision, view) ?? []) : [];
   const evidence_id = "receipt:" + canonicalDigest([receipt.session_id, receipt.branch_id, receipt.generation_id, receipt.request_id]);
-  const outcome: Claim = { evidence_id, claim: { kind: "outcome", result: receipt.in_fiction_result } };
+  const outcome: Claim[] = receipt.in_fiction_result === "unresolved" ? [] :
+    [{ evidence_id, claim: { kind: "outcome", result: receipt.in_fiction_result } }];
   const distinct = new Map(notes.map((note) => [canonicalJson(note), note]));
   if (generatedScene && view) {
     const room = view.entities.get(generatedScene.room_id);
@@ -28,7 +29,7 @@ export function groundedReceipt(record: DurableReceipt, transition: { image: Tur
       distinct.set(canonicalJson(created), created);
     }
   }
-  const claims = [outcome, ...distinct.values()].slice(0, maxGroundedClaims);
+  const claims = [...outcome, ...distinct.values()].slice(0, maxGroundedClaims);
   return { claims, notes: notes.map(({ claim }) => canonicalJson(claim)) };
 }
 

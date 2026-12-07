@@ -8,6 +8,8 @@ If you need to retain a v1 or v2 store for use with an earlier checkout, stop it
 
 ## Save and restore
 
+Private beta adventures use the owner’s **Load** action on their version’s adventure page. That action binds the authenticated owner, selected save, exact version and expected head in the same recovery transaction. The flow below applies to the legacy fixtures. See [private Z5 beta setup](issue-106-private-z5-beta.md) for the beta user flow.
+
 1. Activate the fixture and call `get_turn_context`. Send `save_session` with `version: "1.0.0"` and `target` containing the returned head fields and a fresh `request_id`. Keep the `SAVED` result and its opaque `save_id` with the session and branch IDs. The save is a reference to the committed combined checkpoint in this database.
 2. Read the active head when ready to restore. Send `restore_session` with `version`, a fresh `target`, and the chosen `save_id`. Open the returned `control_url` in the independently authenticated browser. Compare the current and saved revisions, input boundary, and clocks before approving.
 3. Repeat the same restore arguments after browser confirmation. On `RESTORED`, read fresh context and confirm the returned generation, revisions, and Play mode. Recent history follows the restored ancestry. Use the original generation and request ID when inspecting a displaced receipt. Old chat may still contain text and spoilers from the displaced state.

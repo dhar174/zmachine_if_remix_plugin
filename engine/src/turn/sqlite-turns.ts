@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
 import { z } from "zod";
-import { canonicalDigest, canonicalJson } from "../contracts.ts";
+import { HeadExpectation, canonicalDigest, canonicalJson } from "../contracts.ts";
 import type { CanonicalValue } from "../contracts.ts";
 import type { AuthorityRecords, AuthorityTables } from "../auth/authority.ts";
 import { DurableReceipt, Stage, TurnImage } from "./contracts.ts";
@@ -43,7 +43,7 @@ export class SQLiteTurns {
       }
       this.atomic(() => {
         const version = this.db.prepare("PRAGMA user_version").get()?.user_version;
-        if (version !== 0 && version !== 1 && version !== 2 && version !== 3 && version !== 4) throw new Error("Unsupported turn database version.");
+        if (version !== 0 && version !== 1 && version !== 2 && version !== 3 && version !== 4 && version !== 5) throw new Error("Unsupported turn database version.");
         this.db.exec("CREATE TABLE IF NOT EXISTS coordinator (id INTEGER PRIMARY KEY CHECK(id=1), token TEXT NOT NULL) STRICT");
         this.db.exec("CREATE TABLE IF NOT EXISTS authority (area TEXT NOT NULL, key TEXT NOT NULL, value TEXT NOT NULL, PRIMARY KEY(area,key)) STRICT");
         this.db.exec("CREATE TABLE IF NOT EXISTS checkpoints (id TEXT PRIMARY KEY, digest TEXT NOT NULL, body TEXT NOT NULL, published INTEGER NOT NULL, claim TEXT) STRICT");
@@ -86,7 +86,11 @@ export class SQLiteTurns {
           "CREATE TABLE IF NOT EXISTS private_stories (branch TEXT PRIMARY KEY, bytes BLOB NOT NULL) STRICT;" +
           "CREATE TABLE IF NOT EXISTS private_imports (id TEXT PRIMARY KEY, branch TEXT NOT NULL, digest TEXT NOT NULL, result TEXT NOT NULL) STRICT;" +
           "CREATE TABLE IF NOT EXISTS private_downloads (id TEXT PRIMARY KEY, branch TEXT NOT NULL, save TEXT NOT NULL, expires INTEGER NOT NULL) STRICT;" +
-          "PRAGMA user_version=4;",
+          "CREATE TABLE IF NOT EXISTS beta_adventures (owner TEXT NOT NULL, session TEXT NOT NULL, original TEXT NOT NULL, " +
+          "modified TEXT NOT NULL, upload_request TEXT NOT NULL, upload_digest TEXT NOT NULL, edit_open INTEGER NOT NULL DEFAULT 0, " +
+          "PRIMARY KEY(owner,session), UNIQUE(owner,upload_request)) STRICT;" +
+          "CREATE TABLE IF NOT EXISTS beta_browser_sessions (id TEXT PRIMARY KEY, owner TEXT NOT NULL, csrf TEXT NOT NULL, until INTEGER NOT NULL) STRICT;" +
+          "PRAGMA user_version=5;",
         );
         this.db.prepare("INSERT INTO coordinator VALUES(1,?) ON CONFLICT(id) DO UPDATE SET token=excluded.token").run(this.token);
         this.db.exec("UPDATE recovery_requests SET approval_id=NULL,intent=NULL,approved=0,claim=NULL WHERE result IS NULL");
@@ -382,8 +386,43 @@ export class SQLiteTurns {
   }
 
   storyFor(scope: Access): Buffer | undefined {
-    const row = this.db.prepare("SELECT bytes FROM private_stories WHERE branch=?").get(branchKey(scope));
+    const beta = this.betaAdventure(scope);
+    const source = beta ? { ...scope, branch_id: beta.original } : scope;
+    const row = this.db.prepare("SELECT bytes FROM private_stories WHERE branch=?").get(branchKey(source));
     return row?.bytes instanceof Uint8Array ? Buffer.from(row.bytes) : undefined;
+  }
+
+  betaAdventure(scope: Access) {
+    const row = this.db.prepare("SELECT original,modified,edit_open FROM beta_adventures WHERE owner=? AND session=? AND (original=? OR modified=?)")
+      .get(scope.owner_id, scope.session_id, scope.branch_id, scope.branch_id);
+    return row && z.strictObject({ original: sessionRef.shape.branch_id, modified: sessionRef.shape.branch_id, edit_open: z.union([z.literal(0), z.literal(1)]) }).parse(row);
+  }
+
+  betaUpload(owner: Access["owner_id"], request: string) {
+    const row = this.db.prepare("SELECT session AS session_id, original AS branch_id, upload_digest FROM beta_adventures WHERE owner=? AND upload_request=?")
+      .get(owner, request);
+    return row && sessionRef.extend({ upload_digest: z.string() }).parse(row);
+  }
+
+  insertBetaAdventure(scope: Access, modified: Access["branch_id"], request: string, digest: string): void {
+    this.db.prepare("INSERT INTO beta_adventures(owner,session,original,modified,upload_request,upload_digest) VALUES(?,?,?,?,?,?)")
+      .run(scope.owner_id, scope.session_id, scope.branch_id, modified, request, digest);
+  }
+
+  betaBrowserSession(id: string) {
+    const row = this.db.prepare("SELECT owner,csrf,until FROM beta_browser_sessions WHERE id=?").get(id);
+    return row && z.strictObject({ owner: HeadExpectation.shape.owner_id, csrf: z.string(), until: z.number() }).parse(row);
+  }
+
+  addBetaBrowserSession(id: string, owner: Access["owner_id"], csrf: string, until: number, now: number): boolean {
+    this.db.prepare("DELETE FROM beta_browser_sessions WHERE until<=?").run(now);
+    return this.db.prepare("INSERT INTO beta_browser_sessions SELECT ?,?,?,? WHERE (SELECT COUNT(*) FROM beta_browser_sessions) < 20")
+      .run(id, owner, csrf, until).changes === 1;
+  }
+
+  openBetaDraft(scope: Access): void {
+    this.db.prepare("UPDATE beta_adventures SET edit_open=1 WHERE owner=? AND session=? AND modified=?")
+      .run(scope.owner_id, scope.session_id, scope.branch_id);
   }
 
   portableHistory(image: TurnImage): PortableEntry[] | undefined {
@@ -467,14 +506,30 @@ export class SQLiteTurns {
       .all(owner).map((row) => sessionRef.parse(row));
   }
 
+  betaSaves(scope: Access) {
+    return this.db.prepare("SELECT body FROM saved_sessions WHERE branch=? ORDER BY rowid DESC LIMIT 50").all(branchKey(scope))
+      .map(({ body }) => savedSession.parse(parseJson(z.string().parse(body))));
+  }
+
   privateSaveIds(scope: Access): string[] {
     return this.db.prepare("SELECT id FROM saved_sessions WHERE branch=? ORDER BY id").all(branchKey(scope))
       .map((row) => z.string().parse(row.id));
   }
 
   deletePrivateSession(scope: Access): boolean {
+    const beta = this.betaAdventure(scope);
+    const original = beta ? { ...scope, branch_id: beta.original } : scope;
+    if (this.db.prepare("DELETE FROM private_stories WHERE branch=?").run(branchKey(original)).changes !== 1) return false;
+    if (beta) {
+      this.cleanPrivateBranch({ ...scope, branch_id: beta.modified });
+      this.db.prepare("DELETE FROM beta_adventures WHERE owner=? AND session=?").run(scope.owner_id, scope.session_id);
+    }
+    this.cleanPrivateBranch(original);
+    return true;
+  }
+
+  private cleanPrivateBranch(scope: Access): void {
     const branch = branchKey(scope);
-    if (this.db.prepare("DELETE FROM private_stories WHERE branch=?").run(branch).changes !== 1) return false;
     const { owner_id, session_id, branch_id } = scope;
     this.db.prepare("DELETE FROM private_downloads WHERE branch=?").run(branch);
     this.db.prepare("DELETE FROM private_imports WHERE branch=?").run(branch);
@@ -502,7 +557,6 @@ export class SQLiteTurns {
       "OR (area IN ('leases','candidates') AND json_extract(value,'$.head.owner_id')=? " +
       "AND json_extract(value,'$.head.session_id')=? AND json_extract(value,'$.head.branch_id')=?)")
       .run(branch, branch, owner_id, session_id, branch_id);
-    return true;
   }
 
   hasCheckpoint(id: string): boolean {
@@ -616,4 +670,6 @@ export type TurnStore = Pick<SQLiteTurns, "transaction" | "close" | "authority" 
   "cancel" | "insertCheckpoint" | "publish" | "collect" | "isAncestor" | "restoreOrigin" | "checkpointHistoryValid" |
   "savedSession" | "savedImage" | "insertSave" | "recoveryRequest" | "restoreKey" | "bindRecovery" | "approveRestore" |
   "claimRestore" | "completeRecovery" | "publishRestore" | "stageStory" | "pendingStory" | "removeUpload" | "retainStory" | "storyFor" |
+  "betaAdventure" | "betaUpload" | "insertBetaAdventure" | "openBetaDraft" | "betaSaves" |
+  "betaBrowserSession" | "addBetaBrowserSession" |
   "portableHistory" | "importSession" | "priorImport" | "issueDownload" | "consumeDownload" | "privateSessions" | "privateSaveIds" | "deletePrivateSession">;

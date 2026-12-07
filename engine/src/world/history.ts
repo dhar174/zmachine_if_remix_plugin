@@ -8,6 +8,7 @@ import { isNativeStory, nativePayload } from "../native/checkpoint.ts";
 import { nativeInventoryPlanningEntities, projectRelocation, relocationDeclaredEffects, relocationEffects } from "../native/relocation.ts";
 import { previewPolicy } from "../policy/policy-resolver.ts";
 import { hasRelocationEvent, NativeRelocationEvent } from "../native/relocation-contract.ts";
+import { isGenericNative } from "../native/generic.ts";
 import { nativeReceiptMatches } from "../native/profiles.ts";
 import { operationTime, proposalOperations } from "../policy/resolver-contracts.ts";
 import type { ResolverProposal } from "../policy/resolver-contracts.ts";
@@ -167,10 +168,14 @@ export function persistedTransitionValid(previous: TurnImage | undefined, image:
   rows: readonly Json[], record: DurableReceipt | null | undefined, durableDigest?: string): boolean {
   const prior = previous?.checkpoint;
   const current = image.checkpoint;
-  if (prior && (isNativeStory(prior.story_sha256) || isNativeStory(current.story_sha256)) &&
+  if (prior && (isNativeStory(prior.story_sha256) || isNativeStory(current.story_sha256) || isGenericNative(prior) || isGenericNative(current)) &&
       (prior.story_sha256 !== current.story_sha256 || prior.runtime_build !== current.runtime_build ||
         prior.adapter_build !== current.adapter_build || prior.checkpoint_format !== current.checkpoint_format)) return false;
   if (!worldTransitionValid(previous, image, rows, record?.receipt.request_id, receiptWorldTurn(record, durableDigest))) return false;
+  if (!record && previous && isGenericNative(current)) {
+    return rows.length === 0 && same(previous.native, image.native) && same(previous.checkpoint.clocks, current.clocks) &&
+      prior?.policy_ref === current.policy_ref && same(previous.checkpoint.native_state, current.native_state);
+  }
   if (!record) return !hasRelocationEvent(rows) && (!image.checkpoint.bridge || previous !== undefined && sameFrozenNative(previous, image) &&
     previous.checkpoint.clocks.overlay === image.checkpoint.clocks.overlay);
   if (!nativeReceiptMatches(previous, image, record, rows)) return false;

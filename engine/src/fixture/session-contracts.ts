@@ -39,6 +39,11 @@ const inventory = z.strictObject({ kind: z.literal("overlay.inventory"), operati
 export const requestAction = z.discriminatedUnion("kind", [
   play, directive, speech, install, generate, inventory, OfferAccept, NativeRelocation, ...BridgeAction.options,
 ]);
+export const adventurePlayAction = z.discriminatedUnion("kind", [
+  play, speech, install.extend({ mode: z.literal("PLAY") }), generate,
+  inventory.extend({ operation: z.enum(["take", "drop"]) }), OfferAccept,
+  ...BridgeAction.options.filter((action) => action.shape.kind.value !== "bridge.author"),
+]);
 export const preparedAction = z.discriminatedUnion("kind", [
   play, directive.extend({ interpretation: ModelInterpretation }), speech, install, generate, inventory, OfferAccept, NativeRelocation, ...BridgeAction.options,
   z.strictObject({ kind: z.literal("mixed") }),
@@ -82,6 +87,8 @@ export const fixtureContext = z.strictObject({
   clocks: z.strictObject({ native: z.int().nonnegative(), overlay: z.int().nonnegative() }).nullable(),
   facts: visibleFacts, rules: publicRules, native: nativeContext.optional(), restored_from: publicHead.optional(),
   retrieval: ContextRetrieval.optional(),
+  adventure: z.strictObject({ version: z.enum(["original", "modified"]), generic: z.boolean() }).optional(),
+  native_latest: z.array(z.string()).max(2).optional(),
 });
 export const compilerView = z.strictObject({
   source_ref: opaque("source"), source_id: z.string(), text: z.string(),

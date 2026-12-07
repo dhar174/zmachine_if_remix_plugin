@@ -30,6 +30,11 @@ export interface FixtureAuth {
   metadata: { resource: string; authorization_servers: string[]; scopes_supported: string[] };
 }
 
+export interface BrowserSessions {
+  get(id: string): (BrowserSession & { until: number }) | undefined;
+  add(id: string, session: BrowserSession & { until: number }, now: number): boolean;
+}
+
 const random = () => randomBytes(32).toString("base64url");
 const ownerOf = (issuer: string, subject: string) => OwnerId.parse("owner:" + canonicalDigest([issuer, subject]));
 function cookie(request: IncomingMessage, name: string) {
@@ -56,7 +61,7 @@ async function responseJson(response: Response): Promise<unknown> {
   }
 }
 
-export function createFixtureAuth(input: unknown, clock = Date.now, fetcher = fetch): FixtureAuth {
+export function createFixtureAuth(input: unknown, clock = Date.now, fetcher = fetch, browserStorage?: BrowserSessions): FixtureAuth {
   const config = authConfig.parse(input);
   const origin = new URL(config.public_origin);
   if (origin.origin !== config.public_origin ||
@@ -75,6 +80,8 @@ export function createFixtureAuth(input: unknown, clock = Date.now, fetcher = fe
   if (config.client_secret_env && !process.env[config.client_secret_env]) throw new Error("Browser client secret is unavailable.");
   const keys = createLocalJWKSet(config.jwks);
   const flows = new Map<string, { nonce: string; verifier: string; until: number }>();
+  const browserKey = (token: string) => canonicalDigest([config.issuer, config.browser_client_id, config.public_origin, token]);
+  const allowedOwners = new Set(config.subjects.map((subject) => ownerOf(config.issuer, subject)));
   const sessions = new Map<string, BrowserSession & { until: number }>();
   let activeExchanges = 0;
   const callback = new URL("/oauth/callback", origin).href;
@@ -113,7 +120,9 @@ export function createFixtureAuth(input: unknown, clock = Date.now, fetcher = fe
     browser(request) {
       clean();
       const handle = cookie(request, "fixture_session");
-      return handle ? sessions.get(handle) : undefined;
+      if (!handle || !/^[A-Za-z0-9_-]{43}$/u.test(handle)) return undefined;
+      const record = browserStorage ? browserStorage.get(browserKey(handle)) : sessions.get(handle);
+      return record && record.until > clock() && allowedOwners.has(record.owner) ? record : undefined;
     },
     login(response) {
       clean();
@@ -154,7 +163,10 @@ export function createFixtureAuth(input: unknown, clock = Date.now, fetcher = fe
         if (until <= now) return reply(response, 401);
         const cookieAge = Math.ceil((until - now) / 1000);
         const handle = random();
-        sessions.set(handle, { owner: ownerOf(config.issuer, claims.sub), csrf: random(), until });
+        const record = { owner: ownerOf(config.issuer, claims.sub), csrf: random(), until };
+        if (browserStorage) {
+          if (!browserStorage.add(browserKey(handle), record, now)) return reply(response, 429);
+        } else sessions.set(handle, record);
         response.writeHead(302, { location: "/session", "set-cookie": [
           "fixture_session=" + handle + "; Max-Age=" + cookieAge + "; " + flags, "fixture_flow=; Max-Age=0; " + flags,
         ] });

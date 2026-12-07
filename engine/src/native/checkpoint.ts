@@ -10,7 +10,7 @@ import type { Json } from "../contracts.ts";
 export const nativeStory = "96c80b804d4400ed1cf4f9e383727c4d7a0f2925e1eac4e6bbe15bd455190c2b";
 export const runtimeRevision = "6ac63e6b61144d4353a168df16c4ad5c22526f88";
 const runtimeBuild = "d225d898a0c93b7efc020549d16bda391561632c3cc5b06dc62119d498863454";
-const codecBuild = "2fd2b4f6ffcd00759e8d73c76c09633f833595f47b3bb2d651e817494d36b736";
+const codecBuild = "2d374c9408da6730b0170e06e51ec9224e14b91d613f76d84e096657f8139eaf";
 const storySize = 88_576;
 export const heidiStory = "3b271bd00c0062a5fe9829094f2b85357fbe26d179a3e852eb4f749aed2fc6e7";
 const heidiSize = 95_744;
@@ -38,14 +38,14 @@ const sha256 = (bytes: Buffer) => createHash("sha256").update(bytes).digest("hex
 
 export type NativeInput = { kind: "line"; text: string } | { kind: "character"; value: string };
 type ProbeInput = { kind: "line"; text: string } | { kind: "char"; key: string };
-type ProbeStep = { status: string; delta: string; errors: unknown[]; unexpectedGlk: unknown[] };
+type ProbeStep = { status: string; delta: string; gridOutput: string; errors: unknown[]; unexpectedGlk: unknown[] };
 type Adapter = { start(): ProbeStep; send(input: ProbeInput): ProbeStep;
   __g1bInternals(): { vm: { xorshift_seed: number; insert_obj(item: number, destination: number): void } } };
 type Codec = {
   captureCheckpoint(adapter: Adapter, identity: typeof expected): Json;
-  restoreCheckpoint(envelope: Json, story: Buffer, identity: typeof expected): Adapter;
+  restoreCheckpoint(envelope: Json, story: Buffer, identity: typeof expected, createAdapter?: (story: Buffer) => Adapter): Adapter;
 };
-const expected = { storySha256: nativeStory, storySize, runtimeRevision };
+const expected = { storySha256: nativeStory, storySize, runtimeRevision, legacyWireIdentity: true };
 const envelopeShape = z.object({
   boundary: z.object({ kind: z.enum(["line", "char", "halted"]) }),
   payload: z.object({
@@ -57,6 +57,8 @@ const envelopeShape = z.object({
 });
 const lineContinuation = z.object({ bufaddr: z.int().nonnegative() });
 export const startupRecord = z.union([
+  z.strictObject({ generic: z.literal(true), command: z.null(), output: z.array(z.string()).min(1).max(2),
+    time_cost: z.literal(0), startup_counter: z.null() }),
   z.strictObject({ command: z.literal("SEED 42"), output: z.array(z.string()).length(2),
     time_cost: z.int().nonnegative(), startup_counter: z.literal(7) }),
   z.strictObject({ command: z.null(), output: z.array(z.string()).length(1),
@@ -74,7 +76,7 @@ function buildIdentity() {
   if (probe.runtimeRevision !== runtimeRevision || probe.runtimeBuildSha256 !== runtimeBuild ||
       probe.adapterBuildSha256 !== codecBuild) throw new Error("The pinned interpreter or checkpoint codec differs.");
   const ext = extname(fileURLToPath(import.meta.url));
-  const modules = ["checkpoint", "worker", "executor", "fixture-rules", "heidi-rules", "profiles", "relocation", "relocation-contract"].map((name) =>
+  const modules = ["checkpoint", "worker", "executor", "fixture-rules", "heidi-rules", "profiles", "relocation", "relocation-contract", "generic"].map((name) =>
     sha256(readFileSync(new URL(name + ext, import.meta.url))));
   return {
     story_sha256: nativeStory, runtime_build: runtimeBuild,
@@ -111,12 +113,17 @@ export function nativeIdentity(story = nativeStory) {
   return { ...(localIdentity ??= buildIdentity()), story_sha256: story };
 }
 
+export const priorPrivateBetaAdapter = extname(fileURLToPath(import.meta.url)) === ".ts"
+  ? "083eec5f31c9bad2e6c4c40cea9f378698300079413e30c30719a046b6bbdeb4"
+  : "e6ccc32a15cd79307891a906fb38de477d2ce6c3450bfbbde09ba73a50ccd05c";
+
 export function matchesCurrentNativeAdapter(adapter: string) {
-  return adapter === nativeIdentity().adapter_build || adapter === priorWorkerTransportAdapter || adapter === priorSupervisorAdapter;
+  return adapter === nativeIdentity().adapter_build || adapter === priorWorkerTransportAdapter || adapter === priorSupervisorAdapter || adapter === priorPrivateBetaAdapter;
 }
 
-const identityFor = (story: string) => story === nativeStory ? expected : {
-  storySha256: heidiStory, storySize: heidiSize, runtimeRevision,
+const identityFor = (story: string, length?: number) => length !== undefined
+  ? { storySha256: story, storySize: length, runtimeRevision, legacyWireIdentity: true } : story === nativeStory ? expected : {
+  storySha256: heidiStory, storySize: heidiSize, runtimeRevision, legacyWireIdentity: true,
 };
 
 function codec(): Codec {
@@ -131,12 +138,12 @@ export function storyBytes() {
   return story;
 }
 
-export function capture(adapter: Adapter, story = nativeStory) {
-  return codec().captureCheckpoint(adapter, identityFor(story));
+export function capture(adapter: Adapter, story = nativeStory, length?: number) {
+  return codec().captureCheckpoint(adapter, identityFor(story, length));
 }
 
-export function restore(envelope: Json, story: Buffer) {
-  return codec().restoreCheckpoint(envelope, story, identityFor(sha256(story)));
+export function restore(envelope: Json, story: Buffer, createAdapter?: (story: Buffer) => Adapter) {
+  return codec().restoreCheckpoint(envelope, story, identityFor(sha256(story), createAdapter ? story.length : undefined), createAdapter);
 }
 
 export function openStory(story: Buffer) {
@@ -146,11 +153,11 @@ export function openStory(story: Buffer) {
   return createIfvmsAdapter(Buffer.from(story));
 }
 
-export function validateCheckpoint(envelope: Json, story = nativeStory) {
+export function validateCheckpoint(envelope: Json, story = nativeStory, length?: number) {
   const { validateEnvelope } = require("./experiments/vm-checkpoint/lib/checkpoint-format.js") as {
     validateEnvelope: (value: Json, identity: typeof expected) => void;
   };
-  validateEnvelope(envelope, identityFor(story));
+  validateEnvelope(envelope, identityFor(story, length));
 }
 
 export function fingerprint(adapter: Adapter) {

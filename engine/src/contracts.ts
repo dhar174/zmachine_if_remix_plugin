@@ -59,7 +59,7 @@ export const TurnReceipt = z.union([
     ...receiptFields, status: z.literal("COMMITTED"), revision: Revision,
     pre_checkpoint: identifier, post_checkpoint: identifier, native_output: z.array(text),
     event_ids: z.array(identifier), narration_facts: z.array(text), visibility: z.enum(["owner", "player"]),
-    time_cost: z.int().nonnegative(), policy_revision: Revision, in_fiction_result: z.enum(["success", "failure"]),
+    time_cost: z.int().nonnegative(), policy_revision: Revision, in_fiction_result: z.enum(["success", "failure", "unresolved"]),
   }),
   z.strictObject({
     ...receiptFields, status: nonCommit, message: text, retry: z.enum(["none", "same_request", "refresh"]),

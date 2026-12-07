@@ -45,6 +45,7 @@ async function body(request: IncomingMessage): Promise<unknown> {
 /** Framework-neutral local control endpoints. No tool route is mounted here. */
 type FixtureControl = Pick<TurnService, "fixtureProfile" | "issueFixtureLaunch" | "readFixture" | "recordFixtureSource" |
   "readFixtureSubset" | "selectFixtureSubset" | "recovery" | "privateStories" | "uploadPrivateStory" | "revokePrivateUpload" |
+  "privateZ5Beta" | "uploadBeta" | "betaDetails" | "chooseBetaVersion" | "loadBeta" |
   "listPrivateSessions" | "managePrivateSession" | "deletePrivateSession" | "authorizePrivateDownload" | "exportPrivateSession" | "importPrivateSession">;
 const restoreForm = z.strictObject({ id: restoreId, digest });
 const fixtureMode = target.extend({ command: z.enum(["/play", "/edit"]) });
@@ -78,6 +79,12 @@ export function browserControl(authority: Pick<Authority, "display" | "confirm" 
         response.writeHead(200, { "content-type": "text/html; charset=utf-8", "referrer-policy": "same-origin" });
         response.end(`<!doctype html><html lang="en"><meta charset="utf-8"><title>${title}</title><h1>${title}</h1>${content}</html>`);
       };
+      const adventureUrl = ({ session_id, branch_id }: z.infer<typeof sessionRef>) =>
+        "/private-session?" + new URLSearchParams({ session_id, branch_id }).toString();
+      const redirectAdventure = (scope: z.infer<typeof sessionRef>) => {
+        response.writeHead(303, { location: adventureUrl(scope) });
+        response.end();
+      };
       if (fixture?.privateStories && request.method === "GET" && url.pathname === "/private-sessions") {
         const sessions = fixture.listPrivateSessions(session.owner);
         if (!sessions.ok) return result(sessions);
@@ -90,6 +97,39 @@ export function browserControl(authority: Pick<Authority, "display" | "confirm" 
         const scope = sessionRef.safeParse({ session_id: url.searchParams.get("session_id"), branch_id: url.searchParams.get("branch_id") });
         if (!scope.success) return reply(404, { error: "UNAVAILABLE" });
         const access = { ...scope.data, owner_id: session.owner };
+        const beta = fixture.betaDetails(access);
+        if (beta.ok) {
+          const { modified, modified_playable, edit_open, edit_support, context, saves } = beta.value;
+          const fields = hidden("session_id", scope.data.session_id) + hidden("branch_id", scope.data.branch_id);
+          const choose = (version: string, label: string) => `<form method="post" action="/beta-version">
+            ${csrfField}${fields}${hidden("version", version)}<button>${label}</button></form>`;
+          const current = context?.head;
+          const editingVersion = scope.data.branch_id === modified.branch_id;
+          const opened = !editingVersion ? "Original" : context?.state === "active" ? "Modified" : "Edit draft";
+          const restore = current && context?.state === "active" ? saves.map(({ head, save_id }) => `<li>
+            <form method="post" action="/beta-load">${csrfField}${fields}
+            ${hidden("generation_id", current.generation_id)}${hidden("expected_revision", String(current.expected_revision))}
+            ${hidden("expected_policy_revision", String(current.expected_policy_revision))}
+            ${hidden("request_id", "request:" + randomUUID())}${hidden("save_id", save_id)}
+            <button>Load save at revision ${head.expected_revision}</button></form></li>`).join("") : "";
+          const controls = current && editingVersion && context?.mode === "EDITOR"
+            ? `<p><a href="/fixture-control?session_id=${encodeURIComponent(current.session_id)}&amp;branch_id=${encodeURIComponent(current.branch_id)}&amp;request_id=request:${randomUUID()}">Open existing Editor controls</a></p>` : "";
+          page(opened, choose("original", "Play Original") + choose("edit", edit_open ? "Reopen Edit" : "Edit") +
+            (modified_playable ? choose("modified", "Play Modified") : "") +
+            (editingVersion && context?.mode !== "PLAY" ? `<p>${edit_support === "verified"
+              ? "Verified fixture adapter available. Its starting scene is separate from Original progress."
+              : edit_support === "unsupported" ? "Draft saved. Native editing is unsupported for this story and build."
+                : "Native edit support has not yet been verified."}</p>` : "") + controls +
+            (current ? `<p>To continue in a new chat, use this version’s session and branch.</p>
+              <dl><dt>Session</dt><dd>${escaped(current.session_id)}</dd><dt>Branch</dt><dd>${escaped(current.branch_id)}</dd></dl>` : "") +
+            (context?.restored_from ? `<p>Continued from saved revision ${context.restored_from.expected_revision}.</p>` : "") +
+            (context?.native_latest ? `<details><summary>Latest story output</summary><pre>${escaped(context.native_latest.join("\n"))}</pre></details>` : "") +
+            (restore ? `<h2>Saves for this version</h2><ul>${restore}</ul>` : "") +
+            `<form method="post" action="/private-delete">${csrfField}${fields}
+            <label><input type="checkbox" name="confirmed" value="yes" required> Delete this adventure, both versions, and their saves</label>
+            <button>Delete private adventure</button></form>`);
+          return;
+        }
         const manage = fixture.managePrivateSession(access);
         if (!manage.ok) return result(manage);
         const fields = hidden("session_id", scope.data.session_id) + hidden("branch_id", scope.data.branch_id);
@@ -113,8 +153,10 @@ export function browserControl(authority: Pick<Authority, "display" | "confirm" 
         const path = importing ? "/private-import" : "/private-story";
         const controls = importing
           ? `<label>Unused matching-story handle <input name="story" required></label>${hidden("request", randomUUID())}`
-          : `<label>Use this file to <select name="purpose"><option value="open">Start a new adventure</option>
-            <option value="combined">Import a combined save</option></select></label>`;
+          : `<label>Use this file to <select name="purpose">${fixture.privateZ5Beta
+            ? '<option value="beta-original">Play Original</option><option value="beta-edit">Edit</option>' : ''}
+            <option value="open">${fixture.privateZ5Beta ? "Open a supported diagnostic fixture" : "Start a new adventure"}</option>
+            <option value="combined">Import a combined save</option></select></label>${hidden("request", randomUUID())}`;
         page(importing ? "Import a private combined save" : "Import a private Z5 story", `<p>${importing
           ? "Upload the matching story first and keep its handle unused. Choose the combined save from your device."
           : "Choose a supported Z5 story from your device."}
@@ -134,7 +176,7 @@ export function browserControl(authority: Pick<Authority, "display" | "confirm" 
               try {
                 const extra = ${importing} ? {
                   'X-Story-Handle': form.elements.story.value, 'X-Import-Request': form.elements.request.value,
-                } : { 'X-Upload-Purpose': form.elements.purpose.value };
+                } : { 'X-Upload-Purpose': form.elements.purpose.value, 'X-Import-Request': form.elements.request.value };
                 const response = await fetch('${path}', {
                   method: 'POST',
                   headers: {'Content-Type': 'application/octet-stream', 'X-CSRF-Token': form.elements.csrf.value,
@@ -142,11 +184,14 @@ export function browserControl(authority: Pick<Authority, "display" | "confirm" 
                   body: form.querySelector('input[type=file]').files[0],
                 });
                 const result = await response.json();
-                if (!result.ok) status.textContent = 'Upload rejected.';
+                if (!result.ok) status.textContent = result.error?.message || 'Upload rejected.';
                 else if (${importing}) {
                   status.textContent = 'Imported into Play. Share these session identifiers with ChatGPT: ' +
                     result.value.head.session_id + ' / ' + result.value.head.branch_id;
                   button.hidden = true;
+                } else if (form.elements.purpose.value.startsWith('beta-')) {
+                  const reference = form.elements.purpose.value === 'beta-edit' ? result.value.modified : result.value.original;
+                  window.location.assign('/private-session?' + new URLSearchParams(reference).toString());
                 } else {
                   const destination = form.elements.purpose.value === 'open' ? 'to ChatGPT' : 'to the combined save page';
                   status.textContent = 'Copy this single-use handle ' + destination + ': ' + result.value;
@@ -243,9 +288,11 @@ export function browserControl(authority: Pick<Authority, "display" | "confirm" 
         const importing = url.pathname === "/private-import";
         const limit = importing ? portableBytes : storyUploadBytes;
         const purpose = uploadPurpose.safeParse(request.headers["x-upload-purpose"]);
+        const betaPurpose = fixture.privateZ5Beta && !importing
+          ? z.enum(["beta-original", "beta-edit"]).safeParse(request.headers["x-upload-purpose"]) : undefined;
         const handle = opaque("upload").safeParse(request.headers["x-story-handle"]);
         const logical = z.uuid().safeParse(request.headers["x-import-request"]);
-        if (importing ? !handle.success || !logical.success : !purpose.success) return reply(400, { error: "INVALID_CONTROL" });
+        if (importing ? !handle.success || !logical.success : !purpose.success && !(betaPurpose?.success && logical.success)) return reply(400, { error: "INVALID_CONTROL" });
         if (!session.csrf || request.headers["x-csrf-token"] !== session.csrf) return reply(403, { error: "CONTROL_CSRF" });
         if (request.headers["x-upload-consent"] !== "yes") return reply(400, { error: "CONSENT_REQUIRED" });
         if (url.search || request.headers["content-type"] !== "application/octet-stream") return reply(400, { error: "INVALID_CONTROL" });
@@ -261,6 +308,9 @@ export function browserControl(authority: Pick<Authority, "display" | "confirm" 
           chunks.push(chunk);
         }
         const bytes = Buffer.concat(chunks);
+        if (betaPurpose?.success && logical.success) {
+          return result(await fixture.uploadBeta(session.owner, logical.data, betaPurpose.data === "beta-edit" ? "edit" : "original", bytes));
+        }
         if (!importing && purpose.success) return result(fixture.uploadPrivateStory(session.owner, purpose.data, bytes));
         if (handle.success && logical.success) return result(await fixture.importPrivateSession(session.owner, handle.data, logical.data, bytes));
         return reply(400, { error: "INVALID_CONTROL" });
@@ -271,6 +321,29 @@ export function browserControl(authority: Pick<Authority, "display" | "confirm" 
       const { csrf, ...data } = input.data;
       if (!session.csrf || (csrf ?? request.headers["x-csrf-token"]) !== session.csrf) {
         return reply(403, { error: "CONTROL_CSRF" });
+      }
+      if (fixture?.privateZ5Beta && url.pathname === "/beta-version") {
+        const parsed = sessionRef.extend({ version: z.enum(["original", "edit", "modified"]) }).safeParse(data);
+        if (!parsed.success) return reply(400, { error: "INVALID_CONTROL" });
+        const { version, ...reference } = parsed.data;
+        const chosen = await fixture.chooseBetaVersion({ ...reference, owner_id: session.owner }, version);
+        if (!chosen.ok) return result(chosen);
+        return redirectAdventure(parsed.data.version === "original" ? chosen.value.original : chosen.value.modified);
+      }
+      if (fixture?.privateZ5Beta && url.pathname === "/beta-load") {
+        const parsed = target.extend({ save_id: saveId }).safeParse({ ...data, expected_revision: formRevision(data.expected_revision),
+          expected_policy_revision: formRevision(data.expected_policy_revision) });
+        if (!parsed.success) return reply(400, { error: "INVALID_CONTROL" });
+        const { save_id, ...expectation } = parsed.data;
+        const loaded = await fixture.loadBeta(session.owner, expectation, save_id);
+        if (!loaded.ok) {
+          if (loaded.error.status === "STALE_REVISION") {
+            page("Adventure changed", `<p>The save was not loaded. <a href="${escaped(adventureUrl(expectation))}">Return to the adventure</a> to select a save against its current progress.</p>`);
+            return;
+          }
+          return result(loaded);
+        }
+        return redirectAdventure(expectation);
       }
       if (fixture?.privateStories && url.pathname === "/private-delete") {
         const parsed = sessionRef.extend({ confirmed: z.literal("yes") }).safeParse(data);

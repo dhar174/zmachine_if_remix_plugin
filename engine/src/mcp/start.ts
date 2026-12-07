@@ -13,6 +13,7 @@ const configSchema = z.strictObject({
   audit_tool_status: z.boolean().optional(),
   demo_trace_file: z.string().min(1).optional(),
   private_story_files: z.boolean().default(false),
+  private_z5_beta: z.boolean().default(false),
   heidi_trial: z.boolean().default(false),
   native_worker_supervision: z.literal("docker-linux-v1").optional(),
   transfer_key_env: z.string().regex(/^[A-Z][A-Z0-9_]*$/u).optional(),
@@ -30,6 +31,9 @@ if (!configPath || process.argv.length !== 3) {
     }
     if (config.private_story_files && config.profile !== "native-z5") {
       throw new Error("Private stories require the native profile.");
+    }
+    if (config.private_z5_beta && (!config.private_story_files || !config.native_worker_supervision || config.demo_trace_file)) {
+      throw new Error("The generic private beta requires supervised private stories with trace capture disabled.");
     }
     if (config.heidi_trial && !config.private_story_files) {
       throw new Error("The Heidi trial requires private story transfers.");
@@ -49,10 +53,16 @@ if (!configPath || process.argv.length !== 3) {
       throw new Error("Private transfers need a configured 32-byte hexadecimal key.");
     }
     if (config.native_worker_supervision) await enableNativeWorkerSupervision(config.database_file + ".native-workers");
-    const auth = createFixtureAuth(config.auth);
     const executor = config.profile === "native-z5" ? createNativeFixtureExecutor() : createFixtureExecutor();
     const service = new TurnService(config.database_file, executor, undefined, undefined, config.profile,
-      config.private_story_files && key ? { key: Buffer.from(key, "hex"), heidiTrial: config.heidi_trial } : undefined);
+      config.private_story_files && key ? { key: Buffer.from(key, "hex"), heidiTrial: config.heidi_trial, privateZ5Beta: config.private_z5_beta } : undefined);
+    let auth: ReturnType<typeof createFixtureAuth>;
+    try {
+      auth = createFixtureAuth(config.auth, Date.now, fetch, config.private_z5_beta ? service.betaBrowserSessions : undefined);
+    } catch (error) {
+      service.close();
+      throw error;
+    }
     const collected = service.collectAbandoned();
     if (!collected.ok) {
       service.close();
