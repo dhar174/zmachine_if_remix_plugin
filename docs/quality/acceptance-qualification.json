@@ -160,7 +160,7 @@
         { "name": "Pinned private package, signed-in Chrome and authenticated browser controls", "state": "available" },
         { "name": "Long narrative reading, keyboard/accessibility, and authenticated deletion and old-reference rejection", "state": "missing" }
       ],
-      "gap": "The exact candidate completed the core loop on signed-in Windows Chrome, including recovery from an expired route and stale approvals. Broader host interaction, cleanup and A42 coverage remain open."
+      "gap": "The exact candidate completed the core loop on signed-in Windows Chrome, including recovery from an expired route and stale approvals. A follow-up verified the latest-response control by keyboard and one reverse focus transition. Broader host interaction, cleanup and A42 coverage remain open."
     },
     {
       "id": "desktop-host-candidate",
@@ -188,9 +188,10 @@
       "working_directory": null,
       "inputs": [
         { "name": "Pinned private package, signed-in physical Android app and independent Chrome approvals", "state": "available" },
-        { "name": "Android app and OS versions, displayed model, long reading, keyboard/accessibility, and authenticated deletion and old-reference rejection", "state": "missing" }
+        { "name": "Phone model, Android and ChatGPT versions, and displayed model reported by the device owner", "state": "available" },
+        { "name": "Long reading, keyboard/accessibility, and authenticated deletion and old-reference rejection", "state": "missing" }
       ],
-      "gap": "A physical Android client completed the core loop on the exact candidate and recovered from an expired Editor approval. The device configuration, broader host interaction, cleanup and A42 coverage remain open."
+      "gap": "A physical Moto G Stylus 2024 completed the core loop on the exact candidate and recovered from an expired Editor approval. The owner reported Android 15, ChatGPT 1.2026.335 (21), and 6.2 Sol High. Broader host interaction, cleanup and A42 coverage remain open."
     },
     {
       "id": "spoiler-trials-issue26",

@@ -3541,7 +3541,7 @@
           "policy_sha256": null,
           "runtime_revision": "6ac63e6b61144d4353a168df16c4ad5c22526f88",
           "adapter_revision": "e6ccc32a15cd79307891a906fb38de477d2ce6c3450bfbbde09ba73a50ccd05c",
-          "model": null,
+          "model": "6.2 Sol High",
           "skill_release": "1.0.0",
           "execution_ids": [
             "issue32-signed-candidate-android-core"
@@ -3550,7 +3550,7 @@
           "result": "physical Android restored the same saved native image and the held brass key into a fresh Play generation, then published a separate native Look receipt.",
           "limitations": [
             "This covers the seeded line-input save and continuation. It does not add a character-prompt or stale-candidate test.",
-            "The Android app version, device version, and displayed model were unavailable."
+            "The device owner supplied the model label, OS and app details after the trial. The tool checkpoint remains the contemporaneous service record."
           ]
         },
         {
@@ -5157,7 +5157,7 @@
           "policy_sha256": null,
           "runtime_revision": "6ac63e6b61144d4353a168df16c4ad5c22526f88",
           "adapter_revision": "e6ccc32a15cd79307891a906fb38de477d2ce6c3450bfbbde09ba73a50ccd05c",
-          "model": null,
+          "model": "6.2 Sol High",
           "skill_release": "1.0.0",
           "execution_ids": [
             "issue32-signed-candidate-android-core"
@@ -5166,7 +5166,7 @@
           "result": "physical Android completed a distinct actual-model loop through private import, the initial approved assignment, native Play, an approved Editor edit, combined restore, and native continuation.",
           "limitations": [
             "This is the three-client core qualification procedure. The exact-candidate full remix batch has separate prompts and a common host configuration.",
-            "The Android app version, device version, and displayed model were unavailable."
+            "The device owner supplied the model label, OS and app details after the trial. The tool checkpoint remains the contemporaneous service record."
           ]
         },
         {
@@ -5642,7 +5642,7 @@
           "policy_sha256": null,
           "runtime_revision": "6ac63e6b61144d4353a168df16c4ad5c22526f88",
           "adapter_revision": "e6ccc32a15cd79307891a906fb38de477d2ce6c3450bfbbde09ba73a50ccd05c",
-          "model": null,
+          "model": "6.2 Sol High",
           "skill_release": "1.0.0",
           "execution_ids": [
             "issue32-signed-candidate-android-core"
@@ -5651,7 +5651,7 @@
           "result": "physical Android used the installed private candidate in the actual client and completed private import, Play and Editor switching, and combined restore. Chrome provided the independent approval controls.",
           "limitations": [
             "Long reading and keyboard/accessibility coverage, broader privacy cases, and authenticated deletion remain open.",
-            "The Android app version, device version, and displayed model were unavailable."
+            "The device owner supplied the model label, OS and app details after the trial. The tool checkpoint remains the contemporaneous service record."
           ]
         },
         {
@@ -5755,7 +5755,7 @@
       "adapter_revision": null,
       "model": null,
       "skill_release": null,
-      "qualification_gap": "The exact candidate completed core trials in Windows Chrome, Windows ChatGPT Classic, and the ChatGPT app on a physical Android device. Long reading, keyboard/accessibility, broader privacy coverage, authenticated deletion, and some Android telemetry remain open."
+      "qualification_gap": "The exact candidate completed core trials in Windows Chrome, Windows ChatGPT Classic, and the ChatGPT app on a physical Android device. Chrome's latest-response control and a reverse focus transition were verified after the trial. Long reading, broader keyboard/accessibility and privacy coverage, and authenticated deletion remain open."
     },
     {
       "id": "A41",
@@ -6109,7 +6109,7 @@
       "runtime_build": "d225d898a0c93b7efc020549d16bda391561632c3cc5b06dc62119d498863454",
       "adapter_revision": "e6ccc32a15cd79307891a906fb38de477d2ce6c3450bfbbde09ba73a50ccd05c",
       "node_version": "24.23.0",
-      "model": null,
+      "model": "6.2 Sol High",
       "skill_release": "1.0.0",
       "service_archive_sha256": "8f849dc96309b703ff3ddf61ed740b6fbf9cd5cd41443ae3a5f7a3aa7197b8f7",
       "plugin_archive_sha256": "422a271817e4615449dc89c7ce9b4d0d81add20c638332278135b065a601f9bd",
@@ -6119,14 +6119,19 @@
       "host": {
         "surface": "chatgpt_android",
         "client": "ChatGPT native Android app",
-        "client_version": null,
+        "client_version": "1.2026.335 (21)",
         "os": "Android",
-        "os_version": null,
-        "device": "physical Android phone",
+        "os_version": "15",
+        "device": "Moto G Stylus 2024",
         "browser": null,
         "physical": true,
         "device_kind": "physical",
         "independent_approval_browser": "Chrome 158.0.8127.108"
+      },
+      "device_metadata": {
+        "source": "device_owner",
+        "reported_on": "2026-12-07",
+        "artifact": "docs/evidence/release-readiness.md#december-6-android-device-configuration"
       },
       "chat_alias": "<chat-3>",
       "game_session_alias": "<session-3>",
