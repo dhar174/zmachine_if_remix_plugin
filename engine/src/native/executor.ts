@@ -40,11 +40,11 @@ let supervisor: DockerWorkerSupervisor | undefined;
 let supervisionSelected = false;
 
 /** Select once before opening the listener. Failure never falls back to direct children. */
-export async function enableNativeWorkerSupervision(journalPath: string): Promise<void> {
+export async function enableNativeWorkerSupervision(journalPath: string, privateZ5Beta = false): Promise<void> {
   if (supervisionSelected) throw new Error("Native worker supervision is already selected.");
   supervisionSelected = true;
   const { DockerWorkerSupervisor } = await import("./supervisor-docker.ts");
-  supervisor = await DockerWorkerSupervisor.start(journalPath);
+  supervisor = await DockerWorkerSupervisor.start(journalPath, privateZ5Beta);
 }
 
 function worker(request: Request, signal: AbortSignal, claimDigest: string, story?: Buffer, generic = false): Promise<Result<Response>> {

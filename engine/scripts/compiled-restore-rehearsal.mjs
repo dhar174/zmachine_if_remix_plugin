@@ -153,7 +153,11 @@ export async function runCompiledRestore(stage, scratch, afterReady = () => {}, 
   if (options.supervisedNative === true) {
     assert.equal(readdirSync(scratch).length, 0, "Use an empty scratch directory for the supervised rehearsal.");
   }
-  const { certificate, key, ca } = makeCertificate(scratch);
+  const externalCertificate = options.testCertificate;
+  const { certificate, key, ca } = externalCertificate
+    ? { ...externalCertificate, ca: readFileSync(externalCertificate.certificate) } : makeCertificate(scratch);
+  const betaStory = options.genericBetaStory;
+  assert.ok(!betaStory || options.supervisedNative === true, "The packaged generic beta must use the supervised worker.");
   const { publicKey, privateKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
   const jwk = { ...publicKey.export({ format: "jwk" }), kid: "local-signing-key", alg: "RS256", use: "sig" };
   let servicePort;
@@ -229,32 +233,39 @@ export async function runCompiledRestore(stage, scratch, afterReady = () => {}, 
     writeFileSync(configPath, JSON.stringify({
       listen_port: servicePort, database_file: database, profile: "native-z5",
       ...(options.supervisedNative === true ? { native_worker_supervision: supervisorProfile } : {}),
+      ...(betaStory ? { private_story_files: true, private_z5_beta: true, transfer_key_env: "ZIRP_TEST_TRANSFER_KEY" } : {}),
       auth: { issuer, audience, public_origin: origin, authorization_endpoint: issuer + "authorize",
         token_endpoint: issuer + "token", browser_client_id: client, subjects: [subject], jwks: { keys: [jwk] } },
     }));
-    child = spawn(process.execPath, ["--no-warnings", join(stage, "engine/dist/mcp/start.js"), configPath], {
-      cwd: stage, stdio: ["ignore", "pipe", "pipe"], windowsHide: true,
-      env: { ...(process.env.SystemRoot ? { SystemRoot: process.env.SystemRoot } : {}), NODE_EXTRA_CA_CERTS: certificate },
-    });
     let stderr = "";
-    child.stderr.setEncoding("utf8");
-    child.stderr.on("data", (chunk) => { stderr += chunk; });
-    childClosed = new Promise((done) => child.once("close", (code, signal) => done({ code, signal })));
-    await new Promise((done, reject) => {
-      const timer = setTimeout(() => reject(new Error("Compiled fixture startup timed out.")), 15_000);
-      let output = "";
-      child.once("error", (error) => { clearTimeout(timer); reject(error); });
-      child.once("exit", () => { clearTimeout(timer); reject(new Error("Compiled fixture exited before readiness.")); });
-      child.stdout.setEncoding("utf8");
-      child.stdout.on("data", (chunk) => {
-        output += chunk;
-        if (output.includes("Fixture native-z5 listening on loopback port")) {
-          clearTimeout(timer);
-          done();
-        }
+    const testTransferKey = randomUUID().replaceAll("-", "").repeat(2);
+    const startService = async () => {
+      child = spawn(process.execPath, ["--no-warnings", join(stage, "engine/dist/mcp/start.js"), configPath], {
+        cwd: stage, stdio: ["ignore", "pipe", "pipe"], windowsHide: true,
+        env: { ...(process.env.SystemRoot ? { SystemRoot: process.env.SystemRoot } : {}), NODE_EXTRA_CA_CERTS: certificate,
+          ...(betaStory ? { ZIRP_TEST_TRANSFER_KEY: testTransferKey } : {}) },
       });
-    });
-    serviceReady = true;
+      stderr = "";
+      child.stderr.setEncoding("utf8");
+      child.stderr.on("data", (chunk) => { stderr += chunk; });
+      childClosed = new Promise((done) => child.once("close", (code, signal) => done({ code, signal })));
+      await new Promise((done, reject) => {
+        const timer = setTimeout(() => reject(new Error("Compiled fixture startup timed out.")), 15_000);
+        let output = "";
+        child.once("error", (error) => { clearTimeout(timer); reject(error); });
+        child.once("exit", () => { clearTimeout(timer); reject(new Error("Compiled fixture exited before readiness.")); });
+        child.stdout.setEncoding("utf8");
+        child.stdout.on("data", (chunk) => {
+          output += chunk;
+          if (output.includes("Fixture native-z5 listening on loopback port")) {
+            clearTimeout(timer);
+            done();
+          }
+        });
+      });
+      serviceReady = true;
+    };
+    await startService();
     afterReady();
 
     const get = (path, headers = {}) => fetch(origin + path, { headers, redirect: "manual", signal: AbortSignal.timeout(5000) });
@@ -306,8 +317,67 @@ export async function runCompiledRestore(stage, scratch, afterReady = () => {}, 
     const catalog = await rpc("tools/list", {});
     assert.deepEqual(catalog.tools.map((tool) => tool.name).sort(),
       ["commit_turn", "get_turn_context", "inspect_session", "open_story_session",
-        "prepare_turn", "restore_session", "save_session", "set_input_mode"]);
+        ...(betaStory ? ["play_adventure_turn"] : []), "prepare_turn", "restore_session", "save_session", "set_input_mode"]);
     const call = async (name, args) => (await rpc("tools/call", { name, arguments: args })).structuredContent.result;
+    if (betaStory) {
+      const digest = createHash("sha256").update(betaStory).digest("hex");
+      assert.notEqual(digest, expectedStory);
+      assert.equal(digest, "1d32693f54557e40c2a196157f19565bf8cce0a8145b0666d15c2a4ed9130a96");
+      const upload = await fetch(origin + "/private-story", { method: "POST", redirect: "manual", signal: AbortSignal.timeout(15_000),
+        headers: { origin, cookie: sessionCookie, "content-type": "application/octet-stream", "x-csrf-token": csrf,
+          "x-upload-consent": "yes", "x-upload-purpose": "beta-original", "x-import-request": randomUUID() }, body: betaStory });
+      const uploaded = await upload.json();
+      assert.equal(upload.status, 200, JSON.stringify(uploaded));
+      const ref = { version, ...uploaded.value.original };
+      const read = async () => {
+        const state = await call("get_turn_context", ref);
+        assert.equal(state.status, "CONTEXT");
+        return state.context;
+      };
+      const play = async (head, text) => {
+        const args = { version, target: { ...head, request_id: "request:" + randomUUID() },
+          action: { kind: "play", input: { kind: "line", text } } };
+        const result = await call("play_adventure_turn", args);
+        assert.equal(result.status, "COMMITTED", JSON.stringify(result));
+        assert.deepEqual(await call("play_adventure_turn", args), result);
+        return result.receipt;
+      };
+      const opened = await read();
+      assert.equal(opened.story_sha256, digest);
+      assert.equal(opened.native.opening.command, null);
+      assert.equal(opened.pending_input, "line");
+      const refused = await play(opened.head, "xyzzy");
+      assert.match(refused.native_output[0], /not a verb/iu);
+      const saved = await read();
+      const save = await call("save_session", { version, target: { ...saved.head, request_id: "request:beta-save" } });
+      assert.equal(save.status, "SAVED");
+      const advanced = await play(saved.head, "south");
+      assert.equal(stderr.trim(), "");
+      child.kill();
+      const stopped = await bounded(childClosed, "Stop beta service before resume");
+      assert.deepEqual(stopped, { code: 0, signal: null });
+      await closedPort(servicePort);
+      await startService();
+      rpcId = 0;
+      const resumed = await read();
+      assert.deepEqual(resumed.native_latest, advanced.native_output);
+      const path = "/private-session?" + new URLSearchParams(uploaded.value.original).toString();
+      const listing = await get(path, { cookie: sessionCookie });
+      assert.equal(listing.status, 200);
+      assert.match(await listing.text(), /Load save at revision 1/u);
+      const restored = await post("/beta-load", { csrf, ...resumed.head, request_id: "request:beta-load", save_id: save.save_id }, sessionCookie);
+      assert.equal(restored.status, 303, await restored.text());
+      const restoredState = await read();
+      assert.notEqual(restoredState.head.generation_id, resumed.head.generation_id);
+      assert.deepEqual(restoredState.restored_from, saved.head);
+      assert.deepEqual(restoredState.native_latest, refused.native_output);
+      const replay = await play(restoredState.head, "south");
+      assert.deepEqual(replay.native_output, advanced.native_output);
+      assert.equal(stderr.trim(), "");
+      return { story_sha256: digest, raw_upload: "passed", parser_refusal: "passed", continue_after_restart: "passed",
+        earlier_save_load: "passed", same_browser_and_mcp_credentials: true, persisted_progress_matches: true,
+        supervision: readSupervisionEvidence(database) };
+    }
     const launchResponse = await post("/fixture-launch", { csrf }, sessionCookie);
     assert.equal(launchResponse.status, 200);
     const launch = /launch:[0-9a-f-]{36}/u.exec(await launchResponse.text())?.[0];

@@ -52,7 +52,7 @@ if (!configPath || process.argv.length !== 3) {
     if (config.private_story_files && (!key || !/^[0-9a-f]{64}$/u.test(key))) {
       throw new Error("Private transfers need a configured 32-byte hexadecimal key.");
     }
-    if (config.native_worker_supervision) await enableNativeWorkerSupervision(config.database_file + ".native-workers");
+    if (config.native_worker_supervision) await enableNativeWorkerSupervision(config.database_file + ".native-workers", config.private_z5_beta);
     const executor = config.profile === "native-z5" ? createNativeFixtureExecutor() : createFixtureExecutor();
     const service = new TurnService(config.database_file, executor, undefined, undefined, config.profile,
       config.private_story_files && key ? { key: Buffer.from(key, "hex"), heidiTrial: config.heidi_trial, privateZ5Beta: config.private_z5_beta } : undefined);

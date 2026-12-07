@@ -6,6 +6,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { z } from "zod";
 import { canonicalDigest } from "../contracts.ts";
 import { nativeIdentity, nativeStory } from "./checkpoint.ts";
+import { genericAdmission, genericProfile } from "./generic.ts";
 import { SupervisorJournal } from "./supervisor-journal.ts";
 import type { JournalRow } from "./supervisor-journal.ts";
 import { LaunchBinding, decodeCanonicalBase64, payloadDigest, supervisorLimits } from "./supervisor-protocol.ts";
@@ -129,7 +130,10 @@ export class DockerWorkerSupervisor {
   private broken = false;
   private sweeping = false;
 
-  private constructor(image: string, journal: SupervisorJournal) { this.image = image; this.journal = journal; }
+  private constructor(image: string, journal: SupervisorJournal, private readonly privateZ5Beta: boolean) {
+    this.image = image;
+    this.journal = journal;
+  }
 
   private failClosed(): void {
     if (this.broken) return;
@@ -137,7 +141,7 @@ export class DockerWorkerSupervisor {
     process.stderr.write('{"native_worker_readiness":"unavailable","restart_required":true}\n');
   }
 
-  static async start(journalPath: string): Promise<DockerWorkerSupervisor> {
+  static async start(journalPath: string, privateZ5Beta = false): Promise<DockerWorkerSupervisor> {
     if (process.platform !== "linux" || process.arch !== "x64" || process.versions.node !== "24.23.0" ||
         !import.meta.url.endsWith(".js")) throw new Error("Unsupported supervisor runtime.");
     const pin = imagePin.parse(JSON.parse(readFileSync(fileURLToPath(new URL("../../native-worker-image.json", import.meta.url)), "utf8")) as unknown);
@@ -150,7 +154,7 @@ export class DockerWorkerSupervisor {
         image.code !== 0 || image.errors.length || image.output.toString("utf8").trim() !== pin.image + " linux amd64") {
       throw new Error("The pinned container runtime cannot be attested.");
     }
-    const supervisor = new DockerWorkerSupervisor(pin.image, new SupervisorJournal(journalPath));
+    const supervisor = new DockerWorkerSupervisor(pin.image, new SupervisorJournal(journalPath), privateZ5Beta);
     try {
       await supervisor.recover(true);
       const payload = Buffer.from(JSON.stringify({ request: { kind: "bootstrap" } }));
@@ -190,10 +194,13 @@ export class DockerWorkerSupervisor {
     if (this.broken || payload.length > supervisorLimits.payload || !/^[a-f0-9]{64}$/u.test(claimDigest)) return { kind: "unavailable" };
     if (signal.aborted) return interrupted();
     try {
-      const request = z.strictObject({ request: z.unknown(), story: z.string().optional() }).parse(JSON.parse(payload.toString("utf8")) as unknown);
-      if (request.story !== undefined) {
-        const story = decodeCanonicalBase64(request.story, 256 * 1024);
-        if (!story || payloadDigest(story) !== nativeStory) return { kind: "unavailable" };
+      const request = z.strictObject({ request: z.unknown(), story: z.string().optional(), profile: z.literal(genericProfile).optional() })
+        .parse(JSON.parse(payload.toString("utf8")) as unknown);
+      const story = request.story === undefined ? undefined : decodeCanonicalBase64(request.story, 256 * 1024);
+      if (request.profile === genericProfile) {
+        if (!this.privateZ5Beta || !story || genericAdmission(story)) return { kind: "unavailable" };
+      } else if (request.story !== undefined && (!story || payloadDigest(story) !== nativeStory)) {
+        return { kind: "unavailable" };
       }
     } catch { return { kind: "unavailable" }; }
     const lease = randomLease();
