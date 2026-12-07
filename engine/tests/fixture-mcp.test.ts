@@ -3549,7 +3549,18 @@ void test("private Z5 beta starts Original and restores the owner's selected ver
     assert.equal((await fixture.post("/beta-load", args)).status, 303);
     assert.deepEqual((await read()).head, restored.head);
     assert.match(await (await fixture.get(loaded.headers.get("location") ?? "/missing")).text(), /Continued from saved revision/u);
-    assert.equal((await move(restored.head, "look")).in_fiction_result, "unresolved");
+    // A retained ChatGPT connection may still expose only the older turn tools.
+    const fallback = { version, target: { ...restored.head, request_id: "request:beta-legacy-catalog" },
+      action: { kind: "play", input: { kind: "line", text: "look" } } };
+    const fallbackStage = z.object({ status: z.literal("PREPARED"), candidate_id: z.string(), diff_digest: z.string() })
+      .parse(await fixture.call("prepare_turn", fallback));
+    assert.deepEqual((await read()).head, restored.head);
+    const fallbackCommit = { ...fallback, candidate_id: fallbackStage.candidate_id, diff_digest: fallbackStage.diff_digest };
+    const fallbackReceipt = receipt.parse(await fixture.call("commit_turn", fallbackCommit)).receipt;
+    assert.equal(fallbackReceipt.in_fiction_result, "unresolved");
+    assert.deepEqual(fallbackReceipt.native_output, advanced.native_output);
+    assert.deepEqual(receipt.parse(await fixture.call("commit_turn", fallbackCommit)).receipt, fallbackReceipt);
+    assert.equal((await read()).head.expected_revision, fallbackReceipt.revision);
     await move((await read()).head, "quit");
     await move((await read()).head, "yes");
     const halted = await read();
