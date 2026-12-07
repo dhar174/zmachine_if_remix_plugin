@@ -127,12 +127,14 @@ async function removeWorker(journal: SupervisorJournal, item: JournalRow, token?
 export class DockerWorkerSupervisor {
   private readonly image: string;
   private readonly journal: SupervisorJournal;
+  private readonly privateZ5Beta: boolean;
   private broken = false;
   private sweeping = false;
 
-  private constructor(image: string, journal: SupervisorJournal, private readonly privateZ5Beta: boolean) {
+  private constructor(image: string, journal: SupervisorJournal, privateZ5Beta: boolean) {
     this.image = image;
     this.journal = journal;
+    this.privateZ5Beta = privateZ5Beta;
   }
 
   private failClosed(): void {
