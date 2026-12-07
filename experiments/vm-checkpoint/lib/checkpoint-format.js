@@ -32,7 +32,7 @@
 
 const crypto = require('node:crypto');
 const { LIMITS } = require('./transport-limits.js');
-const { SCHEMA_VERSION, RUNTIME_NAME, implementationIdentity, capabilityStatement } = require('./checkpoint-contract.js');
+const { SCHEMA_VERSION, RUNTIME_NAME, implementationIdentity, wireIdentity, capabilityStatement } = require('./checkpoint-contract.js');
 
 const FORMAT = 'zirp-g1b-checkpoint';
 const SUPPORTED_BOUNDARIES = ['line', 'char', 'halted'];
@@ -131,7 +131,7 @@ function validateEnvelope(envelope, expected) {
         throw new CheckpointError('E_STORY', 'checkpoint story size mismatch');
     }
     if (id.schema !== SCHEMA_VERSION) throw new CheckpointError('E_VERSION', 'identity.schema mismatch');
-    const implementation = implementationIdentity();
+    const implementation = expected.legacyWireIdentity ? wireIdentity() : implementationIdentity();
     if (expected.runtimeRevision !== implementation.runtimeRevision) {
         throw new CheckpointError('E_RUNTIME', 'expected runtime revision does not match the active pinned implementation');
     }

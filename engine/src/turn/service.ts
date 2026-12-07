@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import { z } from "zod";
-import { capture, compilationRecord, compilerView, fixtureContext, isEditorAction, launchRecord, preparedAction, publicHead,
+import { adventurePlayAction, capture, compilationRecord, compilerView, fixtureContext, isEditorAction, launchRecord, preparedAction, publicHead,
   receiptView, requestAction, sessionRef, sourceRecord, subset, target } from "../fixture/session-contracts.ts";
 import { fixtureGuards, fixtureImage, fixtureNativeWrite, fixtureRoom, fixtureStory, rulesFixtureImage } from "../fixture/synthetic-world.ts";
 import type { FixtureProfile } from "../fixture/synthetic-world.ts";
@@ -16,9 +16,11 @@ import { activeFact } from "../world/model.ts";
 import { heidiStory, isNativeStory, nativePayload, nativeStory, validateStoryBytes } from "../native/checkpoint.ts";
 import { createNativeFixtureExecutor, nativeContext, openNativeFixture } from "../native/executor.ts";
 import { inspectFixtureObjects, lookupFixtureCapability } from "../native/inspector.ts";
+import { genericAdmission, genericCovered, genericView, isGenericNative } from "../native/generic.ts";
 import { coveredInput } from "../native/profiles.ts";
 import { compileDirective, selectDirectiveSubset } from "../policy/directive-compiler.ts";
 import type { CompilationProposal, ModelInterpretation, SupportedSubsetSelection } from "../policy/directive-contracts.ts";
+import type { BrowserSessions } from "../mcp/auth.ts";
 import { Authority } from "../auth/authority.ts";
 import type { Permit } from "../auth/authority.ts";
 import { CandidateHandle, HeadExpectation, RequestIdentity, TurnEnvelope as CoreTurnEnvelope, canonicalDigest, canonicalJson } from "../contracts.ts";
@@ -38,6 +40,7 @@ import { atPedestal, bridgeContext, bridgeReceipt, publicBridge } from "./extens
 import { worldInspection } from "../world/projection.ts";
 import { SQLiteTurns, branchKey } from "./sqlite-turns.ts";
 import type { TurnStore } from "./sqlite-turns.ts";
+import { saveId } from "../fixture/recovery-contracts.ts";
 import { FixtureRecovery } from "../fixture/recovery.ts";
 import { decodePortable, encodePortable, relocatePortable } from "../fixture/portable-session.ts";
 import type { UploadPurpose } from "../fixture/portable-session.ts";
@@ -111,10 +114,12 @@ export class TurnService {
   }>();
   private inTransaction = false;
   readonly browser: BrowserOperations;
-readonly fixtureProfile: FixtureProfile;
+  readonly fixtureProfile: FixtureProfile;
   readonly recovery: FixtureRecovery;
   readonly privateStories: boolean;
   readonly heidiTrial: boolean;
+  readonly privateZ5Beta: boolean;
+  readonly betaBrowserSessions: BrowserSessions;
   private readonly transferKey: Buffer | undefined;
 
   private readonly executor: TurnExecutor;
@@ -123,7 +128,7 @@ readonly fixtureProfile: FixtureProfile;
   private readonly fault: (point: FaultPoint) => void;
   constructor(storage: string | TurnStore, executor: TurnExecutor,
     clock: () => number = Date.now, fault: (point: FaultPoint) => void = () => {},
-    fixtureProfile: FixtureProfile = "synthetic", privateFiles?: { key: Buffer; heidiTrial?: boolean },
+    fixtureProfile: FixtureProfile = "synthetic", privateFiles?: { key: Buffer; heidiTrial?: boolean; privateZ5Beta?: boolean },
     monotonicClock?: () => number) {
     if (privateFiles && (fixtureProfile !== "native-z5" || privateFiles.key.length !== 32)) {
       throw new Error("Private transfers require the native profile and a 32-byte key.");
@@ -131,6 +136,7 @@ readonly fixtureProfile: FixtureProfile;
     this.fixtureProfile = fixtureProfile;
     this.privateStories = privateFiles !== undefined;
     this.heidiTrial = privateFiles?.heidiTrial ?? false;
+    this.privateZ5Beta = privateFiles?.privateZ5Beta ?? false;
     this.transferKey = privateFiles ? Buffer.from(privateFiles.key) : undefined;
     this.clock = clock;
     this.monotonicClock = monotonicClock;
@@ -138,12 +144,21 @@ readonly fixtureProfile: FixtureProfile;
     this.store = typeof storage === "string" ? new SQLiteTurns(storage) : storage;
     this.executor = this.privateStories ? createNativeFixtureExecutor((scope) => this.store.storyFor(scope)) : executor;
     this.authority = new Authority(clock, this.store.authority);
+    this.betaBrowserSessions = {
+      get: (id) => this.privateZ5Beta ? this.store.transaction(() => this.store.betaBrowserSession(id)) : undefined,
+      add: (id, { owner, csrf, until }, now) => this.privateZ5Beta &&
+        this.store.transaction(() => this.store.addBetaBrowserSession(id, owner, csrf, until, now)),
+    };
     this.recovery = new FixtureRecovery(this.store, this.authority, this.executor, this.fixtureProfile,
-      (run) => this.atomic(run), clock, fault);
+      (run) => this.atomic(run), clock, fault, this.privateZ5Beta);
     this.browser = {
       display: (...args) => this.atomic(() => this.authority.display(...args)),
       confirm: (...args) => this.atomic(() => this.authority.confirm(...args)),
-      control: (...args) => this.atomic(() => this.authority.control(...args)),
+      control: (...args) => this.atomic(() => {
+        const beta = this.store.betaAdventure(args[1]);
+        if (beta && (!this.privateZ5Beta || beta.original === args[1].branch_id)) return invalid();
+        return this.authority.control(...args);
+      }),
       issueLease: (...args) => this.atomic(() => this.authority.issueLease(...args)),
       revokeCandidate: (...args) => this.atomic(() => this.authority.revokeCandidate(...args)),
       revokeLease: (...args) => this.atomic(() => this.authority.revokeLease(...args)),
@@ -204,6 +219,134 @@ readonly fixtureProfile: FixtureProfile;
     });
   }
 
+  async uploadBeta(owner: Access["owner_id"], operation: string, choice: "original" | "edit", bytes: Buffer) {
+    if (!this.privateZ5Beta || !z.uuid().safeParse(operation).success) return invalid();
+    const admission = genericAdmission(bytes);
+    if (admission) return failure("VALIDATION_FAILED", admission);
+    const digest = canonicalDigest([createHash("sha256").update(bytes).digest("hex"), choice]);
+    const prior = () => this.store.betaUpload(owner, operation);
+    const find = this.atomic(() => ok(prior()));
+    if (!find.ok) return find;
+    const previous = find.value;
+    if (previous) {
+      if (previous.upload_digest !== digest) return conflict();
+      const scope = { owner_id: owner, session_id: previous.session_id, branch_id: previous.branch_id };
+      return choice === "edit" ? this.chooseBetaVersion(scope, "edit") : this.betaDetails(scope);
+    }
+    const opened = await openNativeFixture(owner, bytes, true);
+    if (!opened.ok) return opened;
+    const image = opened.value;
+    const scope = image.snapshot.head;
+    const modified = sessionRef.shape.branch_id.parse("branch:" + randomUUID());
+    const published = this.atomic(() => {
+      const existing = prior();
+      if (existing) return existing.upload_digest === digest
+        ? ok({ owner_id: owner, session_id: existing.session_id, branch_id: existing.branch_id }) : conflict();
+      this.store.retainStory(scope, bytes);
+      this.store.insertBetaAdventure(scope, modified, operation, digest);
+      const valid = validateImage(image, this.executor);
+      if (!valid.ok) throw new RejectPublication(valid);
+      const authorized = this.authority.setHead(scope, "initialize");
+      if (!authorized.ok) throw new RejectPublication(authorized);
+      this.store.initialize(image);
+      this.store.saveFixtureRecord("session", branchKey(scope), true);
+      return ok(scope);
+    });
+    if (!published.ok) return published;
+    return choice === "edit" ? this.chooseBetaVersion(published.value, "edit") : this.betaDetails(published.value);
+  }
+
+  isBetaVersion(scope: Access): boolean {
+    return this.privateZ5Beta && this.atomic(() => this.store.betaAdventure(scope) ? ok(true) : invalid()).ok;
+  }
+
+  betaDetails(scope: Access) {
+    return this.atomic(() => {
+      const beta = this.privateZ5Beta && this.store.betaAdventure(scope);
+      if (!beta) return invalid();
+      const original = { ...scope, branch_id: beta.original };
+      const modified = { ...scope, branch_id: beta.modified };
+      const active = this.store.head(modified);
+      const draft = this.store.draft(modified);
+      const context = this.readFixture(scope);
+      const story = this.store.storyFor(original);
+      return ok({
+        original: sessionRef.parse({ session_id: scope.session_id, branch_id: beta.original }),
+        modified: sessionRef.parse({ session_id: scope.session_id, branch_id: beta.modified }),
+        modified_playable: Boolean(active),
+        edit_open: beta.edit_open === 1,
+        edit_support: active || draft ? "verified" as const : story && createHash("sha256").update(story).digest("hex") === nativeStory
+          ? "not_yet_verified" as const : "unsupported" as const,
+        context: context.ok ? context.value : null,
+        saves: this.store.betaSaves(scope).map(({ save_id, head }) => ({ save_id, head: this.publicFixtureHead(head) })),
+      });
+    });
+  }
+
+  async chooseBetaVersion(scope: Access, version: "original" | "edit" | "modified") {
+    const start = this.atomic(() => {
+      const beta = this.privateZ5Beta && this.store.betaAdventure(scope);
+      if (!beta) return invalid();
+      const selected = { owner_id: scope.owner_id, session_id: scope.session_id, branch_id: version === "original" ? beta.original : beta.modified };
+      const branch = this.store.head(selected) ?? this.store.draft(selected);
+      if (version === "modified" && !this.store.head(selected)) return invalid();
+      const bytes = version === "edit" && !branch ? this.store.storyFor(selected) : undefined;
+      return ok({ selected, bytes });
+    });
+    if (!start.ok) return start;
+    const { selected, bytes } = start.value;
+    const needsQualifiedDraft = bytes && createHash("sha256").update(bytes).digest("hex") === nativeStory;
+    const initialized = needsQualifiedDraft ? await openNativeFixture(scope.owner_id, bytes) : undefined;
+    if (initialized && !initialized.ok) return initialized;
+    const applied = this.atomic(() => {
+      if (!this.store.betaAdventure(selected)) return invalid();
+      let branch = this.store.head(selected) ?? this.store.draft(selected);
+      if (version === "edit") {
+        this.store.openBetaDraft(selected);
+        if (!branch && initialized?.ok) {
+          const candidate = initialized.value;
+          const head = HeadExpectation.parse({ ...candidate.snapshot.head, ...selected });
+          branch = TurnImage.parse({ ...candidate, checkpoint: { ...candidate.checkpoint, session_id: head.session_id, branch_id: head.branch_id },
+            snapshot: { ...candidate.snapshot, head } });
+          const valid = validateImage(branch, this.executor);
+          if (!valid.ok) throw new RejectPublication(valid);
+          const authorized = this.authority.setHead(head, "initialize");
+          if (!authorized.ok) throw new RejectPublication(authorized);
+          this.store.initializeDraft(branch);
+          this.store.saveFixtureRecord("session", branchKey(selected), true);
+        }
+      }
+      if (branch) {
+        const head = branch.snapshot.head;
+        const mode = this.authority.context(scope.owner_id, head);
+        if (!mode.ok) throw new RejectPublication(mode);
+        const requested = version === "edit" ? "EDITOR" : "PLAY";
+        if (mode.value.mode !== requested) {
+          const changed = this.authority.control(scope.owner_id, head, "request:" + randomUUID(), requested === "PLAY" ? "/play" : "/edit");
+          if (!changed.ok) throw new RejectPublication(changed);
+        }
+      }
+      return ok(undefined);
+    });
+    return applied.ok ? this.betaDetails(selected) : applied;
+  }
+
+  loadBeta(owner: Access["owner_id"], request: z.infer<typeof target>, save: z.infer<typeof saveId>) {
+    if (!this.isBetaVersion({ ...request, owner_id: owner })) return Promise.resolve(invalid());
+    return this.recovery.restore(owner, request, save, true, true);
+  }
+
+  async playBeta(access: Access, request: z.infer<typeof target>, action: z.infer<typeof adventurePlayAction>): Promise<Commit> {
+    if (!this.isBetaVersion(access)) {
+      return failure("CAPABILITY_MISSING", "This tool accepts only Play actions on this private adventure.");
+    }
+    const prepared = this.prepareFixture(access, request, action, false);
+    if (!prepared.ok) return prepared;
+    if (prepared.value.kind === "committed") return ok(prepared.value.record);
+    if (prepared.value.kind !== "prepared") return invalid();
+    return this.commitFixture(access, request, action, prepared.value.handle.candidate_id, prepared.value.diff_digest, false);
+  }
+
   revokePrivateUpload(owner: Access["owner_id"], handle: string): Result<void> {
     return this.atomic(() => this.store.removeUpload(owner, handle) ? ok(undefined) : invalid());
   }
@@ -213,7 +356,7 @@ readonly fixtureProfile: FixtureProfile;
   }
 
   managePrivateSession(scope: Access) {
-    return this.atomic(() => this.privateStories && this.store.storyFor(scope)
+    return this.atomic(() => this.privateStories && !this.store.betaAdventure(scope) && this.store.storyFor(scope)
       ? ok(this.store.privateSaveIds(scope)) : invalid());
   }
 
@@ -224,7 +367,7 @@ readonly fixtureProfile: FixtureProfile;
   authorizePrivateDownload(scope: Access, saveId: string): Result<string> {
     if (!this.privateStories || !this.transferKey) return invalid();
     return this.atomic(() => {
-      if (!this.store.storyFor(scope) || !this.store.savedSession(scope, saveId)) return invalid();
+      if (this.store.betaAdventure(scope) || !this.store.storyFor(scope) || !this.store.savedSession(scope, saveId)) return invalid();
       const id = "download:" + randomUUID();
       return this.store.issueDownload(id, scope, saveId, this.clock()) ? ok(id) :
         failure("ABORTED", "Pending download limit reached. Wait for an authorization to expire.");
@@ -235,7 +378,7 @@ readonly fixtureProfile: FixtureProfile;
     const key = this.transferKey;
     if (!this.privateStories || !key) return invalid();
     return this.atomic(() => {
-      if (!this.store.storyFor(scope) || !this.store.consumeDownload(download, scope, saveId, this.clock())) return invalid();
+      if (this.store.betaAdventure(scope) || !this.store.storyFor(scope) || !this.store.consumeDownload(download, scope, saveId, this.clock())) return invalid();
       const saved = this.store.savedSession(scope, saveId);
       const image = saved && this.store.savedImage(saved);
       if (!image || !isNativeStory(image.checkpoint.story_sha256)) return invalid();
@@ -347,7 +490,9 @@ readonly fixtureProfile: FixtureProfile;
     const active = this.store.head(access);
     const image = active ?? this.store.draft(access);
     const story = image?.checkpoint.story_sha256;
-    return image && (story === fixtureStory || (isNativeStory(story) && this.fixtureProfile === "native-z5"))
+    const beta = Boolean(this.store.betaAdventure(access));
+    if (beta && !this.privateZ5Beta) return undefined;
+    return image && (story === fixtureStory || ((isNativeStory(story) || beta && isGenericNative(image.checkpoint)) && this.fixtureProfile === "native-z5"))
       ? { image, draft: !active } : undefined;
   }
 
@@ -369,7 +514,7 @@ readonly fixtureProfile: FixtureProfile;
   private fixtureSources(image: TurnImage, draft: boolean) {
     const { checkpoint } = image;
     const inside = checkpoint.bridge?.owner === "remix";
-    const native = isNativeStory(checkpoint.story_sha256) ? nativeContext(image, draft || inside) : undefined;
+    const native = isNativeStory(checkpoint.story_sha256) || isGenericNative(checkpoint) ? nativeContext(image, draft || inside) : undefined;
     const sources = readSources(image, draft, native?.projection ?? null, this.contextIndex.read(image));
     return { native, sources };
   }
@@ -382,6 +527,10 @@ readonly fixtureProfile: FixtureProfile;
     const mode = this.authority.context(access.owner_id, image.snapshot.head, requestId);
     if (!mode.ok) return mode;
     const head = this.publicFixtureHead(image.snapshot.head);
+    const beta = this.store.betaAdventure(access);
+    const generic = isGenericNative(checkpoint);
+    const adventure = beta ? { version: access.branch_id === beta.original ? "original" : "modified", generic } : undefined;
+    if (purpose === "native_objects" && generic) return failure("CAPABILITY_MISSING", "Original exposes the story transcript and input boundary only.");
     if (purpose === "native_objects" && !options.expected_head) return invalid();
     if (options.expected_head && canonicalJson(options.expected_head) !== canonicalJson(head)) return stale();
 
@@ -396,7 +545,7 @@ readonly fixtureProfile: FixtureProfile;
       if (!available.ok) return available;
       if (!validateImage(image, this.executor).ok) return invalid();
     }
-    const anchorReady = !draft && (inside || atPedestal(image));
+    const anchorReady = !generic && !draft && (inside || atPedestal(image));
     const pending = draft || inside ? null : checkpoint.native_state.pending_input.kind;
     const { native, sources } = this.fixtureSources(image, draft);
     const world = sources.active?.world;
@@ -406,7 +555,7 @@ readonly fixtureProfile: FixtureProfile;
     const rules = editor && purpose === "rules" ? allRules : visibleRules(sources, allRules);
     const capabilities = pending === "line" || pending === "character"
       ? [native ? nativeInputCapability(pending) : fixtureCapability] : [];
-    const inspectionAvailable = !draft && !inside && checkpoint.story_sha256 === nativeStory && pending !== null &&
+    const inspectionAvailable = !generic && !draft && !inside && checkpoint.story_sha256 === nativeStory && pending !== null &&
       (purpose === "native_objects" || validateImage(image, this.executor).ok) &&
       lookupFixtureCapability(checkpoint, "inspect.visible_objects", pending).ok;
     if (inspectionAvailable) capabilities.push(nativeInspectionCapability);
@@ -436,9 +585,14 @@ readonly fixtureProfile: FixtureProfile;
     const restored_from = draft ? undefined : this.store.restoreOrigin(image.snapshot.head);
     const context = fixtureContext.parse({
       ...(restored_from ? { restored_from } : {}),
+      ...(adventure ? { adventure } : {}),
+      ...(generic ? { native_latest: (() => {
+        const { observation } = genericView(nativePayload.parse(image.native).checkpoint);
+        return [observation.text, ...(observation.status ? [observation.status] : [])];
+      })() } : {}),
       head, state: draft ? "draft" : "active", mode: mode.value.mode, story_sha256: checkpoint.story_sha256,
       pending_input: pending,
-      operations: draft ? ["initial_directive"] : [
+      operations: generic ? (pending === "halted" ? [] : ["play"]) : draft ? ["initial_directive"] : [
         ...(!inside ? ["play"] : []), "editor_assignment", "policy_amendment", "inspect",
         ...(inspectionAvailable ? ["native.inspect"] : []),
         ...(relocationAvailable ? ["native.relocate"] : []),
@@ -449,7 +603,7 @@ readonly fixtureProfile: FixtureProfile;
       ...(anchorReady ? { extension_anchor: pedestalAnchor } : {}),
       ...(bridge ? { bridge: publicBridge(bridge) } : {}),
       ...(world ? { overlay_entities: sources.entities.slice(0, 64).map(({ id, label, kind }) => ({ id, label, kind })) } : {}), ...behavior,
-      clocks: draft ? null : { native: checkpoint.clocks.native, overlay: checkpoint.clocks.overlay },
+      clocks: draft || generic ? null : { native: checkpoint.clocks.native, overlay: checkpoint.clocks.overlay },
       facts: draft ? [] : facts.slice(0, contextLimits.facts),
       ...(native ? { native } : {}),
       rules: rules.slice(0, contextLimits.protections).map((rule) => ruleSummary(rule, editor && purpose === "rules")), retrieval,
@@ -469,7 +623,7 @@ readonly fixtureProfile: FixtureProfile;
       const { request_id, purpose, text, ...requested } = input;
       const head = HeadExpectation.parse({ owner_id: owner, ...requested });
       const base = this.fixtureBase(head);
-      if (!base || !text.trim() || base.draft !== (purpose === "initial")) return invalid();
+      if (!base || isGenericNative(base.image.checkpoint) || !text.trim() || base.draft !== (purpose === "initial")) return invalid();
       if (canonicalDigest(base.image.snapshot.head) !== canonicalDigest(head)) return stale();
       const id = "source:" + randomUUID();
       const record = sourceRecord.parse({ head, request_id, purpose, source: {
@@ -588,6 +742,8 @@ readonly fixtureProfile: FixtureProfile;
     return this.atomic<Preparation | { kind: "inactive"; proposal: CompilationProposal }>(() => {
       const base = this.fixtureBase(access);
       if (!base) return invalid();
+      const generic = isGenericNative(base.image.checkpoint);
+      if (generic && action.kind !== "play") return failure("CAPABILITY_MISSING", "Edit a separate version to request an edit.");
       if (action.kind === "mixed") return failure("NEEDS_CLARIFICATION", "Separate the Play attempt and Editor instruction.");
       const envelope = this.fixtureEnvelope(access, request, action);
       const id = requestKey(envelope);
@@ -599,14 +755,15 @@ readonly fixtureProfile: FixtureProfile;
         const input = action.input;
         if (canonicalDigest(base.image.snapshot.head) !== canonicalDigest(expected(envelope))) return stale();
         if (base.image.checkpoint.bridge?.owner === "remix") return nativePaused(input.kind);
-        const native = isNativeStory(base.image.checkpoint.story_sha256);
+        const native = generic || isNativeStory(base.image.checkpoint.story_sha256);
         const capability = native ? nativeInputCapability(input.kind) : fixtureCapability;
         const pending = base.image.checkpoint.native_state.pending_input.kind;
         if (input.kind !== pending) return missingCapability("Fixture input does not match the pending boundary.", "input_boundary", capability);
         const operation = input.kind === "line" ? { kind: "native.line", text: input.text } :
           { kind: "native.character", value: input.value };
         const declared = native
-          ? coveredInput(base.image.checkpoint.story_sha256, nativePayload.parse(base.image.native).checkpoint, input) : ok([fixtureNativeWrite]);
+          ? generic ? genericCovered(nativePayload.parse(base.image.native).checkpoint, input)
+            : coveredInput(base.image.checkpoint.story_sha256, nativePayload.parse(base.image.native).checkpoint, input) : ok([fixtureNativeWrite]);
         if (!declared.ok) return declared.error.status === "CAPABILITY_MISSING"
           ? missingCapability(declared.error.message, "unsupported_input", capability) : declared;
         return this.prepareTurn(access, envelope, { ...expected(envelope), version: "1.0.0", request_id: envelope.request_id,
@@ -798,7 +955,7 @@ readonly fixtureProfile: FixtureProfile;
         native_output: [], event_ids: concealed ? [] : event_ids, narration_facts: [], warnings: [], rule_ids: [], capability_ids: [] });
     }
     let facts = narration_facts;
-    const grounded = record.receipt.visibility === "player" ? groundedReceipt(record, validTransition) : undefined;
+    const grounded = record.receipt.visibility === "player" && in_fiction_result !== "unresolved" ? groundedReceipt(record, validTransition) : undefined;
     if (record.receipt.visibility === "player" && narration_facts.length > 0) {
       if (validTransition.worldChanged) {
         facts = grounded?.notes ?? [];
@@ -844,7 +1001,7 @@ readonly fixtureProfile: FixtureProfile;
         native.value.identity.adapter_build !== checkpoint.adapter_build ||
         native.value.identity.checkpoint_format !== checkpoint.checkpoint_format ||
         native.value.pending.kind !== checkpoint.native_state.pending_input.kind)) return invalid();
-    const entities = checkpoint.story_sha256 === nativeStory && native.value
+    const entities = !isGenericNative(checkpoint) && checkpoint.story_sha256 === nativeStory && native.value
       ? nativeInventoryPlanningEntities(image.snapshot.entities, nativePayload.parse(image.native).checkpoint,
         native.value.manifest.capabilities.flatMap(({ effects }) => effects)) : ok(image.snapshot.entities);
     if (!entities.ok) return entities;

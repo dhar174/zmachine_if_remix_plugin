@@ -5,6 +5,7 @@ import { limits } from "../turn/contracts.ts";
 import { capture, fingerprint, heidiStory, nativeIdentity, openStory, restore, send, storyBytes, validateStoryBytes } from "./checkpoint.ts";
 import { NativeRelocation } from "./relocation-contract.ts";
 import { applyRelocation } from "./relocation.ts";
+import { genericProfile, runGeneric } from "./generic.ts";
 import { coveredInput, interpreterInput, nativeView } from "./profiles.ts";
 
 const requests = z.discriminatedUnion("kind", [
@@ -29,11 +30,18 @@ async function main() {
     chunks.push(chunk);
   }
   const input: unknown = JSON.parse(Buffer.concat(chunks).toString("utf8"));
-  const transport = z.strictObject({ request: requests, story: z.string().optional() }).parse(
+  const transport = z.strictObject({ request: requests, story: z.string().optional(), profile: z.literal(genericProfile).optional() }).parse(
     typeof input === "object" && input !== null && "request" in input ? input : { request: input },
   );
   const { request } = transport;
   const story = transport.story === undefined ? storyBytes() : Buffer.from(transport.story, "base64");
+  if (transport.profile === genericProfile) {
+    if (transport.story === undefined || request.kind === "relocate") throw new Error("Generic Z5 requires private story bytes.");
+    const output = JSON.stringify(runGeneric(story, request));
+    if (Buffer.byteLength(output) > limits.checkpoint_bytes) throw Object.assign(new Error("Worker response limit."), { code: "E_OUTPUT" });
+    process.stdout.write(output);
+    return;
+  }
   if (!validateStoryBytes(story)) throw new Error("Unqualified story bytes.");
   const digest = createHash("sha256").update(story).digest("hex");
   const identity = nativeIdentity(digest);

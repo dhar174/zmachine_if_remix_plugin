@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { HeadExpectation } from "../contracts.ts";
 import { restoreResult, saveId, saveResult } from "../fixture/recovery-contracts.ts";
-import { compilerView, digest, fixtureContext, isEditorAction, opaque, preparedAction, publicHead, receiptView, requestAction, requestId,
+import { adventurePlayAction, compilerView, digest, fixtureContext, isEditorAction, opaque, preparedAction, publicHead, receiptView, requestAction, requestId,
   sessionRef, target } from "../fixture/session-contracts.ts";
 import { contextEntity, ContextMemory, contextLimits, FactSelection, inspectionQuery, NarrationCheck, NativeInspection,
   ReadExplanation } from "../fixture/read-contracts.ts";
@@ -45,11 +45,11 @@ const inspection = z.strictObject({ status: z.literal("INSPECTION"), context: fi
   native_inspection: NativeInspection.optional() });
 
 function route<T extends z.ZodObject, V extends z.ZodType>(
-  input: T, output: V, scope: string, description: string, write: boolean, destructive: boolean,
+  input: T, output: V, scope: string | readonly string[], description: string, write: boolean, destructive: boolean,
   run: (principal: Principal, args: z.output<T>) => Result<z.input<V>> | Promise<Result<z.input<V>>>,
 ) {
   return { input, output: z.strictObject({ version, result: z.union([output, failureView.omit({ version: true })]) }),
-    scope, description, write, destructive,
+    requiredScopes: typeof scope === "string" ? [scope] : [...scope], description, write, destructive,
     run(principal: Principal, raw: unknown) {
       const args = input.safeParse(raw);
       return args.success ? run(principal, args.data) : failure("VALIDATION_FAILED", "Tool arguments failed schema validation.");
@@ -113,7 +113,9 @@ export function fixtureTools(service: TurnService, origin: string, browserAvaila
       if (!result.ok) return result;
       if (!browserAvailable) return unavailable();
       return ok({ status: "NEEDS_BROWSER_CONTROL" as const, current_mode: result.value.mode, requested_mode: args.mode,
-        control_url: browserUrl("/fixture-control", { session_id: args.session_id, branch_id: args.branch_id, request_id: args.request_id }) });
+        control_url: result.value.adventure
+          ? browserUrl("/private-session", { session_id: args.session_id, branch_id: args.branch_id })
+          : browserUrl("/fixture-control", { session_id: args.session_id, branch_id: args.branch_id, request_id: args.request_id }) });
     }),
     prepare_turn: route(z.strictObject({ version, target, action: preparedAction }),
       z.discriminatedUnion("status", [prepared, inactive, committed]),
@@ -142,6 +144,14 @@ export function fixtureTools(service: TurnService, origin: string, browserAvaila
           args.candidate_id, args.diff_digest, browserAvailable);
         return result.ok ? ok(committedView(service.viewFixtureReceipt(result.value))) : result;
       }),
+    ...(service.privateZ5Beta ? {
+      play_adventure_turn: route(z.strictObject({ version, target, action: adventurePlayAction }), committed, [scopes.stage, scopes.commit],
+        "Play one bounded action on a private adventure and return its committed receipt. Forward player input to the story unchanged.", true, false,
+        async (who, args) => {
+          const result = await service.playBeta(scoped(who, args.target), args.target, args.action);
+          return result.ok ? ok(committedView(service.viewFixtureReceipt(result.value))) : result;
+        }),
+    } : {}),
     inspect_session: route(ref.extend({ ...readOptions, query: inspectionQuery }), inspection, scopes.read,
       "Inspect authorized facts, rules, knowledge, native objects, or receipts. Native object inspection requires the current expected_head. Check narration against an exact committed receipt. Reads cost no game time.",
       false, false, (who, args) => {
@@ -155,6 +165,11 @@ export function fixtureTools(service: TurnService, origin: string, browserAvaila
       z.union([restoreControl, restoreResult]), scopes.commit,
       "Restore a combined save after independent browser approval. Retry the exact same arguments to recover the result.",
       true, true, async (who, args) => {
+        if (service.isBetaVersion(scoped(who, args.target))) {
+          if (!browserAvailable) return unavailable();
+          return ok({ status: "NEEDS_BROWSER_CONTROL" as const, control_url: browserUrl("/private-session",
+            { session_id: args.target.session_id, branch_id: args.target.branch_id }) });
+        }
         const result = await service.recovery.restore(who.owner, args.target, args.save_id, browserAvailable);
         if (!result.ok) return result;
         if (result.value.status === "RESTORED") return ok(result.value);

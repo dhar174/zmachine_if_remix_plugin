@@ -5,6 +5,7 @@ import type { Authority } from "../auth/authority.ts";
 import type { Result } from "../ports.ts";
 import { fixtureStory } from "./synthetic-world.ts";
 import type { FixtureProfile } from "./synthetic-world.ts";
+import { isGenericNative } from "../native/generic.ts";
 import { isNativeStory } from "../native/checkpoint.ts";
 import { TurnImage, conflict, failure, invalid, limits, ok, stale } from "../turn/contracts.ts";
 import type { Access, FaultPoint, TurnExecutor } from "../turn/contracts.ts";
@@ -43,9 +44,10 @@ export class FixtureRecovery {
   private readonly atomic: Atomic;
   private readonly clock: () => number;
   private readonly fault: (point: FaultPoint) => void;
+  private readonly betaEnabled: boolean;
 
   constructor(store: TurnStore, authority: Authority, executor: TurnExecutor, profile: FixtureProfile,
-    atomic: Atomic, clock: () => number, fault: (point: FaultPoint) => void) {
+    atomic: Atomic, clock: () => number, fault: (point: FaultPoint) => void, betaEnabled = false) {
     this.store = store;
     this.authority = authority;
     this.executor = executor;
@@ -53,6 +55,7 @@ export class FixtureRecovery {
     this.atomic = atomic;
     this.clock = clock;
     this.fault = fault;
+    this.betaEnabled = betaEnabled;
   }
 
   private live(owner: Owner, request: Target): Result<TurnImage> {
@@ -62,13 +65,13 @@ export class FixtureRecovery {
     if (!image) return failure("NEEDS_APPROVAL", "Activate the fixture before saving or restoring.");
     if (canonicalDigest(image.snapshot.head) !== canonicalDigest(head)) return stale();
     const story = image.checkpoint.story_sha256;
-    if (story !== fixtureStory && (!isNativeStory(story) || this.profile !== "native-z5")) return unsupported();
+    if (story !== fixtureStory && (!isNativeStory(story) && !isGenericNative(image.checkpoint) || this.profile !== "native-z5")) return unsupported();
     return ok(image);
   }
 
-  private validate(image: TurnImage): Result<void> {
-    if (image.checkpoint.native_state.pending_input.kind === "halted" ||
-        (isNativeStory(image.checkpoint.story_sha256) && !this.executor.recreateNative)) return unsupported();
+  private validate(image: TurnImage, allowHalted = false): Result<void> {
+    if (!allowHalted && image.checkpoint.native_state.pending_input.kind === "halted" ||
+        ((isNativeStory(image.checkpoint.story_sha256) || isGenericNative(image.checkpoint)) && !this.executor.recreateNative)) return unsupported();
     try {
       const valid = validateImage(image, this.executor);
       if (!valid.ok) return valid;
@@ -80,6 +83,7 @@ export class FixtureRecovery {
 
   save(owner: Owner, request: Target): Result<z.infer<typeof saveResult>> {
     return this.atomic(() => {
+      if (!this.betaEnabled && this.store.betaAdventure(fullHead(owner, request))) return invalid();
       const id = keyFor("save", owner, request);
       const digest = canonicalDigest(request);
       const prior = this.store.recoveryRequest(id);
@@ -157,13 +161,16 @@ export class FixtureRecovery {
     });
   }
 
-  restore(owner: Owner, request: Target, save_id: string, browserAvailable: boolean): Promise<Result<RestoreResponse>> {
+  restore(owner: Owner, request: Target, save_id: string, browserAvailable: boolean, trustedSelection = false): Promise<Result<RestoreResponse>> {
     const id = keyFor("restore", owner, request);
     const digest = canonicalDigest({ target: request, save_id });
     const running = this.inFlight.get(id);
     if (running) return running.digest === digest ? running.promise : Promise.resolve(conflict());
 
     const start = this.atomic<RestoreResponse | Claimed>(() => {
+      const beta = this.store.betaAdventure(fullHead(owner, request));
+      if (beta && !this.betaEnabled) return invalid();
+      if (trustedSelection !== Boolean(beta) || beta && !browserAvailable) return noBrowser();
       const prior = this.store.recoveryRequest(id);
       if (prior && prior.digest !== digest) return conflict();
       if (prior?.result) return ok(restoreResult.parse(prior.result));
@@ -173,7 +180,7 @@ export class FixtureRecovery {
       const head = current.value.snapshot.head;
       const saved = this.store.savedSession(head, save_id);
       if (!saved) return invalid();
-      const valid = this.validate(current.value);
+      const valid = this.validate(current.value, trustedSelection);
       if (!valid.ok) return valid;
       const source = this.source(current.value, saved);
       if (!source.ok) return source;
@@ -192,7 +199,11 @@ export class FixtureRecovery {
       const next = { id: "restore:" + randomUUID(), target: request, base: current.value.checkpoint.checkpoint_id,
         base_digest: canonicalDigest(current.value), save: saved, epoch: epoch.value, expires: this.clock() + approvalLifetime };
       this.store.bindRecovery(id, digest, next);
-      return ok({ status: "NEEDS_BROWSER_CONTROL", id: next.id });
+      if (!trustedSelection) return ok({ status: "NEEDS_BROWSER_CONTROL", id: next.id });
+      const claim = randomUUID();
+      this.store.approveRestore(id);
+      this.store.claimRestore(id, claim);
+      return ok({ intent: next, image: source.value, claim });
     });
     if (!start.ok) return Promise.resolve(start);
     if ("status" in start.value) return Promise.resolve(ok(start.value));
@@ -211,7 +222,7 @@ export class FixtureRecovery {
   }
 
   private async publish(owner: Owner, id: string, { intent, image, claim }: Claimed): Promise<Result<RestoreResult>> {
-    if (isNativeStory(image.checkpoint.story_sha256)) {
+    if (isNativeStory(image.checkpoint.story_sha256) || isGenericNative(image.checkpoint)) {
       const recreated = await this.executor.recreateNative?.(image, AbortSignal.timeout(limits.turn_ms));
       if (!recreated) return unsupported();
       if (!recreated.ok) return recreated;

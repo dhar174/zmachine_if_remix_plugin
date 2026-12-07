@@ -33,7 +33,7 @@
 // ==============================================================================
 
 const { createIfvmsAdapter, getAdapterStoryIdentity, REVISION } = require('../../vm-io/adapters/ifvms-adapter.js');
-const { implementationIdentity, capabilityStatement } = require('./checkpoint-contract.js');
+const { implementationIdentity, wireIdentity, capabilityStatement } = require('./checkpoint-contract.js');
 const {
     FORMAT, SCHEMA_VERSION, CheckpointError,
     sha256Hex, cloneJson, canonicalEnvelopeString, validateEnvelope,
@@ -120,7 +120,7 @@ function captureCheckpoint(adapter, context) {
         identity: {
             storySha256: storyIdentity.storySha256,
             storySize: storyIdentity.storySize,
-            ...implementationIdentity(),
+            ...(context.legacyWireIdentity ? wireIdentity() : implementationIdentity()),
             schema: SCHEMA_VERSION,
         },
         boundary: kind === 'line'
@@ -149,6 +149,7 @@ function captureCheckpoint(adapter, context) {
         storySha256: context.storySha256,
         storySize: context.storySize,
         runtimeRevision: REVISION,
+        legacyWireIdentity: context.legacyWireIdentity,
     });
     return envelope;
 }
@@ -167,7 +168,7 @@ function windowsPayload(vm) {
 // topology qualification is checked afterward, still inside the isolated
 // candidate and before restored requests/readiness (#47).
 // Returns the restored adapter (same interface as createIfvmsAdapter).
-function restoreCheckpoint(envelope, storyBytes, expected = {}) {
+function restoreCheckpoint(envelope, storyBytes, expected = {}, createAdapter = createIfvmsAdapter) {
     // Derive identity from the supplied story bytes, never from the envelope
     // or a caller's expected digest. The caller may impose matching expected
     // values, but cannot override the actual story or pinned runtime.
@@ -185,6 +186,7 @@ function restoreCheckpoint(envelope, storyBytes, expected = {}) {
         storySize: trustedStory.length,
         runtimeRevision: REVISION,
         storyBytes: trustedStory,
+        legacyWireIdentity: expected.legacyWireIdentity,
     });
 
     // The vendored ZVM mutates the story buffer in place: ZVM.prepare wraps
@@ -194,14 +196,17 @@ function restoreCheckpoint(envelope, storyBytes, expected = {}) {
     // into the next (observed: a second in-process start saw the first run's
     // taken key and turn counter).  Copies are cheap at fixture size.
     const storyCopy = Buffer.from(trustedStory);
-    const adapter = createIfvmsAdapter(storyCopy);
+    const adapter = createAdapter(storyCopy);
     const { state, vm, Glk, settle } = adapter.__g1bInternals();
 
     // Normal startup: identify, restart, run to the FIRST input boundary.  The
     // fresh run's transcript/request state is transient and fully replaced
     // below; it also guarantees restore_file finds windows, origram and a
     // pristine stack, exactly like upstream's autorestore path.
-    adapter.start();
+    const opening = adapter.start();
+    if (createAdapter !== createIfvmsAdapter && (opening.errors.length || opening.unexpectedGlk.length)) {
+        throw new CheckpointError('E_OPENING', 'cannot recreate the generic startup');
+    }
     assertMatchingWindowTopology(vm, envelope.payload.windows);
 
     // Core VM state: memory, stacks, frames, pc.  A Quetzal IFhd mismatch

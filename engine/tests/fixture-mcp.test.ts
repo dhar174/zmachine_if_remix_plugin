@@ -24,6 +24,7 @@ import { createDemoTrace } from "../src/mcp/demo-trace.ts";
 import { scopes } from "../src/mcp/tools.ts";
 import { capture, checkpointView, fingerprint, heidiStory, nativePayload, nativeStory, openStory, priorFixtureAdapter,
   priorInspectionAdapter, priorRelocationAdapter, priorWorkerTransportAdapter, restore, send, storyBytes } from "../src/native/checkpoint.ts";
+import { genericView, runGeneric } from "../src/native/generic.ts";
 import { createNativeFixtureExecutor } from "../src/native/executor.ts";
 import { previewPolicy } from "../src/policy/policy-resolver.ts";
 import { TurnImage, failure } from "../src/turn/contracts.ts";
@@ -61,15 +62,16 @@ const protection = (id: string, field: string) => ({
 
 async function harness(directory: string, browserEnabled = true, fault?: (point: FaultPoint) => void,
   profile: "synthetic" | "synthetic-rules" | "native-z5" = "synthetic", clock = Date.now, transfers = false,
-  heidiTrial = true, trace?: ReturnType<typeof createDemoTrace>) {
+  heidiTrial = true, trace?: ReturnType<typeof createDemoTrace>, privateZ5Beta = false) {
   const executor = profile === "native-z5" ? createNativeFixtureExecutor() : createFixtureExecutor();
   const service = new TurnService(join(directory, "fixture.sqlite"), executor, clock, fault, profile,
-    transfers ? { key: Buffer.alloc(32, 42), heidiTrial } : undefined);
+    transfers ? { key: Buffer.alloc(32, 42), heidiTrial, privateZ5Beta } : undefined);
   const auth = {
     authenticate: (req: IncomingMessage) => {
       const token = req.headers.authorization;
       return Promise.resolve(token ? { owner: token === "Bearer other" ? other : owner,
-        scopes: new Set(token === "Bearer reader" ? [scopes.read] : Object.values(scopes)) } : undefined);
+        scopes: new Set(token === "Bearer reader" ? [scopes.read] :
+          token === "Bearer commit-only" ? [scopes.commit] : Object.values(scopes)) } : undefined);
     },
     browser: (req: IncomingMessage) => req.headers.cookie === "fixture=owner" ? { owner, csrf: "csrf-owner" } :
       req.headers.cookie === "fixture=other" ? { owner: other, csrf: "csrf-other" } : undefined,
@@ -3145,7 +3147,7 @@ void test("v1 store upgrade preserves the prior head and stored receipt", async 
       assert.ok(take(migrated.issueFixtureLaunch(owner)).startsWith("launch:"));
       const observed = new DatabaseSync(path, { readOnly: true });
       try {
-        assert.equal(observed.prepare("PRAGMA user_version").get()?.user_version, 4);
+        assert.equal(observed.prepare("PRAGMA user_version").get()?.user_version, 5);
         assert.deepEqual(observed.prepare("SELECT parent FROM checkpoint_links WHERE id=?")
           .get(committed.receipt.post_checkpoint)?.parent, committed.receipt.pre_checkpoint);
         assert.equal(observed.prepare("SELECT COUNT(*) AS total FROM heads").get()?.total, 1);
@@ -3340,7 +3342,7 @@ for (const profile of ["fixture-line", "fixture-character", "heidi"] as const) {
       assert.equal(into.checkpoint.adapter_build, priorFixtureAdapter);
       const legacy = new DatabaseSync(join(sourceDir, "fixture.sqlite"), { readOnly: true });
       try {
-        assert.equal(legacy.prepare("PRAGMA user_version").get()?.user_version, 4);
+        assert.equal(legacy.prepare("PRAGMA user_version").get()?.user_version, 5);
       } finally { legacy.close(); }
     }
     const check = createNativeFixtureExecutor();
@@ -3469,3 +3471,169 @@ for (const profile of ["fixture-line", "fixture-character", "heidi"] as const) {
     }
   });
 }
+
+void test("private Z5 beta starts Original and restores the owner's selected version after restart", async () => {
+  const directory = mkdtempSync(join(tmpdir(), "zirp-private-beta-"));
+  const openService = () => harness(directory, true, undefined, "native-z5", Date.now, true, false, undefined, true);
+  let fixture = await openService();
+  const catalog = z.object({ tools: z.array(z.object({ name: z.string(), annotations: z.object({ destructiveHint: z.boolean() }) })) });
+  const refSchema = z.object({ session_id: z.string(), branch_id: z.string() });
+  const uploadSchema = z.object({ ok: z.literal(true), value: z.object({ original: refSchema, modified: refSchema }) });
+  try {
+    const tools = catalog.parse(await fixture.rpc("tools/list", {})).tools;
+    assert.equal(tools.find(({ name }) => name === "play_adventure_turn")?.annotations.destructiveHint, false);
+    const headers = { "x-upload-purpose": "beta-original", "x-import-request": randomUUID() };
+    const bytes = process.env.ZIRP_BETA_ACCEPTANCE_Z5 ? readFileSync(process.env.ZIRP_BETA_ACCEPTANCE_Z5) : storyBytes();
+    const upload = await fixture.upload("/private-story", bytes, "owner", headers);
+    assert.equal(upload.status, 200, await upload.clone().text());
+    const { original, modified } = uploadSchema.parse(await upload.json()).value;
+    assert.deepEqual(uploadSchema.parse(await (await fixture.upload("/private-story", bytes, "owner", headers)).json()).value, { original, modified });
+    const originalRef = { version, ...original };
+    const read = async () => context.parse(await fixture.call("get_turn_context", originalRef)).context;
+    const opening = await read();
+    assert.equal(opening.state, "active");
+    assert.equal(opening.mode, "PLAY");
+    assert.equal(opening.pending_input, "line");
+    assert.equal(opening.native?.opening.command, null);
+    assert.equal(opening.native?.projection, null);
+    assert.equal(opening.adventure?.version, "original");
+    assert.ok(opening.native_latest?.[0]);
+    assert.equal(outcome.parse(await fixture.call("get_turn_context", originalRef, "other")).status, "VALIDATION_FAILED");
+
+    async function move(head: Context["head"], text: string, request_id = "request:" + randomUUID()) {
+      const args = { version, target: { ...head, request_id }, action: { kind: "play", input: { kind: "line", text } } };
+      const [first, second] = await Promise.all([fixture.call("play_adventure_turn", args), fixture.call("play_adventure_turn", args)]);
+      const result = receipt.parse(first).receipt;
+      assert.deepEqual(receipt.parse(second).receipt, result);
+      const conflict = await fixture.call("play_adventure_turn", { ...args, action: { kind: "play", input: { kind: "line", text: "zzz" } } });
+      assert.equal(z.object({ subtype: z.string() }).parse(conflict).subtype, "IDEMPOTENCY_CONFLICT");
+      return result;
+    }
+    const denied = await fixture.call("play_adventure_turn", { version, target: { ...opening.head, request_id: "request:commit-only" },
+      action: { kind: "play", input: { kind: "line", text: "look" } } }, "commit-only");
+    assert.equal(outcome.parse(denied).status, "INSUFFICIENT_SCOPE");
+    const refused = await move(opening.head, "xyzzy");
+    assert.equal(refused.in_fiction_result, "unresolved");
+    assert.ok(refused.native_output[0]);
+    if (process.env.ZIRP_BETA_ACCEPTANCE_Z5) assert.match(refused.native_output[0], /not a verb/iu);
+    const saved = await read();
+    const save_id = await saveCombined(fixture, saved.head, "request:beta-save");
+    const failedSave = await fixture.call("play_adventure_turn", { version, target: { ...saved.head, request_id: "request:story-file-save" },
+      action: { kind: "play", input: { kind: "line", text: "save" } } });
+    assert.match(z.object({ message: z.string() }).parse(failedSave).message, /game-managed save or restore/u);
+    assert.deepEqual((await read()).head, saved.head);
+    const browserMode = await fixture.post("/fixture-mode", { ...saved.head, request_id: "request:original-mode", command: "/edit" });
+    assert.equal(browserMode.status, 404);
+    const browserSource = await fixture.post("/fixture-source", { ...saved.head, request_id: "request:original-directive",
+      purpose: "assignment", text: "Set the room label to Lantern Room." });
+    assert.equal(browserSource.status, 404);
+    const advanced = await move(saved.head, "look");
+    await fixture.close();
+    fixture = await openService();
+    const resumed = await read();
+    assert.equal(resumed.head.expected_revision, advanced.revision);
+    assert.deepEqual(resumed.native_latest, advanced.native_output);
+    const args = { ...resumed.head, save_id, request_id: "request:beta-load" };
+    const before = await fixture.call("restore_session", { version, target: { ...resumed.head, request_id: args.request_id }, save_id });
+    assert.equal(outcome.parse(before).status, "NEEDS_BROWSER_CONTROL");
+    assert.deepEqual((await read()).head, resumed.head);
+    assert.equal((await fixture.post("/beta-load", { ...args, csrf: "bad" })).status, 403);
+    assert.equal((await fixture.post("/beta-load", args, "other")).status, 404);
+    assert.equal((await fixture.post("/beta-load", { ...args, ...modified })).status, 404);
+    const loaded = await fixture.post("/beta-load", args);
+    assert.equal(loaded.status, 303, await loaded.clone().text());
+    const restored = await read();
+    assert.notEqual(restored.head.generation_id, resumed.head.generation_id);
+    assert.deepEqual(restored.restored_from, saved.head);
+    assert.deepEqual(restored.native_latest, refused.native_output);
+    assert.equal((await fixture.post("/beta-load", args)).status, 303);
+    assert.deepEqual((await read()).head, restored.head);
+    assert.match(await (await fixture.get(loaded.headers.get("location") ?? "/missing")).text(), /Continued from saved revision/u);
+    assert.equal((await move(restored.head, "look")).in_fiction_result, "unresolved");
+    await move((await read()).head, "quit");
+    await move((await read()).head, "yes");
+    const halted = await read();
+    assert.equal(halted.pending_input, "halted");
+    const reset = await fixture.post("/beta-load", { ...halted.head, save_id, request_id: "request:load-after-halt" });
+    assert.equal(reset.status, 303, await reset.clone().text());
+    assert.deepEqual((await read()).restored_from, saved.head);
+  } finally {
+    await fixture.close();
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+void test("private Z5 beta commits a fixture edit only in Modified", async () => {
+  const directory = mkdtempSync(join(tmpdir(), "zirp-private-beta-edit-"));
+  const fixture = await harness(directory, true, undefined, "native-z5", Date.now, true, false, undefined, true);
+  try {
+    const result = take(await fixture.service.uploadBeta(owner, randomUUID(), "original", storyBytes()));
+    const original = { version, ...result.original };
+    const originalContext = context.parse(await fixture.call("get_turn_context", original)).context;
+    const saved = await saveCombined(fixture, originalContext.head, "request:original");
+    const opened = await fixture.post("/beta-version", { ...result.original, version: "edit" });
+    assert.equal(opened.status, 303, await opened.clone().text());
+    const draft = context.parse(await fixture.call("get_turn_context", { version, ...result.modified })).context;
+    assert.equal(draft.state, "draft");
+    assert.equal(draft.mode, "EDITOR");
+    assert.notEqual(draft.head.branch_id, original.branch_id);
+    assert.equal((await fixture.post("/beta-version", { ...result.original, version: "modified" })).status, 404);
+    const modified = await activateFixture(fixture, draft);
+    const selected = await fixture.post("/beta-version", { ...result.original, version: "modified" });
+    assert.equal(selected.status, 303, await selected.clone().text());
+    const active = context.parse(await fixture.call("get_turn_context", modified)).context;
+    assert.equal(active.mode, "PLAY");
+    assert.equal(active.adventure?.version, "modified");
+    assert.ok(active.facts.some(({ value }) => value === "Lantern Room"));
+    const turn = { version, target: { ...active.head, request_id: "request:modified-look" }, action: { kind: "play", input: { kind: "line", text: "look" } } };
+    assert.equal(receipt.parse(await fixture.call("play_adventure_turn", turn)).receipt.status, "COMMITTED");
+    assert.equal((await fixture.post("/beta-version", { ...result.modified, version: "original" })).status, 303);
+    assert.deepEqual(context.parse(await fixture.call("get_turn_context", original)).context, originalContext);
+    const details = take(fixture.service.betaDetails({ owner_id: owner, ...result.original }));
+    assert.deepEqual(details.saves.map(({ save_id }) => save_id), [saved]);
+  } finally {
+    await fixture.close();
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+void test("generic Z5 preserves host and story-seeded randomness and recreates a character prompt", () => {
+  const bytes = storyBytes();
+  const first = runGeneric(bytes, { kind: "bootstrap" }).checkpoint;
+  const command = (checkpoint: typeof first, text: string) =>
+    runGeneric(bytes, { kind: "execute", checkpoint, input: { kind: "line", text } }).checkpoint;
+  assert.equal(first.rng.vm_seed, 0);
+  const unseeded = command(first, "roll");
+  assert.notEqual(unseeded.rng.current, first.rng.current);
+  assert.match(unseeded.observation.text, /\[F08:roll=[1-6]\]/u);
+  assert.deepEqual(command(first, "roll"), unseeded);
+  const seeded = command(unseeded, "seed 42");
+  const next = command(seeded, "roll");
+  assert.notEqual(next.rng.vm_seed, seeded.rng.vm_seed);
+  assert.equal(next.rng.current, seeded.rng.current);
+  assert.deepEqual(command(seeded, "roll"), next);
+  const character = command(next, "menu");
+  assert.equal(genericView(character).pending.kind, "character");
+  assert.deepEqual(runGeneric(bytes, { kind: "verify", checkpoint: character }).checkpoint, character);
+  const exited = runGeneric(bytes, { kind: "execute", checkpoint: character, input: { kind: "character", value: "b" } }).checkpoint;
+  assert.match(exited.observation.text, /menu-choice=beta/u);
+  assert.equal(genericView(exited).pending.kind, "line");
+});
+
+void test("generic Z5 emits fresh status text and bounds shim history across continuations", () => {
+  const bytes = storyBytes();
+  const bootstrap = runGeneric(bytes, { kind: "bootstrap" }).checkpoint;
+  let checkpoint = bootstrap;
+  const recorded = z.object({ payload: z.object({ requestLog: z.array(z.unknown()),
+    publishedOutput: z.object({ output: z.string(), gridOutput: z.string() }) }) });
+  for (let move = 1; move <= 12; move++) {
+    checkpoint = runGeneric(bytes, { kind: "execute", checkpoint, input: { kind: "line", text: "look" } }).checkpoint;
+    assert.match(checkpoint.observation.status, new RegExp("Moves: " + move + "$", "u"));
+    assert.equal(checkpoint.observation.status.match(/Moves:/gu)?.length, 1);
+    assert.ok(recorded.parse(checkpoint.vm).payload.requestLog.length <= 1);
+  }
+  assert.deepEqual(runGeneric(bytes, { kind: "verify", checkpoint }).checkpoint, checkpoint);
+  const confirmRestart = runGeneric(bytes, { kind: "execute", checkpoint, input: { kind: "line", text: "restart" } }).checkpoint;
+  assert.throws(() => runGeneric(bytes, { kind: "execute", checkpoint: confirmRestart, input: { kind: "line", text: "yes" } }),
+    { code: "E_RESTART" });
+});

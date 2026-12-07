@@ -53,7 +53,7 @@ export type Execution = {
   bridge?: BridgeState;
   effects: readonly EffectRef[];
   time_cost: number;
-  outcome: "success" | "failure";
+  outcome: "success" | "failure" | "unresolved";
   output: readonly string[];
   events: readonly Json[];
   facts: readonly string[];

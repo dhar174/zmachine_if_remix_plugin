@@ -7,6 +7,7 @@ import type { NativeInput } from "./checkpoint.ts";
 import { nativeEffects, observe, observeFixtureReceipt, projectEntities, publicProjection, resolveInput } from "./fixture-rules.ts";
 import { hasRelocationEvent, NativeRelocationEvent, relocationCapability } from "./relocation-contract.ts";
 import { nativeInventoryTransitionConsistent, observeRelocation, relocationCoverage } from "./relocation.ts";
+import { genericView, isGenericNative, observeGeneric } from "./generic.ts";
 import { heidiEffects, heidiEntities, heidiProjection, heidiView, observeHeidi, observeHeidiReceipt } from "./heidi-rules.ts";
 
 export const nativeView = (story: string, checkpoint: Json) =>
@@ -35,6 +36,20 @@ export function nativeReceiptMatches(previous: TurnImage | undefined, image: Tur
   const current = image.checkpoint;
   const story = current.story_sha256;
   const relocationEvent = hasRelocationEvent(events);
+  if (isGenericNative(current)) {
+    if (!previous || !isGenericNative(previous.checkpoint) || previous.checkpoint.story_sha256 !== story || relocationEvent ||
+        receipt.in_fiction_result !== "unresolved" || receipt.time_cost !== 0 || receipt.narration_facts.length !== 0 ||
+        receipt.visibility !== "player" || canonicalJson(previous.checkpoint.clocks) !== canonicalJson(current.clocks)) return false;
+    try {
+      const before = nativePayload.parse(previous.native);
+      const after = nativePayload.parse(image.native);
+      const input = genericView(after.checkpoint).observation.input;
+      if (!input || canonicalJson(before.opening) !== canonicalJson(after.opening)) return false;
+      const observed = observeGeneric(before.checkpoint, after.checkpoint, input);
+      return observed.ok && canonicalJson([...events]) === canonicalJson(observed.value.events) &&
+        canonicalJson(receipt.native_output) === canonicalJson(observed.value.output);
+    } catch { return false; }
+  }
   if (relocationEvent !== record.capability_ids.includes(relocationCapability)) return false;
   if (!isNativeStory(story)) return !relocationEvent;
   const nonNativeResult = receipt.native_output.length === 0 && receipt.in_fiction_result === "success";
