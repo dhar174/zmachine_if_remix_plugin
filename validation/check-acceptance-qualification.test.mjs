@@ -43,6 +43,7 @@ test("qualification reporting keeps candidate, host and waiver evidence distinct
 
   await t.test("accepts exact optional candidate input identities", () => {
     const copy = structuredClone(plan);
+    copy.candidate.source_revision = null;
     copy.candidate.hardening_revision = "a".repeat(40);
     copy.candidate.packaging_checker_revision = "b".repeat(40);
     copy.candidate.package_report_revision = "c".repeat(40);
@@ -486,7 +487,10 @@ test("qualification reporting keeps candidate, host and waiver evidence distinct
     ["a package digest with the wrong type", (copy) => { copy.candidate.plugin_sha256 = ["a".repeat(64)]; }, /Invalid candidate plugin_sha256/],
     ["an unpinned package report", (copy) => { copy.candidate.package_report_revision = "latest"; }, /Invalid candidate package_report_revision/],
     ["an empty runtime version", (copy) => { copy.candidate.node_version = " "; }, /Invalid candidate node_version/],
-    ["an unpinned external procedure", (copy) => { target(copy, "package-and-install").references[0].revision = "main"; }, /external procedure is not pinned/],
+    ["an unpinned external procedure", (copy) => {
+      const reference = target(copy, "package-and-install").references.find(({ kind }) => kind === "external_commit");
+      reference.revision = "main";
+    }, /external procedure is not pinned/],
     ["a blocked target without a missing input", (copy) => { target(copy, "candidate-engine-suite").inputs.forEach((input) => { input.state = "needed"; }); }, /specific missing input/],
     ["a waiver without recorded waiver evidence", (copy) => { target(copy, "spoiler-trials-issue26").waiver_evidence_ids = ["A41-issue26-deterministic"]; }, /recorded waiver evidence/],
     ["an omitted spoiler waiver", (copy) => { target(copy, "spoiler-trials-issue26").waiver_evidence_ids.pop(); }, /Both issue #26 spoiler waivers/],
@@ -497,7 +501,10 @@ test("qualification reporting keeps candidate, host and waiver evidence distinct
       trial.inputs.forEach((input) => { input.state = "available"; });
       trial.evidence_ids = ["A41-issue26-deterministic"];
     }, /evidence does not prove the selected candidate/],
-    ["a claimed candidate pass with no candidate", (copy) => { target(copy, "live-model-candidate").status = "passed"; }, /requires a candidate revision/],
+    ["a claimed candidate pass with no candidate", (copy) => {
+      copy.candidate.source_revision = null;
+      target(copy, "live-model-candidate").status = "passed";
+    }, /requires a candidate revision/],
     ["a previous model run assigned to another candidate", (copy) => {
       copy.candidate.source_revision = "9".repeat(40);
       const trial = target(copy, "live-model-candidate");
