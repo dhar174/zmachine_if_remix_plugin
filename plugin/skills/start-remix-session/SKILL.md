@@ -5,9 +5,9 @@ description: Open or continue a private adventure, or start a fixture remix draf
 
 Read the [v1 fixture contract](../../references/fixture-mcp.v1.md).
 
-Ask the user to open the configured browser control page and consent. Have the owner select a supported file when the page offers private story import.
+If the player gives a session and branch, call `get_turn_context` directly. For a new private story, offer the configured owner-authenticated story picker. Have the owner select and approve the file there.
 
-For the private Z5 beta, use the existing owner-authenticated upload page. **Play Original** starts the story with no directive. **Edit** opens a separate draft. If the owner provides the session and branch references from an adventure page, use `get_turn_context` directly. Show the actual opening for a new Original, or the latest verified story output and pending prompt when reconnecting. Use the adventure page for version selection.
+For the private Z5 beta, **Play Original** starts the story with no directive. **Edit** opens a separate draft. Present the actual opening or latest verified output in readable prose or quotations. Address the player in the story's voice, preserve its words, and invite their next action at the real prompt. Use the adventure page for version selection. Avoid routine setup and qualification language once the player is in the story.
 
 For an imported combined save, use the session and branch IDs returned by the private browser page with `get_turn_context`. Describe the restored Play state and pending input from that context, then continue from the restored head.
 

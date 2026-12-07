@@ -104,16 +104,16 @@ def host_files(source, registration, revision):
         "skills": "./skills/",
         "apps": "./.app.json",
         "interface": {
-            "displayName": f"Z-machine Remix QA {short_revision}",
+            "displayName": f"Z-machine Remix {short_revision}",
             "shortDescription": "Private interactive fiction",
-            "longDescription": "Test the bundled interactive fiction fixture with the existing private connection.",
+            "longDescription": "Play and resume your private Z-machine adventures with the existing connection.",
             "developerName": "Z-machine IF Remix project",
             "category": "Entertainment",
-            "capabilities": ["Start a fixture story", "Play and inspect the world", "Review exact editor changes"],
-            "defaultPrompt": ["Start the private fixture qualification."],
+            "capabilities": ["Open a private adventure", "Play and inspect the world", "Review exact editor changes"],
+            "defaultPrompt": ["Open or resume a private Z-machine adventure."],
         },
         "author": {"name": "Z-machine IF Remix project"},
-        "keywords": ["interactive-fiction", "qualification"],
+        "keywords": ["interactive-fiction", "z-machine"],
     }
     files = {path.removeprefix("plugin/"): content for path, content in source.items() if path != MANIFEST}
     files["references/source-plugin-manifest.json"] = source[MANIFEST]
