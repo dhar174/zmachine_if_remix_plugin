@@ -1,17 +1,23 @@
 // Two synthetic owners use the same request ID while one owned worker is suspended.
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
+import { join, resolve, sep } from "node:path";
 import { performance } from "node:perf_hooks";
 import { DatabaseSync } from "node:sqlite";
 import { setTimeout as delay } from "node:timers/promises";
-import { OwnerId } from "../engine/dist/contracts.js";
-import { nativePayload } from "../engine/dist/native/checkpoint.js";
-import { createNativeFixtureExecutor, enableNativeWorkerSupervision, openNativeFixture } from "../engine/dist/native/executor.js";
-import { coveredInput } from "../engine/dist/native/profiles.js";
-import { TurnService } from "../engine/dist/turn/service.js";
+import { pathToFileURL } from "node:url";
 
-const journalPath = "/tmp/zirp-101-concurrent-supervisor.sqlite";
-const storePath = "/tmp/zirp-101-concurrent-service.sqlite";
+const [packageRoot, scratchDirectory = "/tmp"] = process.argv.slice(2);
+const compiled = packageRoot
+  ? pathToFileURL(resolve(packageRoot, "engine/dist") + sep)
+  : new URL("../engine/dist/", import.meta.url);
+const load = (file) => import(new URL(file, compiled));
+const [{ OwnerId }, { nativePayload }, { createNativeFixtureExecutor, enableNativeWorkerSupervision, openNativeFixture },
+  { coveredInput }, { TurnService }] = await Promise.all([
+  load("contracts.js"), load("native/checkpoint.js"), load("native/executor.js"), load("native/profiles.js"), load("turn/service.js"),
+]);
+const journalPath = join(scratchDirectory, "zirp-101-concurrent-supervisor.sqlite");
+const storePath = join(scratchDirectory, "zirp-101-concurrent-service.sqlite");
 const take = (result) => { assert.ok(result.ok, JSON.stringify(result.error)); return result.value; };
 const read = (path, query, ...parameters) => {
   const db = new DatabaseSync(path, { readOnly: true });
@@ -44,12 +50,18 @@ assert.notEqual(requests[0].head.owner_id, requests[1].head.owner_id);
 assert.notEqual(requests[0].candidate, requests[1].candidate);
 const before = checkpoints();
 const settled = [false, false];
-const turns = requests.map((request, index) => service.commitTurn(request.head, request.envelope, request.candidate)
-  .then((result) => { settled[index] = true; return { index, result }; }));
+const startTurn = (index) => {
+  const request = requests[index];
+  return service.commitTurn(request.head, request.envelope, request.candidate)
+    .then((result) => { settled[index] = true; return { index, result }; });
+};
+// Start only the faulted owner until its running lease is identified and suspended.
+const interruptedTurn = startTurn(0);
 const observationStart = performance.now();
 let active;
-while (!settled.some(Boolean) && performance.now() - observationStart < 4_500) {
+while (!settled[0] && performance.now() - observationStart < 4_500) {
   const rows = read(journalPath, "SELECT lease,container FROM launches WHERE state='running' AND container IS NOT NULL");
+  assert.ok(rows.length < 2, "Only the first synthetic owner may have a running worker before suspension.");
   for (const row of rows) {
     assert.match(row.lease, /^[a-f0-9]{32}$/u);
     assert.match(row.container, /^[a-f0-9]{64}$/u);
@@ -63,17 +75,22 @@ while (!settled.some(Boolean) && performance.now() - observationStart < 4_500) {
   if (active) break;
   await delay(15);
 }
-assert.ok(active, "Neither owned worker container was observed running before settlement.");
+assert.ok(active, "The first owner's worker must be observed running before suspension.");
+const claimed = read(storePath, "SELECT id FROM requests WHERE claim IS NOT NULL");
+assert.equal(claimed.length, 1);
+assert.equal(JSON.parse(claimed[0].id).owner_id, requests[0].head.owner_id);
 const suspended = docker("kill", "--signal", "STOP", active.container);
 assert.ifError(suspended.error);
 assert.equal(suspended.status, 0, suspended.stderr);
 assert.equal(suspended.stderr, "");
 assert.equal(suspended.stdout.trim(), active.container);
-const first = await Promise.race(turns);
+const healthyTurn = startTurn(1);
+const first = await Promise.race([interruptedTurn, healthyTurn]);
+assert.equal(first.index, 1);
 assert.equal(first.result.ok, true, "The healthy owner must commit while the other turn is pending.");
-const failedIndex = first.index === 0 ? 1 : 0;
+const failedIndex = 0;
 assert.equal(settled[failedIndex], false);
-const failed = await turns[failedIndex];
+const failed = await interruptedTurn;
 assert.equal(failed.result.ok, false);
 assert.equal(failed.result.error.status, "ABORTED");
 assert.equal(failed.result.error.retry, "same_request");
@@ -122,4 +139,5 @@ assert.deepEqual(take(await service.commitTurn(retry.head, retry.envelope, retry
 assert.deepEqual(checkpoints(), after);
 service.close();
 process.stdout.write(JSON.stringify({ shared_request_id: true, healthy_committed_while_other_pending: true,
-  failed_owner_unchanged: true, failed_retry_committed_once: true, both_receipts_replayed: true, worker_removed: true }) + "\n");
+  suspended_worker_bound_to_first_owner: true, failed_owner_unchanged: true, failed_retry_committed_once: true,
+  both_receipts_replayed: true, worker_removed: true }) + "\n");

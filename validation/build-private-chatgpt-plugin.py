@@ -5,8 +5,10 @@ import argparse
 import hashlib
 import io
 import json
+import os
 import re
 import tarfile
+import tempfile
 import zipfile
 from pathlib import Path
 
@@ -59,7 +61,15 @@ def read_source_archive(raw, expected_hash, expected_revision):
 
 
 def verify_registration(raw):
-    registration = json.loads(raw)
+    def unique_keys(pairs):
+        keys = {}
+        for key, value in pairs:
+            if key in keys:
+                raise ValueError("Repeated private app registration key.")
+            keys[key] = value
+        return keys
+
+    registration = json.loads(raw, object_pairs_hook=unique_keys)
     if not isinstance(registration, dict) or set(registration) != {"apps"}:
         raise ValueError("Expected one existing registered app.")
     apps = registration["apps"]
@@ -119,6 +129,28 @@ def build_zip(files):
     return stream.getvalue()
 
 
+def write_verified_zip(output, payload, files):
+    parent = output.parent.resolve()
+    checkout = Path(__file__).resolve().parents[1]
+    if parent.is_relative_to(checkout):
+        raise ValueError("Private ChatGPT ZIP must be written outside the checkout.")
+
+    with tempfile.TemporaryDirectory(prefix=".zirp-private-zip-", dir=parent) as directory:
+        staged = Path(directory) / "candidate.zip"
+        descriptor = os.open(staged, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+        with os.fdopen(descriptor, "wb") as archive:
+            archive.write(payload)
+        if staged.read_bytes() != payload:
+            raise ValueError("Written ChatGPT archive differs.")
+        with zipfile.ZipFile(staged) as archive:
+            if (archive.namelist() != sorted(files) or archive.testzip() is not None
+                    or any(archive.read(path) != content for path, content in files.items())):
+                raise ValueError("Written ChatGPT archive failed verification.")
+
+        # The same-directory link publishes verified bytes without replacing an existing path.
+        os.link(staged, parent / output.name)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("canonical_archive", type=Path)
@@ -137,14 +169,7 @@ def main():
         verify_registration(registration)
         files = host_files(source, registration, args.source)
         payload = build_zip(files)
-        with args.output.open("xb") as stage:
-            stage.write(payload)
-        if args.output.read_bytes() != payload:
-            raise ValueError("Written ChatGPT archive differs.")
-        with zipfile.ZipFile(args.output) as archive:
-            if (archive.namelist() != sorted(files) or archive.testzip() is not None
-                    or any(archive.read(path) != content for path, content in files.items())):
-                raise ValueError("Written ChatGPT archive failed verification.")
+        write_verified_zip(args.output, payload, files)
         print(json.dumps({"source_revision": args.source, "canonical_archive_sha256": args.archive_sha256,
                           "chatgpt_zip_sha256": sha256(payload), "verified_bytes": True}))
     except (OSError, ValueError, tarfile.TarError, zipfile.BadZipFile):

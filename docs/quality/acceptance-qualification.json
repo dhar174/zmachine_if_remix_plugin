@@ -96,9 +96,9 @@
       "references": [
         { "kind": "local", "path": "docs/evidence/release-readiness.md" },
         { "kind": "external_commit", "revision": "8df8e602f6d444081eaacd960212a8d64bdd790b", "path": "engine/scripts/verify-plugin-archive.mjs" },
-        { "kind": "external_commit", "revision": "8df8e602f6d444081eaacd960212a8d64bdd790b", "path": "engine/scripts/verify-service-stage.mjs" }
+        { "kind": "external_commit", "revision": "8df8e602f6d444081eaacd960212a8d64bdd790b", "path": "engine/scripts/verify-service-package.mjs" }
       ],
-      "commands": ["node engine/scripts/verify-plugin-archive.mjs <full-candidate-commit>", "node engine/scripts/verify-service-stage.mjs <full-candidate-commit>", "node --test engine/scripts/verify-service-stage.test.mjs"],
+      "commands": ["node engine/scripts/verify-plugin-archive.mjs <full-candidate-commit>", "node engine/scripts/verify-service-package.mjs <full-candidate-commit>", "node --test engine/scripts/verify-service-package.test.mjs"],
       "working_directory": "isolated #32 worktree at 8df8e602f6d444081eaacd960212a8d64bdd790b",
       "inputs": [
         { "name": "Pinned package, checker, hashes and private-install reproduction", "state": "available" },
@@ -114,16 +114,17 @@
       "procedure_state": "partial",
       "references": [
         { "kind": "local", "path": "docs/contracts/issue-32-operator-runbook.md" },
-        { "kind": "external_commit", "revision": "8df8e602f6d444081eaacd960212a8d64bdd790b", "path": "engine/scripts/verify-service-stage.mjs" }
+        { "kind": "local", "path": "docs/contracts/issue-32-service-package-v1.md" },
+        { "kind": "external_commit", "revision": "8df8e602f6d444081eaacd960212a8d64bdd790b", "path": "engine/scripts/compiled-restore-rehearsal.mjs" }
       ],
-      "commands": ["node engine/scripts/verify-service-stage.mjs <full-candidate-commit>", "node --test engine/scripts/compiled-restore-rehearsal.test.mjs engine/scripts/verify-service-stage.test.mjs engine/scripts/plugin-privacy-scan.test.mjs"],
+      "commands": ["node --input-type=module -e \"import { runCompiledRestore } from './engine/scripts/compiled-restore-rehearsal.mjs'; const [stage, scratch] = process.argv.slice(1); console.log(JSON.stringify(await runCompiledRestore(stage, scratch, undefined, { nativeRelocation: true, supervisedNative: true })));\" <verified-stage> <empty-scratch>"],
       "working_directory": "isolated #32 worktree at 8df8e602f6d444081eaacd960212a8d64bdd790b",
       "inputs": [
         { "name": "Exact package, seeded fixture, runtime and adapter", "state": "available" },
         { "name": "Signed local installation, combined restore, character continuation and stale-head denial", "state": "available" },
         { "name": "Independent acceptance review of the case-bound exact-candidate compiled execution", "state": "missing" }
       ],
-      "gap": "The signed synthetic installation completed the compiled sequence for the exact candidate. Its native adapter execution and case evidence are recorded for independent acceptance review."
+      "gap": "The signed synthetic installation completed the compiled sequence for the exact candidate using the supervised service procedure. Its native adapter execution and case evidence are recorded for independent acceptance review. The earlier source-stage and direct-profile rehearsals are separate observations."
     },
     {
       "id": "live-model-candidate",
@@ -141,7 +142,7 @@
         { "name": "Per-attempt redacted traces and state-integrity outcomes", "state": "needed" },
         { "name": "Separate fidelity, narration, spoiler, clarification, tool-count, latency and token results, marking unavailable telemetry", "state": "needed" }
       ],
-      "gap": "The #27 runbook gives exact prompts and three earlier completed loops. A36's false-statement setup and a typed directional exit remain unverified; candidate-specific results have not been collected."
+      "gap": "The #27 runbook gives exact prompts and three earlier completed loops. Three signed-candidate core host loops are recorded. The full remix cohort on a fixed configuration, A36's false-statement setup, and a typed directional exit remain open for the signed candidate."
     },
     {
       "id": "web-host-candidate",
