@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import { z } from "zod";
-import { capture, compilationRecord, compilerView, fixtureContext, isEditorAction, launchRecord, preparedAction, publicHead,
+import { adventurePlayAction, capture, compilationRecord, compilerView, fixtureContext, isEditorAction, launchRecord, preparedAction, publicHead,
   receiptView, requestAction, sessionRef, sourceRecord, subset, target } from "../fixture/session-contracts.ts";
 import { fixtureGuards, fixtureImage, fixtureNativeWrite, fixtureRoom, fixtureStory, rulesFixtureImage } from "../fixture/synthetic-world.ts";
 import type { FixtureProfile } from "../fixture/synthetic-world.ts";
@@ -336,8 +336,8 @@ export class TurnService {
     return this.recovery.restore(owner, request, save, true, true);
   }
 
-  async playBeta(access: Access, request: z.infer<typeof target>, action: z.infer<typeof preparedAction>): Promise<Commit> {
-    if (!this.isBetaVersion(access) || action.kind === "mixed" || isEditorAction(action)) {
+  async playBeta(access: Access, request: z.infer<typeof target>, action: z.infer<typeof adventurePlayAction>): Promise<Commit> {
+    if (!this.isBetaVersion(access)) {
       return failure("CAPABILITY_MISSING", "This tool accepts only Play actions on this private adventure.");
     }
     const prepared = this.prepareFixture(access, request, action, false);

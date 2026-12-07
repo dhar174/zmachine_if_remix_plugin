@@ -70,7 +70,8 @@ async function harness(directory: string, browserEnabled = true, fault?: (point:
     authenticate: (req: IncomingMessage) => {
       const token = req.headers.authorization;
       return Promise.resolve(token ? { owner: token === "Bearer other" ? other : owner,
-        scopes: new Set(token === "Bearer reader" ? [scopes.read] : Object.values(scopes)) } : undefined);
+        scopes: new Set(token === "Bearer reader" ? [scopes.read] :
+          token === "Bearer commit-only" ? [scopes.commit] : Object.values(scopes)) } : undefined);
     },
     browser: (req: IncomingMessage) => req.headers.cookie === "fixture=owner" ? { owner, csrf: "csrf-owner" } :
       req.headers.cookie === "fixture=other" ? { owner: other, csrf: "csrf-other" } : undefined,
@@ -3501,10 +3502,16 @@ void test("private Z5 beta starts Original and restores the owner's selected ver
 
     async function move(head: Context["head"], text: string, request_id = "request:" + randomUUID()) {
       const args = { version, target: { ...head, request_id }, action: { kind: "play", input: { kind: "line", text } } };
-      const result = receipt.parse(await fixture.call("play_adventure_turn", args)).receipt;
-      assert.deepEqual(receipt.parse(await fixture.call("play_adventure_turn", args)).receipt, result);
+      const [first, second] = await Promise.all([fixture.call("play_adventure_turn", args), fixture.call("play_adventure_turn", args)]);
+      const result = receipt.parse(first).receipt;
+      assert.deepEqual(receipt.parse(second).receipt, result);
+      const conflict = await fixture.call("play_adventure_turn", { ...args, action: { kind: "play", input: { kind: "line", text: "zzz" } } });
+      assert.equal(z.object({ subtype: z.string() }).parse(conflict).subtype, "IDEMPOTENCY_CONFLICT");
       return result;
     }
+    const denied = await fixture.call("play_adventure_turn", { version, target: { ...opening.head, request_id: "request:commit-only" },
+      action: { kind: "play", input: { kind: "line", text: "look" } } }, "commit-only");
+    assert.equal(outcome.parse(denied).status, "INSUFFICIENT_SCOPE");
     const refused = await move(opening.head, "xyzzy");
     assert.equal(refused.in_fiction_result, "unresolved");
     assert.ok(refused.native_output[0]);
@@ -3626,4 +3633,7 @@ void test("generic Z5 emits fresh status text and bounds shim history across con
     assert.ok(recorded.parse(checkpoint.vm).payload.requestLog.length <= 1);
   }
   assert.deepEqual(runGeneric(bytes, { kind: "verify", checkpoint }).checkpoint, checkpoint);
+  const confirmRestart = runGeneric(bytes, { kind: "execute", checkpoint, input: { kind: "line", text: "restart" } }).checkpoint;
+  assert.throws(() => runGeneric(bytes, { kind: "execute", checkpoint: confirmRestart, input: { kind: "line", text: "yes" } }),
+    { code: "E_RESTART" });
 });

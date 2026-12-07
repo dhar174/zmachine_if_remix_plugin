@@ -122,7 +122,7 @@ export function matchesCurrentNativeAdapter(adapter: string) {
 }
 
 const identityFor = (story: string, length?: number) => length !== undefined
-  ? { storySha256: story, storySize: length, runtimeRevision, legacyWireIdentity: true } : story === nativeStory ? expected : {
+  ? { storySha256: story, storySize: length, runtimeRevision, legacyWireIdentity: false } : story === nativeStory ? expected : {
   storySha256: heidiStory, storySize: heidiSize, runtimeRevision, legacyWireIdentity: true,
 };
 

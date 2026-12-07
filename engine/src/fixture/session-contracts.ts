@@ -39,11 +39,7 @@ const inventory = z.strictObject({ kind: z.literal("overlay.inventory"), operati
 export const requestAction = z.discriminatedUnion("kind", [
   play, directive, speech, install, generate, inventory, OfferAccept, NativeRelocation, ...BridgeAction.options,
 ]);
-export const adventurePlayAction = z.discriminatedUnion("kind", [
-  play, speech, install.extend({ mode: z.literal("PLAY") }), generate,
-  inventory.extend({ operation: z.enum(["take", "drop"]) }), OfferAccept,
-  ...BridgeAction.options.filter((action) => action.shape.kind.value !== "bridge.author"),
-]);
+export const adventurePlayAction = play;
 export const preparedAction = z.discriminatedUnion("kind", [
   play, directive.extend({ interpretation: ModelInterpretation }), speech, install, generate, inventory, OfferAccept, NativeRelocation, ...BridgeAction.options,
   z.strictObject({ kind: z.literal("mixed") }),

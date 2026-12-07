@@ -45,11 +45,11 @@ const inspection = z.strictObject({ status: z.literal("INSPECTION"), context: fi
   native_inspection: NativeInspection.optional() });
 
 function route<T extends z.ZodObject, V extends z.ZodType>(
-  input: T, output: V, scope: string, description: string, write: boolean, destructive: boolean,
+  input: T, output: V, scope: string | readonly string[], description: string, write: boolean, destructive: boolean,
   run: (principal: Principal, args: z.output<T>) => Result<z.input<V>> | Promise<Result<z.input<V>>>,
 ) {
   return { input, output: z.strictObject({ version, result: z.union([output, failureView.omit({ version: true })]) }),
-    scope, description, write, destructive,
+    requiredScopes: typeof scope === "string" ? [scope] : [...scope], description, write, destructive,
     run(principal: Principal, raw: unknown) {
       const args = input.safeParse(raw);
       return args.success ? run(principal, args.data) : failure("VALIDATION_FAILED", "Tool arguments failed schema validation.");
@@ -145,7 +145,7 @@ export function fixtureTools(service: TurnService, origin: string, browserAvaila
         return result.ok ? ok(committedView(service.viewFixtureReceipt(result.value))) : result;
       }),
     ...(service.privateZ5Beta ? {
-      play_adventure_turn: route(z.strictObject({ version, target, action: adventurePlayAction }), committed, scopes.commit,
+      play_adventure_turn: route(z.strictObject({ version, target, action: adventurePlayAction }), committed, [scopes.stage, scopes.commit],
         "Play one bounded action on a private adventure and return its committed receipt. Forward player input to the story unchanged.", true, false,
         async (who, args) => {
           const result = await service.playBeta(scoped(who, args.target), args.target, args.action);

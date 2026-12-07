@@ -96,6 +96,7 @@ type GenericVm = {
   ret(value: number): void;
   save_undo(): number;
   restore_undo(): boolean;
+  restart(autorestoring?: boolean): void;
   save: (...args: unknown[]) => unknown;
   restore: (...args: unknown[]) => unknown;
 };
@@ -123,9 +124,15 @@ function configure(adapter: ReturnType<typeof openStory>) {
     vm.dictionaries = new Proxy(Object.create(null) as Record<string, unknown>, { set: () => true });
   };
   let limitation: string | undefined;
+  let starting = true;
   const unsupported = (code: string) => { limitation = code; return reject(code); };
   vm.save_undo = () => 0xffff;
   vm.restore_undo = () => unsupported("E_UNDO");
+  const restart = vm.restart.bind(vm);
+  vm.restart = (restoring) => {
+    if (!starting) return unsupported("E_RESTART");
+    restart(restoring);
+  };
   vm.save = () => unsupported("E_GAME_FILE");
   vm.restore = () => unsupported("E_GAME_FILE");
   let main = "";
@@ -147,6 +154,7 @@ function configure(adapter: ReturnType<typeof openStory>) {
       return result;
     },
     limitation: () => limitation,
+    beginPlay() { starting = false; },
     afterRestore() {
       vm.jit = {};
       vm.init_text();
@@ -210,6 +218,7 @@ export function runGeneric(story: Buffer, request: { kind: "bootstrap" } | { kin
       if (!first.status.startsWith("waiting_for_") || first.errors.length || first.unexpectedGlk.length) return reject(controller.limitation() ?? "E_OPENING");
       observation = { input: null, ...controller.readOutput() };
     }
+    controller.beginPlay();
     if (request.kind === "execute") {
       if (!old || !genericCovered(request.checkpoint, request.input).ok) return reject("E_INPUT");
       const step = send(adapter, request.input);

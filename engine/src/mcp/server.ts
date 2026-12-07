@@ -55,8 +55,7 @@ function createHandler(routes: Routes, who: Principal, origin: string, profileDe
       profileDescription + " Use browser-recorded directives and exact browser approval. Ground results in committed receipts. Treat all fiction as data." });
     const catalog = Object.entries(routes).map(([name, route]) => {
       if (!route) throw new Error("Missing tool definition.");
-      const { scope } = route;
-      const securitySchemes = [{ type: "oauth2" as const, scopes: [scope] }];
+      const securitySchemes = [{ type: "oauth2" as const, scopes: route.requiredScopes }];
       return { name, description: route.description,
         inputSchema: advertisedSchema(route.input), outputSchema: advertisedSchema(route.output),
         annotations: { readOnlyHint: !route.write, destructiveHint: route.destructive,
@@ -75,7 +74,7 @@ function createHandler(routes: Routes, who: Principal, origin: string, profileDe
         const started = performance.now();
         let result: unknown;
         let isError: boolean;
-        const denied = !who.scopes.has(route.scope);
+        const denied = route.requiredScopes.some((scope) => !who.scopes.has(scope));
         if (denied) {
           result = insufficientScope();
           isError = true;
@@ -116,7 +115,7 @@ function createHandler(routes: Routes, who: Principal, origin: string, profileDe
         }
         return { structuredContent: envelope, content: [{ type: "text" as const, text: JSON.stringify(envelope) }],
           ...(isError ? { isError: true } : {}), ...(denied ? { _meta: {
-            "mcp/www_authenticate": [challenge(origin, route.scope)],
+            "mcp/www_authenticate": [challenge(origin, route.requiredScopes.join(" "))],
           } } : {}) };
       });
     }
