@@ -1,17 +1,17 @@
 {
   "version": "2.0.0",
   "candidate": {
-    "source_revision": null,
-    "hardening_revision": null,
-    "packaging_checker_revision": null,
-    "package_report_revision": null,
-    "fixture_sha256": null,
-    "node_version": null,
-    "npm_version": null,
-    "plugin_sha256": null,
-    "service_sha256": null,
-    "runtime_build": null,
-    "adapter_build": null
+    "source_revision": "8df8e602f6d444081eaacd960212a8d64bdd790b",
+    "hardening_revision": "0bb68141a73f879a5619b7aeada551aa569f5879",
+    "packaging_checker_revision": "8df8e602f6d444081eaacd960212a8d64bdd790b",
+    "package_report_revision": "c984a63fb03b2a81d940239b78f92e300a4c2f02",
+    "fixture_sha256": "96c80b804d4400ed1cf4f9e383727c4d7a0f2925e1eac4e6bbe15bd455190c2b",
+    "node_version": "24.23.0",
+    "npm_version": "11.12.1",
+    "plugin_sha256": "422a271817e4615449dc89c7ce9b4d0d81add20c638332278135b065a601f9bd",
+    "service_sha256": "8f849dc96309b703ff3ddf61ed740b6fbf9cd5cd41443ae3a5f7a3aa7197b8f7",
+    "runtime_build": "d225d898a0c93b7efc020549d16bda391561632c3cc5b06dc62119d498863454",
+    "adapter_build": "e6ccc32a15cd79307891a906fb38de477d2ce6c3450bfbbde09ba73a50ccd05c"
   },
   "targets": [
     {
@@ -94,18 +94,17 @@
       "status": "blocked",
       "procedure_state": "partial",
       "references": [
-        { "kind": "external_commit", "revision": "8916d41d980306abbfe00db1e4e01a178c22a1a7", "path": "docs/evidence/release-readiness.md" },
-        { "kind": "external_commit", "revision": "8916d41d980306abbfe00db1e4e01a178c22a1a7", "path": "engine/scripts/verify-plugin-archive.mjs" },
-        { "kind": "external_commit", "revision": "8916d41d980306abbfe00db1e4e01a178c22a1a7", "path": "engine/scripts/verify-service-stage.mjs" }
+        { "kind": "local", "path": "docs/evidence/release-readiness.md" },
+        { "kind": "external_commit", "revision": "8df8e602f6d444081eaacd960212a8d64bdd790b", "path": "engine/scripts/verify-plugin-archive.mjs" },
+        { "kind": "external_commit", "revision": "8df8e602f6d444081eaacd960212a8d64bdd790b", "path": "engine/scripts/verify-service-package.mjs" }
       ],
-      "commands": ["node engine/scripts/verify-plugin-archive.mjs <full-candidate-commit>", "node engine/scripts/verify-service-stage.mjs <full-candidate-commit>", "node --test engine/scripts/verify-service-stage.test.mjs"],
-      "working_directory": "separate #32 worktree at 8916d41d980306abbfe00db1e4e01a178c22a1a7",
+      "commands": ["node engine/scripts/verify-plugin-archive.mjs <full-candidate-commit>", "node engine/scripts/verify-service-package.mjs <full-candidate-commit>", "node --test engine/scripts/verify-service-package.test.mjs"],
+      "working_directory": "isolated #32 worktree at 8df8e602f6d444081eaacd960212a8d64bdd790b",
       "inputs": [
-        { "name": "Full hardened candidate commit and exact checker revision", "state": "missing" },
-        { "name": "Git, Node, npm, tar, OpenSSL and package-registry access", "state": "needed" },
-        { "name": "Final package hashes, rights, dependency and private-content review", "state": "needed" }
+        { "name": "Pinned package, checker, hashes and private-install reproduction", "state": "available" },
+        { "name": "Release signer, trust distribution and final redistribution notice review", "state": "missing" }
       ],
-      "gap": "The #31 checkout lacks these draft scripts. Use a separate #32 checker worktree at 8916d41; the earlier staged source is not the final hardened candidate."
+      "gap": "Hosted jobs reproduced the canonical package and the signed local installation used a disposable signer. The approved release signature and notice and distribution decisions remain open."
     },
     {
       "id": "compiled-service-restore",
@@ -114,17 +113,18 @@
       "status": "blocked",
       "procedure_state": "partial",
       "references": [
-        { "kind": "external_commit", "revision": "8916d41d980306abbfe00db1e4e01a178c22a1a7", "path": "docs/contracts/issue-32-operator-runbook.md" },
-        { "kind": "external_commit", "revision": "8916d41d980306abbfe00db1e4e01a178c22a1a7", "path": "engine/scripts/verify-service-stage.mjs" }
+        { "kind": "local", "path": "docs/contracts/issue-32-operator-runbook.md" },
+        { "kind": "local", "path": "docs/contracts/issue-32-service-package-v1.md" },
+        { "kind": "external_commit", "revision": "8df8e602f6d444081eaacd960212a8d64bdd790b", "path": "engine/scripts/compiled-restore-rehearsal.mjs" }
       ],
-      "commands": ["node engine/scripts/verify-service-stage.mjs <full-candidate-commit>", "node --test engine/scripts/compiled-restore-rehearsal.test.mjs engine/scripts/verify-service-stage.test.mjs engine/scripts/plugin-privacy-scan.test.mjs"],
-      "working_directory": "separate #32 worktree at 8916d41d980306abbfe00db1e4e01a178c22a1a7",
+      "commands": ["node --input-type=module -e \"import { runCompiledRestore } from './engine/scripts/compiled-restore-rehearsal.mjs'; const [stage, scratch] = process.argv.slice(1); console.log(JSON.stringify(await runCompiledRestore(stage, scratch, undefined, { nativeRelocation: true, supervisedNative: true })));\" <verified-stage> <empty-scratch>"],
+      "working_directory": "isolated #32 worktree at 8df8e602f6d444081eaacd960212a8d64bdd790b",
       "inputs": [
-        { "name": "Packaged candidate with compatible fixture, runtime and adapter", "state": "missing" },
-        { "name": "Separate #32 checker worktree at 8916d41d980306abbfe00db1e4e01a178c22a1a7 with isolated browser-auth and identity-provider test harness", "state": "needed" },
-        { "name": "Combined save, restore, stale-authority and continuation comparisons", "state": "needed" }
+        { "name": "Exact package, seeded fixture, runtime and adapter", "state": "available" },
+        { "name": "Signed local installation, combined restore, character continuation and stale-head denial", "state": "available" },
+        { "name": "Independent acceptance review of the case-bound exact-candidate compiled execution", "state": "missing" }
       ],
-      "gap": "The earlier compiled restore was executed with checker a366ff2 on staged source 03a1e21. This #31 checkout lacks the scripts; use a separate #32 checker worktree at 8916d41 for the complete listed commands and repeat against the final hardened candidate."
+      "gap": "The signed synthetic installation completed the compiled sequence for the exact candidate using the supervised service procedure. Its native adapter execution and case evidence are recorded for independent acceptance review. The earlier source-stage and direct-profile rehearsals are separate observations."
     },
     {
       "id": "live-model-candidate",
@@ -142,7 +142,7 @@
         { "name": "Per-attempt redacted traces and state-integrity outcomes", "state": "needed" },
         { "name": "Separate fidelity, narration, spoiler, clarification, tool-count, latency and token results, marking unavailable telemetry", "state": "needed" }
       ],
-      "gap": "The #27 runbook gives exact prompts and three earlier completed loops. A36's false-statement setup and a typed directional exit remain unverified; candidate-specific results have not been collected."
+      "gap": "The #27 runbook gives exact prompts and three earlier completed loops. Three signed-candidate core host loops are recorded. The full remix cohort on a fixed configuration, A36's false-statement setup, and a typed directional exit remain open for the signed candidate."
     },
     {
       "id": "web-host-candidate",
@@ -151,49 +151,46 @@
       "status": "blocked",
       "procedure_state": "partial",
       "references": [
-        { "kind": "local", "path": "docs/contracts/issue-27-integrated-demo-runbook.md" },
-        { "kind": "external_commit", "revision": "8916d41d980306abbfe00db1e4e01a178c22a1a7", "path": "docs/evidence/release-readiness.md" }
+        { "kind": "local", "path": "docs/contracts/issue-32-operator-runbook.md" },
+        { "kind": "local", "path": "docs/evidence/issue-32-chrome-signed-candidate-checkpoint.json" }
       ],
       "commands": [],
       "working_directory": null,
       "inputs": [
-        { "name": "Packaged candidate and installation details", "state": "missing" },
-        { "name": "Actual supported browser, account or workspace eligibility, and owner-operated approvals", "state": "needed" },
-        { "name": "Host-specific import, reading, accessibility, retry, restore and cleanup observations", "state": "needed" }
+        { "name": "Pinned private package, signed-in Chrome and authenticated browser controls", "state": "available" },
+        { "name": "Long narrative reading, keyboard/accessibility, and authenticated deletion and old-reference rejection", "state": "missing" }
       ],
-      "gap": "The prior Windows Chrome evidence belongs to the #27 revision. The #32 host checklist is general and the final packaged candidate has not been exercised."
+      "gap": "The exact candidate completed the core loop on signed-in Windows Chrome, including recovery from an expired route and stale approvals. Broader host interaction, cleanup and A42 coverage remain open."
     },
     {
       "id": "desktop-host-candidate",
       "cases": ["A39", "A40", "A42"],
       "layer": "host_device",
-      "status": "not_run",
+      "status": "blocked",
       "procedure_state": "partial",
-      "references": [{ "kind": "external_commit", "revision": "8916d41d980306abbfe00db1e4e01a178c22a1a7", "path": "docs/evidence/release-readiness.md" }],
+      "references": [{ "kind": "local", "path": "docs/evidence/issue-32-windows-desktop-signed-candidate-checkpoint.json" }],
       "commands": [],
       "working_directory": null,
       "inputs": [
-        { "name": "Packaged candidate and actual desktop client access", "state": "unknown" },
-        { "name": "Client-specific installation, approval and interaction steps", "state": "missing" },
-        { "name": "Observed results and cleanup for any claimed desktop support", "state": "needed" }
+        { "name": "Pinned private package, Windows ChatGPT Classic client and independent Chrome approvals", "state": "available" },
+        { "name": "Long narrative reading, keyboard/accessibility, and authenticated deletion and old-reference rejection", "state": "missing" }
       ],
-      "gap": "The #32 checklist is cross-host. A client-specific executable or operator procedure and actual desktop trial are not yet recorded."
+      "gap": "Windows ChatGPT Classic completed the core loop on the exact candidate and recovered from initial plugin-selection focus and clause-selection friction. Broader host interaction, cleanup and A42 coverage remain open."
     },
     {
       "id": "android-host-candidate",
       "cases": ["A39", "A40", "A42"],
       "layer": "host_device",
-      "status": "not_run",
+      "status": "blocked",
       "procedure_state": "partial",
-      "references": [{ "kind": "external_commit", "revision": "8916d41d980306abbfe00db1e4e01a178c22a1a7", "path": "docs/evidence/release-readiness.md" }],
+      "references": [{ "kind": "local", "path": "docs/evidence/issue-32-physical-android-signed-candidate-checkpoint.json" }],
       "commands": [],
       "working_directory": null,
       "inputs": [
-        { "name": "Packaged candidate and a physical Android device with client access", "state": "unknown" },
-        { "name": "Device-specific installation, approval, keyboard and interaction steps", "state": "missing" },
-        { "name": "Observed results and cleanup for any claimed Android support", "state": "needed" }
+        { "name": "Pinned private package, signed-in physical Android app and independent Chrome approvals", "state": "available" },
+        { "name": "Android app and OS versions, displayed model, long reading, keyboard/accessibility, and authenticated deletion and old-reference rejection", "state": "missing" }
       ],
-      "gap": "The #32 checklist is cross-host. An actual-device procedure and trial are not yet recorded."
+      "gap": "A physical Android client completed the core loop on the exact candidate and recovered from an expired Editor approval. The device configuration, broader host interaction, cleanup and A42 coverage remain open."
     },
     {
       "id": "spoiler-trials-issue26",

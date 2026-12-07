@@ -3457,6 +3457,103 @@
       "status": "partial",
       "evidence": [
         {
+          "evidence_id": "A31-issue32-signed-candidate-compiled-restore",
+          "layer": "native_adapter",
+          "disposition": "partial",
+          "tested_revision": "8df8e602f6d444081eaacd960212a8d64bdd790b",
+          "artifact_revision": "c984a63fb03b2a81d940239b78f92e300a4c2f02",
+          "artifact": "docs/evidence/release-readiness.md#december-6-combined-qualification-build",
+          "source_artifact": "https://github.com/dhar174/zmachine_if_remix_plugin/blob/c984a63fb03b2a81d940239b78f92e300a4c2f02/docs/evidence/release-readiness.md#december-6-combined-qualification-build",
+          "source_artifact_revision": "c984a63fb03b2a81d940239b78f92e300a4c2f02",
+          "fixture_sha256": "96c80b804d4400ed1cf4f9e383727c4d7a0f2925e1eac4e6bbe15bd455190c2b",
+          "policy_sha256": null,
+          "runtime_revision": "6ac63e6b61144d4353a168df16c4ad5c22526f88",
+          "adapter_revision": "e6ccc32a15cd79307891a906fb38de477d2ce6c3450bfbbde09ba73a50ccd05c",
+          "model": null,
+          "skill_release": null,
+          "execution_ids": [
+            "issue32-signed-candidate-compiled-restore"
+          ],
+          "procedure": "Verify the signed service and worker archives, then use the isolated compiled broker and seeded Z5 to exercise browser-approved relocation, combined restore, character continuation, and stale-head denial.",
+          "result": "The signed compiled rehearsal restored the combined save and continued native character input using the pinned Linux service and worker archive.",
+          "limitations": [
+            "The compiled rehearsal used a synthetic browser identity and a disposable signer. Its result is independent of signed-in ChatGPT behavior and the final release trust decision."
+          ]
+        },
+        {
+          "evidence_id": "A31-issue32-signed-candidate-web-core",
+          "layer": "host_device",
+          "disposition": "partial",
+          "tested_revision": "8df8e602f6d444081eaacd960212a8d64bdd790b",
+          "artifact_revision": "c984a63fb03b2a81d940239b78f92e300a4c2f02",
+          "artifact": "docs/evidence/issue-32-chrome-signed-candidate-checkpoint.json",
+          "source_artifact": "https://github.com/dhar174/zmachine_if_remix_plugin/blob/c984a63fb03b2a81d940239b78f92e300a4c2f02/docs/evidence/issue-32-chrome-signed-candidate-checkpoint.json",
+          "source_artifact_revision": "c984a63fb03b2a81d940239b78f92e300a4c2f02",
+          "fixture_sha256": "96c80b804d4400ed1cf4f9e383727c4d7a0f2925e1eac4e6bbe15bd455190c2b",
+          "policy_sha256": null,
+          "runtime_revision": "6ac63e6b61144d4353a168df16c4ad5c22526f88",
+          "adapter_revision": "e6ccc32a15cd79307891a906fb38de477d2ce6c3450bfbbde09ba73a50ccd05c",
+          "model": "6.2 Astra High",
+          "skill_release": "1.0.0",
+          "execution_ids": [
+            "issue32-signed-candidate-web-core"
+          ],
+          "procedure": "Use the pinned package and a fresh authorized ChatGPT conversation. Follow the private upload, initial approval, Play, Editor, and restore checkpoints in the release-readiness report. Verify the tool results against persisted receipts and save lineage.",
+          "result": "Chrome restored the same saved native image and the held brass key into a fresh Play generation, then published a separate native Look receipt.",
+          "limitations": [
+            "This covers the seeded line-input save and continuation. It does not add a character-prompt or stale-candidate test."
+          ]
+        },
+        {
+          "evidence_id": "A31-issue32-signed-candidate-desktop-core",
+          "layer": "host_device",
+          "disposition": "partial",
+          "tested_revision": "8df8e602f6d444081eaacd960212a8d64bdd790b",
+          "artifact_revision": "c984a63fb03b2a81d940239b78f92e300a4c2f02",
+          "artifact": "docs/evidence/issue-32-windows-desktop-signed-candidate-checkpoint.json",
+          "source_artifact": "https://github.com/dhar174/zmachine_if_remix_plugin/blob/c984a63fb03b2a81d940239b78f92e300a4c2f02/docs/evidence/issue-32-windows-desktop-signed-candidate-checkpoint.json",
+          "source_artifact_revision": "c984a63fb03b2a81d940239b78f92e300a4c2f02",
+          "fixture_sha256": "96c80b804d4400ed1cf4f9e383727c4d7a0f2925e1eac4e6bbe15bd455190c2b",
+          "policy_sha256": null,
+          "runtime_revision": "6ac63e6b61144d4353a168df16c4ad5c22526f88",
+          "adapter_revision": "e6ccc32a15cd79307891a906fb38de477d2ce6c3450bfbbde09ba73a50ccd05c",
+          "model": "6.2 Astra High",
+          "skill_release": "1.0.0",
+          "execution_ids": [
+            "issue32-signed-candidate-desktop-core"
+          ],
+          "procedure": "Use the pinned package and a fresh authorized ChatGPT conversation. Follow the private upload, initial approval, Play, Editor, and restore checkpoints in the release-readiness report. Verify the tool results against persisted receipts and save lineage.",
+          "result": "Windows Desktop restored the same saved native image and the held brass key into a fresh Play generation, then published a separate native Look receipt.",
+          "limitations": [
+            "This covers the seeded line-input save and continuation. It does not add a character-prompt or stale-candidate test."
+          ]
+        },
+        {
+          "evidence_id": "A31-issue32-signed-candidate-android-core",
+          "layer": "host_device",
+          "disposition": "partial",
+          "tested_revision": "8df8e602f6d444081eaacd960212a8d64bdd790b",
+          "artifact_revision": "c984a63fb03b2a81d940239b78f92e300a4c2f02",
+          "artifact": "docs/evidence/issue-32-physical-android-signed-candidate-checkpoint.json",
+          "source_artifact": "https://github.com/dhar174/zmachine_if_remix_plugin/blob/c984a63fb03b2a81d940239b78f92e300a4c2f02/docs/evidence/issue-32-physical-android-signed-candidate-checkpoint.json",
+          "source_artifact_revision": "c984a63fb03b2a81d940239b78f92e300a4c2f02",
+          "fixture_sha256": "96c80b804d4400ed1cf4f9e383727c4d7a0f2925e1eac4e6bbe15bd455190c2b",
+          "policy_sha256": null,
+          "runtime_revision": "6ac63e6b61144d4353a168df16c4ad5c22526f88",
+          "adapter_revision": "e6ccc32a15cd79307891a906fb38de477d2ce6c3450bfbbde09ba73a50ccd05c",
+          "model": null,
+          "skill_release": "1.0.0",
+          "execution_ids": [
+            "issue32-signed-candidate-android-core"
+          ],
+          "procedure": "Use the pinned package and a fresh authorized ChatGPT conversation. Follow the private upload, initial approval, Play, Editor, and restore checkpoints in the release-readiness report. Verify the tool results against persisted receipts and save lineage.",
+          "result": "physical Android restored the same saved native image and the held brass key into a fresh Play generation, then published a separate native Look receipt.",
+          "limitations": [
+            "This covers the seeded line-input save and continuation. It does not add a character-prompt or stale-candidate test.",
+            "The Android app version, device version, and displayed model were unavailable."
+          ]
+        },
+        {
           "evidence_id": "A31-issue32-supervised-linux-backup-rollback",
           "layer": "native_adapter",
           "disposition": "partial",
@@ -3806,7 +3903,7 @@
       "adapter_revision": null,
       "model": null,
       "skill_release": null,
-      "qualification_gap": "The compared checkpoint assertion is recorded in the evidence report. Final release and applicable host/device qualification remain open."
+      "qualification_gap": "The pinned three-client batch restored the matching saved native image, inventory, and line input on each client. Earlier character-prompt evidence remains separately scoped. Full release qualification remains open."
     },
     {
       "id": "A32",
@@ -3860,6 +3957,30 @@
       },
       "status": "partial",
       "evidence": [
+        {
+          "evidence_id": "A33-issue32-signed-candidate-compiled-restore",
+          "layer": "native_adapter",
+          "disposition": "partial",
+          "tested_revision": "8df8e602f6d444081eaacd960212a8d64bdd790b",
+          "artifact_revision": "c984a63fb03b2a81d940239b78f92e300a4c2f02",
+          "artifact": "docs/evidence/release-readiness.md#december-6-combined-qualification-build",
+          "source_artifact": "https://github.com/dhar174/zmachine_if_remix_plugin/blob/c984a63fb03b2a81d940239b78f92e300a4c2f02/docs/evidence/release-readiness.md#december-6-combined-qualification-build",
+          "source_artifact_revision": "c984a63fb03b2a81d940239b78f92e300a4c2f02",
+          "fixture_sha256": "96c80b804d4400ed1cf4f9e383727c4d7a0f2925e1eac4e6bbe15bd455190c2b",
+          "policy_sha256": null,
+          "runtime_revision": "6ac63e6b61144d4353a168df16c4ad5c22526f88",
+          "adapter_revision": "e6ccc32a15cd79307891a906fb38de477d2ce6c3450bfbbde09ba73a50ccd05c",
+          "model": null,
+          "skill_release": null,
+          "execution_ids": [
+            "issue32-signed-candidate-compiled-restore"
+          ],
+          "procedure": "Verify the signed service and worker archives, then use the isolated compiled broker and seeded Z5 to exercise browser-approved relocation, combined restore, character continuation, and stale-head denial.",
+          "result": "The signed compiled rehearsal denied the stale head after restore.",
+          "limitations": [
+            "The compiled rehearsal used a synthetic browser identity and a disposable signer. Its result is independent of signed-in ChatGPT behavior and the final release trust decision."
+          ]
+        },
         {
           "evidence_id": "A33-issue32-integrated-g6-backup-rollback",
           "layer": "native_adapter",
@@ -4952,6 +5073,103 @@
       "status": "partial",
       "evidence": [
         {
+          "evidence_id": "A39-issue32-signed-candidate-compiled-restore",
+          "layer": "native_adapter",
+          "disposition": "partial",
+          "tested_revision": "8df8e602f6d444081eaacd960212a8d64bdd790b",
+          "artifact_revision": "c984a63fb03b2a81d940239b78f92e300a4c2f02",
+          "artifact": "docs/evidence/release-readiness.md#december-6-combined-qualification-build",
+          "source_artifact": "https://github.com/dhar174/zmachine_if_remix_plugin/blob/c984a63fb03b2a81d940239b78f92e300a4c2f02/docs/evidence/release-readiness.md#december-6-combined-qualification-build",
+          "source_artifact_revision": "c984a63fb03b2a81d940239b78f92e300a4c2f02",
+          "fixture_sha256": "96c80b804d4400ed1cf4f9e383727c4d7a0f2925e1eac4e6bbe15bd455190c2b",
+          "policy_sha256": null,
+          "runtime_revision": "6ac63e6b61144d4353a168df16c4ad5c22526f88",
+          "adapter_revision": "e6ccc32a15cd79307891a906fb38de477d2ce6c3450bfbbde09ba73a50ccd05c",
+          "model": null,
+          "skill_release": null,
+          "execution_ids": [
+            "issue32-signed-candidate-compiled-restore"
+          ],
+          "procedure": "Verify the signed service and worker archives, then use the isolated compiled broker and seeded Z5 to exercise browser-approved relocation, combined restore, character continuation, and stale-head denial.",
+          "result": "The signed compiled rehearsal committed a native relocation and completed a combined restore and character continuation.",
+          "limitations": [
+            "The compiled rehearsal used a synthetic browser identity and a disposable signer. Its result is independent of signed-in ChatGPT behavior and the final release trust decision."
+          ]
+        },
+        {
+          "evidence_id": "A39-issue32-signed-candidate-web-core",
+          "layer": "host_device",
+          "disposition": "partial",
+          "tested_revision": "8df8e602f6d444081eaacd960212a8d64bdd790b",
+          "artifact_revision": "c984a63fb03b2a81d940239b78f92e300a4c2f02",
+          "artifact": "docs/evidence/issue-32-chrome-signed-candidate-checkpoint.json",
+          "source_artifact": "https://github.com/dhar174/zmachine_if_remix_plugin/blob/c984a63fb03b2a81d940239b78f92e300a4c2f02/docs/evidence/issue-32-chrome-signed-candidate-checkpoint.json",
+          "source_artifact_revision": "c984a63fb03b2a81d940239b78f92e300a4c2f02",
+          "fixture_sha256": "96c80b804d4400ed1cf4f9e383727c4d7a0f2925e1eac4e6bbe15bd455190c2b",
+          "policy_sha256": null,
+          "runtime_revision": "6ac63e6b61144d4353a168df16c4ad5c22526f88",
+          "adapter_revision": "e6ccc32a15cd79307891a906fb38de477d2ce6c3450bfbbde09ba73a50ccd05c",
+          "model": "6.2 Astra High",
+          "skill_release": "1.0.0",
+          "execution_ids": [
+            "issue32-signed-candidate-web-core"
+          ],
+          "procedure": "Use the pinned package and a fresh authorized ChatGPT conversation. Follow the private upload, initial approval, Play, Editor, and restore checkpoints in the release-readiness report. Verify the tool results against persisted receipts and save lineage.",
+          "result": "Chrome completed a distinct actual-model loop through private import, the initial approved assignment, native Play, an approved Editor edit, combined restore, and native continuation.",
+          "limitations": [
+            "This is the three-client core qualification procedure. The exact-candidate full remix batch has separate prompts and a common host configuration."
+          ]
+        },
+        {
+          "evidence_id": "A39-issue32-signed-candidate-desktop-core",
+          "layer": "host_device",
+          "disposition": "partial",
+          "tested_revision": "8df8e602f6d444081eaacd960212a8d64bdd790b",
+          "artifact_revision": "c984a63fb03b2a81d940239b78f92e300a4c2f02",
+          "artifact": "docs/evidence/issue-32-windows-desktop-signed-candidate-checkpoint.json",
+          "source_artifact": "https://github.com/dhar174/zmachine_if_remix_plugin/blob/c984a63fb03b2a81d940239b78f92e300a4c2f02/docs/evidence/issue-32-windows-desktop-signed-candidate-checkpoint.json",
+          "source_artifact_revision": "c984a63fb03b2a81d940239b78f92e300a4c2f02",
+          "fixture_sha256": "96c80b804d4400ed1cf4f9e383727c4d7a0f2925e1eac4e6bbe15bd455190c2b",
+          "policy_sha256": null,
+          "runtime_revision": "6ac63e6b61144d4353a168df16c4ad5c22526f88",
+          "adapter_revision": "e6ccc32a15cd79307891a906fb38de477d2ce6c3450bfbbde09ba73a50ccd05c",
+          "model": "6.2 Astra High",
+          "skill_release": "1.0.0",
+          "execution_ids": [
+            "issue32-signed-candidate-desktop-core"
+          ],
+          "procedure": "Use the pinned package and a fresh authorized ChatGPT conversation. Follow the private upload, initial approval, Play, Editor, and restore checkpoints in the release-readiness report. Verify the tool results against persisted receipts and save lineage.",
+          "result": "Windows Desktop completed a distinct actual-model loop through private import, the initial approved assignment, native Play, an approved Editor edit, combined restore, and native continuation.",
+          "limitations": [
+            "This is the three-client core qualification procedure. The exact-candidate full remix batch has separate prompts and a common host configuration."
+          ]
+        },
+        {
+          "evidence_id": "A39-issue32-signed-candidate-android-core",
+          "layer": "host_device",
+          "disposition": "partial",
+          "tested_revision": "8df8e602f6d444081eaacd960212a8d64bdd790b",
+          "artifact_revision": "c984a63fb03b2a81d940239b78f92e300a4c2f02",
+          "artifact": "docs/evidence/issue-32-physical-android-signed-candidate-checkpoint.json",
+          "source_artifact": "https://github.com/dhar174/zmachine_if_remix_plugin/blob/c984a63fb03b2a81d940239b78f92e300a4c2f02/docs/evidence/issue-32-physical-android-signed-candidate-checkpoint.json",
+          "source_artifact_revision": "c984a63fb03b2a81d940239b78f92e300a4c2f02",
+          "fixture_sha256": "96c80b804d4400ed1cf4f9e383727c4d7a0f2925e1eac4e6bbe15bd455190c2b",
+          "policy_sha256": null,
+          "runtime_revision": "6ac63e6b61144d4353a168df16c4ad5c22526f88",
+          "adapter_revision": "e6ccc32a15cd79307891a906fb38de477d2ce6c3450bfbbde09ba73a50ccd05c",
+          "model": null,
+          "skill_release": "1.0.0",
+          "execution_ids": [
+            "issue32-signed-candidate-android-core"
+          ],
+          "procedure": "Use the pinned package and a fresh authorized ChatGPT conversation. Follow the private upload, initial approval, Play, Editor, and restore checkpoints in the release-readiness report. Verify the tool results against persisted receipts and save lineage.",
+          "result": "physical Android completed a distinct actual-model loop through private import, the initial approved assignment, native Play, an approved Editor edit, combined restore, and native continuation.",
+          "limitations": [
+            "This is the three-client core qualification procedure. The exact-candidate full remix batch has separate prompts and a common host configuration.",
+            "The Android app version, device version, and displayed model were unavailable."
+          ]
+        },
+        {
           "evidence_id": "A39-issue32-paired-v1-plugin-archive",
           "layer": "static",
           "disposition": "partial",
@@ -5351,7 +5569,7 @@
       "adapter_revision": null,
       "model": null,
       "skill_release": null,
-      "qualification_gap": "Three complete live loops were observed on the pinned Chrome/Windows configuration. Broader release candidate, device and host qualification remain open; token and exact host-latency telemetry were unavailable."
+      "qualification_gap": "Three historical full remix loops and three exact-candidate core host loops are recorded separately. The exact candidate still needs the full remix batch on a fixed host configuration. Complete token and model-latency telemetry were unavailable."
     },
     {
       "id": "A40",
@@ -5363,6 +5581,79 @@
       },
       "status": "partial",
       "evidence": [
+        {
+          "evidence_id": "A40-issue32-signed-candidate-web-core",
+          "layer": "host_device",
+          "disposition": "partial",
+          "tested_revision": "8df8e602f6d444081eaacd960212a8d64bdd790b",
+          "artifact_revision": "c984a63fb03b2a81d940239b78f92e300a4c2f02",
+          "artifact": "docs/evidence/issue-32-chrome-signed-candidate-checkpoint.json",
+          "source_artifact": "https://github.com/dhar174/zmachine_if_remix_plugin/blob/c984a63fb03b2a81d940239b78f92e300a4c2f02/docs/evidence/issue-32-chrome-signed-candidate-checkpoint.json",
+          "source_artifact_revision": "c984a63fb03b2a81d940239b78f92e300a4c2f02",
+          "fixture_sha256": "96c80b804d4400ed1cf4f9e383727c4d7a0f2925e1eac4e6bbe15bd455190c2b",
+          "policy_sha256": null,
+          "runtime_revision": "6ac63e6b61144d4353a168df16c4ad5c22526f88",
+          "adapter_revision": "e6ccc32a15cd79307891a906fb38de477d2ce6c3450bfbbde09ba73a50ccd05c",
+          "model": "6.2 Astra High",
+          "skill_release": "1.0.0",
+          "execution_ids": [
+            "issue32-signed-candidate-web-core"
+          ],
+          "procedure": "Use the pinned package and a fresh authorized ChatGPT conversation. Follow the private upload, initial approval, Play, Editor, and restore checkpoints in the release-readiness report. Verify the tool results against persisted receipts and save lineage.",
+          "result": "Chrome used the installed private candidate in the actual client and completed private import, Play and Editor switching, and combined restore. Chrome provided the independent approval controls.",
+          "limitations": [
+            "Long reading and keyboard/accessibility coverage, broader privacy cases, and authenticated deletion remain open."
+          ]
+        },
+        {
+          "evidence_id": "A40-issue32-signed-candidate-desktop-core",
+          "layer": "host_device",
+          "disposition": "partial",
+          "tested_revision": "8df8e602f6d444081eaacd960212a8d64bdd790b",
+          "artifact_revision": "c984a63fb03b2a81d940239b78f92e300a4c2f02",
+          "artifact": "docs/evidence/issue-32-windows-desktop-signed-candidate-checkpoint.json",
+          "source_artifact": "https://github.com/dhar174/zmachine_if_remix_plugin/blob/c984a63fb03b2a81d940239b78f92e300a4c2f02/docs/evidence/issue-32-windows-desktop-signed-candidate-checkpoint.json",
+          "source_artifact_revision": "c984a63fb03b2a81d940239b78f92e300a4c2f02",
+          "fixture_sha256": "96c80b804d4400ed1cf4f9e383727c4d7a0f2925e1eac4e6bbe15bd455190c2b",
+          "policy_sha256": null,
+          "runtime_revision": "6ac63e6b61144d4353a168df16c4ad5c22526f88",
+          "adapter_revision": "e6ccc32a15cd79307891a906fb38de477d2ce6c3450bfbbde09ba73a50ccd05c",
+          "model": "6.2 Astra High",
+          "skill_release": "1.0.0",
+          "execution_ids": [
+            "issue32-signed-candidate-desktop-core"
+          ],
+          "procedure": "Use the pinned package and a fresh authorized ChatGPT conversation. Follow the private upload, initial approval, Play, Editor, and restore checkpoints in the release-readiness report. Verify the tool results against persisted receipts and save lineage.",
+          "result": "Windows Desktop used the installed private candidate in the actual client and completed private import, Play and Editor switching, and combined restore. Chrome provided the independent approval controls.",
+          "limitations": [
+            "Long reading and keyboard/accessibility coverage, broader privacy cases, and authenticated deletion remain open."
+          ]
+        },
+        {
+          "evidence_id": "A40-issue32-signed-candidate-android-core",
+          "layer": "host_device",
+          "disposition": "partial",
+          "tested_revision": "8df8e602f6d444081eaacd960212a8d64bdd790b",
+          "artifact_revision": "c984a63fb03b2a81d940239b78f92e300a4c2f02",
+          "artifact": "docs/evidence/issue-32-physical-android-signed-candidate-checkpoint.json",
+          "source_artifact": "https://github.com/dhar174/zmachine_if_remix_plugin/blob/c984a63fb03b2a81d940239b78f92e300a4c2f02/docs/evidence/issue-32-physical-android-signed-candidate-checkpoint.json",
+          "source_artifact_revision": "c984a63fb03b2a81d940239b78f92e300a4c2f02",
+          "fixture_sha256": "96c80b804d4400ed1cf4f9e383727c4d7a0f2925e1eac4e6bbe15bd455190c2b",
+          "policy_sha256": null,
+          "runtime_revision": "6ac63e6b61144d4353a168df16c4ad5c22526f88",
+          "adapter_revision": "e6ccc32a15cd79307891a906fb38de477d2ce6c3450bfbbde09ba73a50ccd05c",
+          "model": null,
+          "skill_release": "1.0.0",
+          "execution_ids": [
+            "issue32-signed-candidate-android-core"
+          ],
+          "procedure": "Use the pinned package and a fresh authorized ChatGPT conversation. Follow the private upload, initial approval, Play, Editor, and restore checkpoints in the release-readiness report. Verify the tool results against persisted receipts and save lineage.",
+          "result": "physical Android used the installed private candidate in the actual client and completed private import, Play and Editor switching, and combined restore. Chrome provided the independent approval controls.",
+          "limitations": [
+            "Long reading and keyboard/accessibility coverage, broader privacy cases, and authenticated deletion remain open.",
+            "The Android app version, device version, and displayed model were unavailable."
+          ]
+        },
         {
           "evidence_id": "A40-issue27-private-import",
           "layer": "host_device",
@@ -5464,7 +5755,7 @@
       "adapter_revision": null,
       "model": null,
       "skill_release": null,
-      "qualification_gap": "Private import was observed in the tested ChatGPT web/Chrome configuration. Android and other hosts remain unverified."
+      "qualification_gap": "The exact candidate completed core trials in Windows Chrome, Windows ChatGPT Classic, and the ChatGPT app on a physical Android device. Long reading, keyboard/accessibility, broader privacy coverage, authenticated deletion, and some Android telemetry remain open."
     },
     {
       "id": "A41",
@@ -5691,6 +5982,161 @@
     }
   ],
   "executions": [
+    {
+      "id": "issue32-signed-candidate-compiled-restore",
+      "disposition": "partial",
+      "qualification_target": "compiled-service-restore",
+      "observed_on": "2026-12-06",
+      "tested_revision": "8df8e602f6d444081eaacd960212a8d64bdd790b",
+      "artifact_revision": "c984a63fb03b2a81d940239b78f92e300a4c2f02",
+      "fixture_sha256": "96c80b804d4400ed1cf4f9e383727c4d7a0f2925e1eac4e6bbe15bd455190c2b",
+      "policy_sha256": null,
+      "runtime_revision": "6ac63e6b61144d4353a168df16c4ad5c22526f88",
+      "runtime_build": "d225d898a0c93b7efc020549d16bda391561632c3cc5b06dc62119d498863454",
+      "adapter_revision": "e6ccc32a15cd79307891a906fb38de477d2ce6c3450bfbbde09ba73a50ccd05c",
+      "node_version": "24.23.0",
+      "model": null,
+      "skill_release": null,
+      "service_archive_sha256": "8f849dc96309b703ff3ddf61ed740b6fbf9cd5cd41443ae3a5f7a3aa7197b8f7",
+      "worker_archive_sha256": "ca59007c57014320bb426633342c9c425ef92e66cca9e1474d6d64744aaea9e2",
+      "environment": {
+        "os": "Linux amd64",
+        "docker_engine": "29.8.0",
+        "native_worker_supervisor": "docker-linux-v1",
+        "identity": "synthetic browser identity"
+      },
+      "observed_results": {
+        "approved_native_relocation": true,
+        "combined_restore": true,
+        "character_continuation": true,
+        "stale_head_denied": true,
+        "confirmed_worker_reaps": 19
+      },
+      "source_report": "https://github.com/dhar174/zmachine_if_remix_plugin/blob/c984a63fb03b2a81d940239b78f92e300a4c2f02/docs/evidence/release-readiness.md#december-6-combined-qualification-build"
+    },
+    {
+      "id": "issue32-signed-candidate-web-core",
+      "disposition": "partial",
+      "qualification_target": "web-host-candidate",
+      "observed_on": "2026-12-06",
+      "tested_revision": "8df8e602f6d444081eaacd960212a8d64bdd790b",
+      "artifact_revision": "c984a63fb03b2a81d940239b78f92e300a4c2f02",
+      "fixture_sha256": "96c80b804d4400ed1cf4f9e383727c4d7a0f2925e1eac4e6bbe15bd455190c2b",
+      "policy_sha256": null,
+      "runtime_revision": "6ac63e6b61144d4353a168df16c4ad5c22526f88",
+      "runtime_build": "d225d898a0c93b7efc020549d16bda391561632c3cc5b06dc62119d498863454",
+      "adapter_revision": "e6ccc32a15cd79307891a906fb38de477d2ce6c3450bfbbde09ba73a50ccd05c",
+      "node_version": "24.23.0",
+      "model": "6.2 Astra High",
+      "skill_release": "1.0.0",
+      "service_archive_sha256": "8f849dc96309b703ff3ddf61ed740b6fbf9cd5cd41443ae3a5f7a3aa7197b8f7",
+      "plugin_archive_sha256": "422a271817e4615449dc89c7ce9b4d0d81add20c638332278135b065a601f9bd",
+      "private_wrapper_sha256": "09a830115512d57a82a6ed7c1a3f469283e3e73dca5ac89c37073018506449fd",
+      "worker_archive_sha256": "ca59007c57014320bb426633342c9c425ef92e66cca9e1474d6d64744aaea9e2",
+      "actual_host": true,
+      "host": {
+        "surface": "chatgpt_web",
+        "client": "ChatGPT web",
+        "client_version": null,
+        "os": "Windows",
+        "os_version": "10.0.26340.0",
+        "device": null,
+        "browser": "Chrome 158.0.8127.108",
+        "physical": null,
+        "device_kind": null,
+        "independent_approval_browser": "Chrome 158.0.8127.108"
+      },
+      "chat_alias": "<chat-1>",
+      "game_session_alias": "<session-1>",
+      "observed_core_loop": true,
+      "tool_calls": 35,
+      "summed_service_elapsed_ms": 11243,
+      "confirmed_worker_reaps": 9,
+      "checkpoint_artifact": "docs/evidence/issue-32-chrome-signed-candidate-checkpoint.json",
+      "source_report": "https://github.com/dhar174/zmachine_if_remix_plugin/blob/c984a63fb03b2a81d940239b78f92e300a4c2f02/docs/evidence/release-readiness.md#december-6-signed-in-chrome-play-edit-and-restore"
+    },
+    {
+      "id": "issue32-signed-candidate-desktop-core",
+      "disposition": "partial",
+      "qualification_target": "desktop-host-candidate",
+      "observed_on": "2026-12-06",
+      "tested_revision": "8df8e602f6d444081eaacd960212a8d64bdd790b",
+      "artifact_revision": "c984a63fb03b2a81d940239b78f92e300a4c2f02",
+      "fixture_sha256": "96c80b804d4400ed1cf4f9e383727c4d7a0f2925e1eac4e6bbe15bd455190c2b",
+      "policy_sha256": null,
+      "runtime_revision": "6ac63e6b61144d4353a168df16c4ad5c22526f88",
+      "runtime_build": "d225d898a0c93b7efc020549d16bda391561632c3cc5b06dc62119d498863454",
+      "adapter_revision": "e6ccc32a15cd79307891a906fb38de477d2ce6c3450bfbbde09ba73a50ccd05c",
+      "node_version": "24.23.0",
+      "model": "6.2 Astra High",
+      "skill_release": "1.0.0",
+      "service_archive_sha256": "8f849dc96309b703ff3ddf61ed740b6fbf9cd5cd41443ae3a5f7a3aa7197b8f7",
+      "plugin_archive_sha256": "422a271817e4615449dc89c7ce9b4d0d81add20c638332278135b065a601f9bd",
+      "private_wrapper_sha256": "09a830115512d57a82a6ed7c1a3f469283e3e73dca5ac89c37073018506449fd",
+      "worker_archive_sha256": "ca59007c57014320bb426633342c9c425ef92e66cca9e1474d6d64744aaea9e2",
+      "actual_host": true,
+      "host": {
+        "surface": "chatgpt_desktop",
+        "client": "ChatGPT Classic",
+        "client_version": "1.2026.190.0",
+        "os": "Windows",
+        "os_version": "10.0.26340.0",
+        "device": null,
+        "browser": null,
+        "physical": null,
+        "device_kind": null,
+        "independent_approval_browser": "Chrome 158.0.8127.108"
+      },
+      "chat_alias": "<chat-2>",
+      "game_session_alias": "<session-2>",
+      "observed_core_loop": true,
+      "tool_calls": 27,
+      "summed_service_elapsed_ms": 10017,
+      "confirmed_worker_reaps": 7,
+      "checkpoint_artifact": "docs/evidence/issue-32-windows-desktop-signed-candidate-checkpoint.json",
+      "source_report": "https://github.com/dhar174/zmachine_if_remix_plugin/blob/c984a63fb03b2a81d940239b78f92e300a4c2f02/docs/evidence/release-readiness.md#december-6-chatgpt-desktop-trial"
+    },
+    {
+      "id": "issue32-signed-candidate-android-core",
+      "disposition": "partial",
+      "qualification_target": "android-host-candidate",
+      "observed_on": "2026-12-07",
+      "tested_revision": "8df8e602f6d444081eaacd960212a8d64bdd790b",
+      "artifact_revision": "c984a63fb03b2a81d940239b78f92e300a4c2f02",
+      "fixture_sha256": "96c80b804d4400ed1cf4f9e383727c4d7a0f2925e1eac4e6bbe15bd455190c2b",
+      "policy_sha256": null,
+      "runtime_revision": "6ac63e6b61144d4353a168df16c4ad5c22526f88",
+      "runtime_build": "d225d898a0c93b7efc020549d16bda391561632c3cc5b06dc62119d498863454",
+      "adapter_revision": "e6ccc32a15cd79307891a906fb38de477d2ce6c3450bfbbde09ba73a50ccd05c",
+      "node_version": "24.23.0",
+      "model": null,
+      "skill_release": "1.0.0",
+      "service_archive_sha256": "8f849dc96309b703ff3ddf61ed740b6fbf9cd5cd41443ae3a5f7a3aa7197b8f7",
+      "plugin_archive_sha256": "422a271817e4615449dc89c7ce9b4d0d81add20c638332278135b065a601f9bd",
+      "private_wrapper_sha256": "09a830115512d57a82a6ed7c1a3f469283e3e73dca5ac89c37073018506449fd",
+      "worker_archive_sha256": "ca59007c57014320bb426633342c9c425ef92e66cca9e1474d6d64744aaea9e2",
+      "actual_host": true,
+      "host": {
+        "surface": "chatgpt_android",
+        "client": "ChatGPT native Android app",
+        "client_version": null,
+        "os": "Android",
+        "os_version": null,
+        "device": "physical Android phone",
+        "browser": null,
+        "physical": true,
+        "device_kind": "physical",
+        "independent_approval_browser": "Chrome 158.0.8127.108"
+      },
+      "chat_alias": "<chat-3>",
+      "game_session_alias": "<session-3>",
+      "observed_core_loop": true,
+      "tool_calls": 38,
+      "summed_service_elapsed_ms": 10238,
+      "confirmed_worker_reaps": 7,
+      "checkpoint_artifact": "docs/evidence/issue-32-physical-android-signed-candidate-checkpoint.json",
+      "source_report": "https://github.com/dhar174/zmachine_if_remix_plugin/blob/c984a63fb03b2a81d940239b78f92e300a4c2f02/docs/evidence/release-readiness.md#december-6-physical-android-trial"
+    },
     {
       "id": "issue27-attempt1",
       "fixture_sha256": "96c80b804d4400ed1cf4f9e383727c4d7a0f2925e1eac4e6bbe15bd455190c2b",
