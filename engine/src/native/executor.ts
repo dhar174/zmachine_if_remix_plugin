@@ -68,6 +68,8 @@ function worker(request: Request, signal: AbortSignal, claimDigest: string, stor
       E_WINDOW_TOPOLOGY: "This story changed to an unsupported window layout.",
       E_RECAPTURE: "The story reached a state the beta cannot safely resume.",
       E_VM_BEHAVIOR: "The story requested behavior this beta cannot safely continue.",
+      E_GAME_FILE: "This story requested a game-managed save or restore. Use the adventure page and the plugin’s Save action.",
+      E_UNDO: "This story requested VM undo. Load an earlier save from the adventure page.",
     };
     return failure("CAPABILITY_MISSING", messages[diagnostic.trim()] ?? "The beta could not verify a recoverable Z5 input boundary.");
   };

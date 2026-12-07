@@ -228,6 +228,7 @@ export function browserControl(authority: Pick<Authority, "display" | "confirm" 
         const access = { owner_id: session.owner, ...scope.data };
         const view = fixture.readFixture(access);
         if (!view.ok) return result(view);
+        if (view.value.adventure?.generic) return redirectAdventure(scope.data);
         const { head, state } = view.value;
         const fields = Object.entries({ ...head, request_id: logical.data }).map(([key, value]) => hidden(key, String(value))).join("");
         const choices = state === "draft" ? '<option value="initial">Initial directive</option>' :

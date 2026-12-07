@@ -131,7 +131,7 @@ export class DockerWorkerSupervisor {
   private broken = false;
   private sweeping = false;
 
-  private constructor(image: string, journal: SupervisorJournal, privateZ5Beta: boolean) {
+  private constructor(image: string, journal: SupervisorJournal, privateZ5Beta = false) {
     this.image = image;
     this.journal = journal;
     this.privateZ5Beta = privateZ5Beta;

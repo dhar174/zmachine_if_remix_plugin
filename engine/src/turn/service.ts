@@ -150,11 +150,15 @@ export class TurnService {
         this.store.transaction(() => this.store.addBetaBrowserSession(id, owner, csrf, until, now)),
     };
     this.recovery = new FixtureRecovery(this.store, this.authority, this.executor, this.fixtureProfile,
-      (run) => this.atomic(run), clock, fault);
+      (run) => this.atomic(run), clock, fault, this.privateZ5Beta);
     this.browser = {
       display: (...args) => this.atomic(() => this.authority.display(...args)),
       confirm: (...args) => this.atomic(() => this.authority.confirm(...args)),
-      control: (...args) => this.atomic(() => this.authority.control(...args)),
+      control: (...args) => this.atomic(() => {
+        const beta = this.store.betaAdventure(args[1]);
+        if (beta && (!this.privateZ5Beta || beta.original === args[1].branch_id)) return invalid();
+        return this.authority.control(...args);
+      }),
       issueLease: (...args) => this.atomic(() => this.authority.issueLease(...args)),
       revokeCandidate: (...args) => this.atomic(() => this.authority.revokeCandidate(...args)),
       revokeLease: (...args) => this.atomic(() => this.authority.revokeLease(...args)),
@@ -352,7 +356,7 @@ export class TurnService {
   }
 
   managePrivateSession(scope: Access) {
-    return this.atomic(() => this.privateStories && this.store.storyFor(scope)
+    return this.atomic(() => this.privateStories && !this.store.betaAdventure(scope) && this.store.storyFor(scope)
       ? ok(this.store.privateSaveIds(scope)) : invalid());
   }
 
@@ -619,7 +623,7 @@ export class TurnService {
       const { request_id, purpose, text, ...requested } = input;
       const head = HeadExpectation.parse({ owner_id: owner, ...requested });
       const base = this.fixtureBase(head);
-      if (!base || !text.trim() || base.draft !== (purpose === "initial")) return invalid();
+      if (!base || isGenericNative(base.image.checkpoint) || !text.trim() || base.draft !== (purpose === "initial")) return invalid();
       if (canonicalDigest(base.image.snapshot.head) !== canonicalDigest(head)) return stale();
       const id = "source:" + randomUUID();
       const record = sourceRecord.parse({ head, request_id, purpose, source: {

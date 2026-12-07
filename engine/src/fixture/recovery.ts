@@ -44,9 +44,10 @@ export class FixtureRecovery {
   private readonly atomic: Atomic;
   private readonly clock: () => number;
   private readonly fault: (point: FaultPoint) => void;
+  private readonly betaEnabled: boolean;
 
   constructor(store: TurnStore, authority: Authority, executor: TurnExecutor, profile: FixtureProfile,
-    atomic: Atomic, clock: () => number, fault: (point: FaultPoint) => void) {
+    atomic: Atomic, clock: () => number, fault: (point: FaultPoint) => void, betaEnabled = false) {
     this.store = store;
     this.authority = authority;
     this.executor = executor;
@@ -54,6 +55,7 @@ export class FixtureRecovery {
     this.atomic = atomic;
     this.clock = clock;
     this.fault = fault;
+    this.betaEnabled = betaEnabled;
   }
 
   private live(owner: Owner, request: Target): Result<TurnImage> {
@@ -67,8 +69,8 @@ export class FixtureRecovery {
     return ok(image);
   }
 
-  private validate(image: TurnImage): Result<void> {
-    if (image.checkpoint.native_state.pending_input.kind === "halted" ||
+  private validate(image: TurnImage, allowHalted = false): Result<void> {
+    if (!allowHalted && image.checkpoint.native_state.pending_input.kind === "halted" ||
         ((isNativeStory(image.checkpoint.story_sha256) || isGenericNative(image.checkpoint)) && !this.executor.recreateNative)) return unsupported();
     try {
       const valid = validateImage(image, this.executor);
@@ -81,6 +83,7 @@ export class FixtureRecovery {
 
   save(owner: Owner, request: Target): Result<z.infer<typeof saveResult>> {
     return this.atomic(() => {
+      if (!this.betaEnabled && this.store.betaAdventure(fullHead(owner, request))) return invalid();
       const id = keyFor("save", owner, request);
       const digest = canonicalDigest(request);
       const prior = this.store.recoveryRequest(id);
@@ -165,17 +168,19 @@ export class FixtureRecovery {
     if (running) return running.digest === digest ? running.promise : Promise.resolve(conflict());
 
     const start = this.atomic<RestoreResponse | Claimed>(() => {
+      const beta = this.store.betaAdventure(fullHead(owner, request));
+      if (beta && !this.betaEnabled) return invalid();
+      if (trustedSelection !== Boolean(beta) || beta && !browserAvailable) return noBrowser();
       const prior = this.store.recoveryRequest(id);
       if (prior && prior.digest !== digest) return conflict();
       if (prior?.result) return ok(restoreResult.parse(prior.result));
       const current = this.live(owner, request);
       if (!current.ok) return current;
-      const beta = this.store.betaAdventure(current.value.snapshot.head);
-      if (trustedSelection !== Boolean(beta) || !browserAvailable) return noBrowser();
+      if (!browserAvailable) return noBrowser();
       const head = current.value.snapshot.head;
       const saved = this.store.savedSession(head, save_id);
       if (!saved) return invalid();
-      const valid = this.validate(current.value);
+      const valid = this.validate(current.value, trustedSelection);
       if (!valid.ok) return valid;
       const source = this.source(current.value, saved);
       if (!source.ok) return source;

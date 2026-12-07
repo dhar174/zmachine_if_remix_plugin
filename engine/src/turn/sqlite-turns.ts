@@ -649,6 +649,7 @@ export class SQLiteTurns {
   }
 
   collect(now: number): number {
+    this.db.prepare("DELETE FROM beta_browser_sessions WHERE until<=?").run(now);
     this.db.prepare("DELETE FROM private_uploads WHERE expires<=?").run(now);
     this.db.prepare("DELETE FROM private_downloads WHERE expires<=?").run(now);
     this.db.prepare("UPDATE recovery_requests SET approval_id=NULL,intent=NULL,approved=0 " +

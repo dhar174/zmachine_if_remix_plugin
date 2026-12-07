@@ -3511,6 +3511,15 @@ void test("private Z5 beta starts Original and restores the owner's selected ver
     if (process.env.ZIRP_BETA_ACCEPTANCE_Z5) assert.match(refused.native_output[0], /not a verb/iu);
     const saved = await read();
     const save_id = await saveCombined(fixture, saved.head, "request:beta-save");
+    const failedSave = await fixture.call("play_adventure_turn", { version, target: { ...saved.head, request_id: "request:story-file-save" },
+      action: { kind: "play", input: { kind: "line", text: "save" } } });
+    assert.match(z.object({ message: z.string() }).parse(failedSave).message, /game-managed save or restore/u);
+    assert.deepEqual((await read()).head, saved.head);
+    const browserMode = await fixture.post("/fixture-mode", { ...saved.head, request_id: "request:original-mode", command: "/edit" });
+    assert.equal(browserMode.status, 404);
+    const browserSource = await fixture.post("/fixture-source", { ...saved.head, request_id: "request:original-directive",
+      purpose: "assignment", text: "Set the room label to Lantern Room." });
+    assert.equal(browserSource.status, 404);
     const advanced = await move(saved.head, "look");
     await fixture.close();
     fixture = await openService();
@@ -3534,6 +3543,13 @@ void test("private Z5 beta starts Original and restores the owner's selected ver
     assert.deepEqual((await read()).head, restored.head);
     assert.match(await (await fixture.get(loaded.headers.get("location") ?? "/missing")).text(), /Continued from saved revision/u);
     assert.equal((await move(restored.head, "look")).in_fiction_result, "unresolved");
+    await move((await read()).head, "quit");
+    await move((await read()).head, "yes");
+    const halted = await read();
+    assert.equal(halted.pending_input, "halted");
+    const reset = await fixture.post("/beta-load", { ...halted.head, save_id, request_id: "request:load-after-halt" });
+    assert.equal(reset.status, 303, await reset.clone().text());
+    assert.deepEqual((await read()).restored_from, saved.head);
   } finally {
     await fixture.close();
     rmSync(directory, { recursive: true, force: true });
@@ -3595,4 +3611,19 @@ void test("generic Z5 preserves host and story-seeded randomness and recreates a
   const exited = runGeneric(bytes, { kind: "execute", checkpoint: character, input: { kind: "character", value: "b" } }).checkpoint;
   assert.match(exited.observation.text, /menu-choice=beta/u);
   assert.equal(genericView(exited).pending.kind, "line");
+});
+
+void test("generic Z5 emits fresh status text and bounds shim history across continuations", () => {
+  const bytes = storyBytes();
+  const bootstrap = runGeneric(bytes, { kind: "bootstrap" }).checkpoint;
+  let checkpoint = bootstrap;
+  const recorded = z.object({ payload: z.object({ requestLog: z.array(z.unknown()),
+    publishedOutput: z.object({ output: z.string(), gridOutput: z.string() }) }) });
+  for (let move = 1; move <= 12; move++) {
+    checkpoint = runGeneric(bytes, { kind: "execute", checkpoint, input: { kind: "line", text: "look" } }).checkpoint;
+    assert.match(checkpoint.observation.status, new RegExp("Moves: " + move + "$", "u"));
+    assert.equal(checkpoint.observation.status.match(/Moves:/gu)?.length, 1);
+    assert.ok(recorded.parse(checkpoint.vm).payload.requestLog.length <= 1);
+  }
+  assert.deepEqual(runGeneric(bytes, { kind: "verify", checkpoint }).checkpoint, checkpoint);
 });

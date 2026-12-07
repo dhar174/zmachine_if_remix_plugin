@@ -166,6 +166,7 @@ export function fixtureTools(service: TurnService, origin: string, browserAvaila
       "Restore a combined save after independent browser approval. Retry the exact same arguments to recover the result.",
       true, true, async (who, args) => {
         if (service.isBetaVersion(scoped(who, args.target))) {
+          if (!browserAvailable) return unavailable();
           return ok({ status: "NEEDS_BROWSER_CONTROL" as const, control_url: browserUrl("/private-session",
             { session_id: args.target.session_id, branch_id: args.target.branch_id }) });
         }

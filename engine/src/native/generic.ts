@@ -19,11 +19,12 @@ export function genericAdmission(bytes: Buffer): string | undefined {
   const fits = (address: number, length: number, boundary = end) => address >= 64 && address + length <= boundary;
   const malformed = "The Z5 header declares a truncated or invalid memory layout.";
   if (end < 64 || end > bytes.length || dynamic < 64 || dynamic > high || high >= end || pc < 64 || pc >= end ||
-      !fits(objects, 126, dynamic) || !fits(globals, 480, dynamic) || !fits(dictionary, 4) || !fits(word(0x18), 192)) return malformed;
+      !fits(objects, 126, dynamic) || !fits(globals, 480, dynamic) || !fits(dictionary, 4) || (word(0x18) !== 0 && !fits(word(0x18), 192))) return malformed;
   const separators = bytes[dictionary] ?? 0;
   if (!fits(dictionary, 4 + separators)) return malformed;
   const width = bytes[dictionary + 1 + separators] ?? 0;
-  const entries = Math.abs(bytes.readInt16BE(dictionary + 2 + separators));
+  const entries = bytes.readInt16BE(dictionary + 2 + separators);
+  if (entries < 0) return "This beta cannot read a Z5 story with an unsorted main dictionary.";
   if (width < 6 || !fits(dictionary, 4 + separators + width * entries)) return malformed;
   const alphabet = word(0x34), extension = word(0x36);
   if ((alphabet && !fits(alphabet, 78)) || (extension && (!fits(extension, 2) || !fits(extension, 2 + 2 * word(extension))))) return malformed;
@@ -77,38 +78,41 @@ export function observeGeneric(before: Json, after: Json, kind: NativeInput["kin
   });
 }
 
+type TextWindow = { type: number; text: string };
+
 type GenericVm = {
   xorshift_seed: number;
   jit: Record<string, unknown>;
   dictionaries: Record<string, unknown>;
   init_text(): void;
   io: { currentwin: number };
-  upperwin: { type: number };
-  mainwin: { type: number };
+  upperwin: TextWindow | null;
+  mainwin: TextWindow;
   pc: number;
+  staticmem: number;
   stop: number;
   run(): void;
   compile(): void;
   ret(value: number): void;
-  save_undo(pc: number, variable: number): void;
+  save_undo(): number;
   restore_undo(): boolean;
-  variable(variable: number, value: number): void;
   save: (...args: unknown[]) => unknown;
   restore: (...args: unknown[]) => unknown;
 };
 const reject = (code: string): never => { throw Object.assign(new Error(code), { code }); };
 function configure(adapter: ReturnType<typeof openStory>) {
-  const { vm, Glk } = adapter.__g1bInternals() as unknown as {
+  const { vm, Glk, state } = adapter.__g1bInternals() as unknown as {
     vm: GenericVm;
-    Glk: { glk_put_jstring: (text: string) => unknown; glk_set_window: (window: { type: number }) => unknown };
+    Glk: { glk_put_jstring: (text: string) => unknown; glk_set_window: (window: TextWindow | null) => unknown };
+    state: { output: string; gridOutput: string; requestLog: unknown[] };
   };
   vm.run = () => {
     vm.stop = 0;
     while (!vm.stop) {
       const pc = vm.pc;
-      vm.jit = {};
-      vm.compile();
+      if (pc < vm.staticmem || typeof vm.jit[pc] !== "function") vm.compile();
       const block = vm.jit[pc] as (machine: GenericVm) => number;
+      if (pc < vm.staticmem) delete vm.jit[pc];
       const result = block(vm);
       if (!Number.isNaN(Number(result))) vm.ret(result);
     }
@@ -118,23 +122,45 @@ function configure(adapter: ReturnType<typeof openStory>) {
     initText();
     vm.dictionaries = new Proxy(Object.create(null) as Record<string, unknown>, { set: () => true });
   };
-  vm.save_undo = (_pc, variable) => { vm.variable(variable, 0xffff); };
-  vm.restore_undo = () => reject("E_UNDO");
-  vm.save = () => reject("E_GAME_FILE");
-  vm.restore = () => reject("E_GAME_FILE");
-  let raw = "";
-  let window: { type: number } | undefined;
+  let limitation: string | undefined;
+  const unsupported = (code: string) => { limitation = code; return reject(code); };
+  vm.save_undo = () => 0xffff;
+  vm.restore_undo = () => unsupported("E_UNDO");
+  vm.save = () => unsupported("E_GAME_FILE");
+  vm.restore = () => unsupported("E_GAME_FILE");
+  let main = "";
+  let status = "";
+  let window: TextWindow | null = null;
   const setWindow = Glk.glk_set_window.bind(Glk);
   Glk.glk_set_window = (selected) => { window = selected; return setWindow(selected); };
   const print = Glk.glk_put_jstring.bind(Glk);
   Glk.glk_put_jstring = (text) => {
-    if (!window || window.type !== 4) {
-      raw += text;
-      if (Buffer.byteLength(raw) > limits.output_bytes) reject("E_OUTPUT");
-    }
+    if (window?.type === 4) status += text;
+    else main += text;
+    if (Buffer.byteLength(main) + Buffer.byteLength(status) > limits.output_bytes) unsupported("E_OUTPUT");
     return print(text);
   };
-  return () => { const text = raw; raw = ""; return text; };
+  return {
+    readOutput() {
+      const result = { text: main, status };
+      main = status = "";
+      return result;
+    },
+    limitation: () => limitation,
+    afterRestore() {
+      vm.jit = {};
+      vm.init_text();
+      Glk.glk_set_window(vm.io.currentwin ? vm.upperwin : vm.mainwin);
+    },
+    boundDisplayHistory() {
+      // The turn receipts retain transcript history. The VM only needs the
+      // current request and the window state for its next input.
+      const tail = (text: string) => text.slice(-8192).replace(/^[\uDC00-\uDFFF]/u, "");
+      vm.mainwin.text = state.output = tail(vm.mainwin.text);
+      state.gridOutput = vm.upperwin ? (vm.upperwin.text = tail(vm.upperwin.text)) : "";
+      state.requestLog = state.requestLog.slice(-2);
+    },
+  };
 }
 
 function underlying(raw: Json, story: Buffer) {
@@ -152,6 +178,10 @@ export function runGeneric(story: Buffer, request: { kind: "bootstrap" } | { kin
   const startup = old?.rng.startup ?? (randomBytes(4).readUInt32LE() || 1);
   let current = startup;
   const originalRandom = Math.random;
+  const originalLog = console.log;
+  // ifvms reports fatal exceptions to Glk and logs them. Keep the worker
+  // protocol clean and return only the approved error code to the caller.
+  console.log = () => {};
   Math.random = () => {
     current ^= current << 13;
     current ^= current >>> 17;
@@ -159,40 +189,36 @@ export function runGeneric(story: Buffer, request: { kind: "bootstrap" } | { kin
     return current / 0x100000000;
   };
   try {
-    let readOutput: (() => string) | undefined;
+    let controller: ReturnType<typeof configure> | undefined;
     const createAdapter = (bytes: Buffer) => {
       const adapter = openStory(bytes);
-      readOutput = configure(adapter);
+      controller = configure(adapter);
       return adapter;
     };
     const adapter = old ? restore(old.vm, story, createAdapter) : createAdapter(story);
-    const output = readOutput;
-    if (!output) return reject("E_VM_BEHAVIOR");
+    if (!controller) return reject("E_VM_BEHAVIOR");
     const vm = adapter.__g1bInternals().vm;
     let observation: z.infer<typeof genericCheckpoint>["observation"];
     if (old) {
-      output();
-      const internals = adapter.__g1bInternals() as unknown as {
-        vm: GenericVm; Glk: { glk_set_window: (window: { type: number }) => unknown };
-      };
-      internals.vm.init_text();
-      internals.Glk.glk_set_window(internals.vm.io.currentwin ? internals.vm.upperwin : internals.vm.mainwin);
+      controller.readOutput();
+      controller.afterRestore();
       current = old.rng.current;
       vm.xorshift_seed = old.rng.vm_seed;
       observation = old.observation;
     } else {
       const first = adapter.start();
-      if (!first.status.startsWith("waiting_for_") || first.errors.length || first.unexpectedGlk.length) return reject("E_OPENING");
-      observation = { input: null, text: output(), status: first.gridOutput };
+      if (!first.status.startsWith("waiting_for_") || first.errors.length || first.unexpectedGlk.length) return reject(controller.limitation() ?? "E_OPENING");
+      observation = { input: null, ...controller.readOutput() };
     }
     if (request.kind === "execute") {
       if (!old || !genericCovered(request.checkpoint, request.input).ok) return reject("E_INPUT");
       const step = send(adapter, request.input);
-      if (!step.status.startsWith("waiting_for_") && step.status !== "halted" || step.errors.length || step.unexpectedGlk.length) return reject("E_VM_BEHAVIOR");
-      observation = { input: request.input.kind, text: output(), status: step.gridOutput };
+      if (!step.status.startsWith("waiting_for_") && step.status !== "halted" || step.errors.length || step.unexpectedGlk.length) return reject(controller.limitation() ?? "E_VM_BEHAVIOR");
+      observation = { input: request.input.kind, ...controller.readOutput() };
     }
     if (Buffer.byteLength(observation.text + observation.status) > limits.output_bytes) return reject("E_OUTPUT");
     const digest = createHash("sha256").update(story).digest("hex");
+    controller.boundDisplayHistory();
     const vmSeed = vm.xorshift_seed;
     // The shared v2 envelope carries an inert sentinel. The generic envelope
     // carries the real VM seed (including zero) and the host RNG continuation.
@@ -207,5 +233,6 @@ export function runGeneric(story: Buffer, request: { kind: "bootstrap" } | { kin
         startup_counter: null, time_cost: 0, generic: true } } : {}) };
   } finally {
     Math.random = originalRandom;
+    console.log = originalLog;
   }
 }
