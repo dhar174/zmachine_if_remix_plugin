@@ -1,0 +1,377 @@
+{
+  "schema_version": 1,
+  "observation_date": "2026-12-06",
+  "source_revision": "8df8e602f6d444081eaacd960212a8d64bdd790b",
+  "source_tree": "c9937c3695afc1141375b319cb213af65432bb3e",
+  "client": {
+    "product": "ChatGPT native Android app",
+    "platform": "physical Android phone",
+    "app_version": "unavailable",
+    "device_model": "unavailable",
+    "android_version": "unavailable",
+    "displayed_model": "unavailable from the physical phone",
+    "approval_browser": "Chrome 158.0.8127.108"
+  },
+  "trial": {
+    "client": "<chat-3>",
+    "launch": "<launch-4>",
+    "session": "<session-3>",
+    "branch": "<branch-3>",
+    "original_generation": "<generation-5>",
+    "restored_generation": "<generation-6>",
+    "combined_save": "<save-3>",
+    "owner_operated_phone_and_upload": true,
+    "operator_used_independent_browser_at_owner_request": true,
+    "chrome_synced_view_used_for_readback_only": true,
+    "successful_observed_core_loops": 1,
+    "distinct_from_chrome_and_windows": true
+  },
+  "fixture_sha256": "96c80b804d4400ed1cf4f9e383727c4d7a0f2925e1eac4e6bbe15bd455190c2b",
+  "tools": [
+    {
+      "sequence": 58,
+      "tool": "open_story_session",
+      "status": "CONTEXT",
+      "elapsed_ms": 2408
+    },
+    {
+      "sequence": 59,
+      "tool": "get_turn_context",
+      "status": "CONTEXT",
+      "elapsed_ms": 2
+    },
+    {
+      "sequence": 60,
+      "tool": "get_turn_context",
+      "status": "CONTEXT",
+      "elapsed_ms": 3
+    },
+    {
+      "sequence": 61,
+      "tool": "set_input_mode",
+      "status": "NEEDS_BROWSER_CONTROL",
+      "elapsed_ms": 2
+    },
+    {
+      "sequence": 62,
+      "tool": "get_turn_context",
+      "status": "NEEDS_APPROVAL",
+      "elapsed_ms": 3
+    },
+    {
+      "sequence": 63,
+      "tool": "get_turn_context",
+      "status": "CONTEXT",
+      "elapsed_ms": 2
+    },
+    {
+      "sequence": 64,
+      "tool": "set_input_mode",
+      "status": "NEEDS_BROWSER_CONTROL",
+      "elapsed_ms": 2
+    },
+    {
+      "sequence": 65,
+      "tool": "get_turn_context",
+      "status": "CONTEXT",
+      "elapsed_ms": 3
+    },
+    {
+      "sequence": 66,
+      "tool": "set_input_mode",
+      "status": "NEEDS_BROWSER_CONTROL",
+      "elapsed_ms": 1
+    },
+    {
+      "sequence": 67,
+      "tool": "get_turn_context",
+      "status": "CONTEXT",
+      "elapsed_ms": 4
+    },
+    {
+      "sequence": 68,
+      "tool": "prepare_turn",
+      "status": "INACTIVE",
+      "elapsed_ms": 26
+    },
+    {
+      "sequence": 69,
+      "tool": "prepare_turn",
+      "status": "PREPARED",
+      "elapsed_ms": 5
+    },
+    {
+      "sequence": 70,
+      "tool": "commit_turn",
+      "status": "COMMITTED",
+      "elapsed_ms": 55
+    },
+    {
+      "sequence": 71,
+      "tool": "get_turn_context",
+      "status": "CONTEXT",
+      "elapsed_ms": 8
+    },
+    {
+      "sequence": 72,
+      "tool": "prepare_turn",
+      "status": "PREPARED",
+      "elapsed_ms": 17
+    },
+    {
+      "sequence": 73,
+      "tool": "commit_turn",
+      "status": "COMMITTED",
+      "elapsed_ms": 3304
+    },
+    {
+      "sequence": 74,
+      "tool": "get_turn_context",
+      "status": "CONTEXT",
+      "elapsed_ms": 5
+    },
+    {
+      "sequence": 75,
+      "tool": "inspect_session",
+      "status": "INSPECTION",
+      "elapsed_ms": 12
+    },
+    {
+      "sequence": 76,
+      "tool": "save_session",
+      "status": "SAVED",
+      "elapsed_ms": 21
+    },
+    {
+      "sequence": 77,
+      "tool": "set_input_mode",
+      "status": "NEEDS_BROWSER_CONTROL",
+      "elapsed_ms": 4
+    },
+    {
+      "sequence": 78,
+      "tool": "set_input_mode",
+      "status": "NEEDS_BROWSER_CONTROL",
+      "elapsed_ms": 5
+    },
+    {
+      "sequence": 79,
+      "tool": "get_turn_context",
+      "status": "CONTEXT",
+      "elapsed_ms": 7
+    },
+    {
+      "sequence": 80,
+      "tool": "prepare_turn",
+      "status": "PREPARED",
+      "elapsed_ms": 23
+    },
+    {
+      "sequence": 81,
+      "tool": "commit_turn",
+      "status": "NEEDS_APPROVAL",
+      "elapsed_ms": 3
+    },
+    {
+      "sequence": 82,
+      "tool": "get_turn_context",
+      "status": "NEEDS_APPROVAL",
+      "elapsed_ms": 2
+    },
+    {
+      "sequence": 83,
+      "tool": "set_input_mode",
+      "status": "NEEDS_BROWSER_CONTROL",
+      "elapsed_ms": 6
+    },
+    {
+      "sequence": 84,
+      "tool": "get_turn_context",
+      "status": "CONTEXT",
+      "elapsed_ms": 7
+    },
+    {
+      "sequence": 85,
+      "tool": "prepare_turn",
+      "status": "PREPARED",
+      "elapsed_ms": 15
+    },
+    {
+      "sequence": 86,
+      "tool": "commit_turn",
+      "status": "COMMITTED",
+      "elapsed_ms": 48
+    },
+    {
+      "sequence": 87,
+      "tool": "get_turn_context",
+      "status": "CONTEXT",
+      "elapsed_ms": 5
+    },
+    {
+      "sequence": 88,
+      "tool": "restore_session",
+      "status": "NEEDS_BROWSER_CONTROL",
+      "elapsed_ms": 29
+    },
+    {
+      "sequence": 89,
+      "tool": "restore_session",
+      "status": "RESTORED",
+      "elapsed_ms": 1225
+    },
+    {
+      "sequence": 90,
+      "tool": "get_turn_context",
+      "status": "CONTEXT",
+      "elapsed_ms": 5
+    },
+    {
+      "sequence": 91,
+      "tool": "prepare_turn",
+      "status": "PREPARED",
+      "elapsed_ms": 76
+    },
+    {
+      "sequence": 92,
+      "tool": "commit_turn",
+      "status": "COMMITTED",
+      "elapsed_ms": 2863
+    },
+    {
+      "sequence": 93,
+      "tool": "inspect_session",
+      "status": "INSPECTION",
+      "elapsed_ms": 13
+    },
+    {
+      "sequence": 94,
+      "tool": "inspect_session",
+      "status": "INSPECTION",
+      "elapsed_ms": 12
+    },
+    {
+      "sequence": 95,
+      "tool": "get_turn_context",
+      "status": "CONTEXT",
+      "elapsed_ms": 7
+    }
+  ],
+  "timeline": [
+    {
+      "sequence": 71,
+      "revision": 1,
+      "policy_revision": 0,
+      "mode": "PLAY",
+      "native_clock": 1,
+      "remix_clock": 0,
+      "pending_input": "line",
+      "label": "Lantern Room",
+      "brass_key_held": false
+    },
+    {
+      "sequence": 74,
+      "revision": 2,
+      "policy_revision": 0,
+      "mode": "PLAY",
+      "native_clock": 2,
+      "remix_clock": 0,
+      "pending_input": "line",
+      "label": "Lantern Room",
+      "brass_key_held": true
+    },
+    {
+      "sequence": 79,
+      "revision": 2,
+      "policy_revision": 0,
+      "mode": "EDITOR",
+      "native_clock": 2,
+      "remix_clock": 0,
+      "pending_input": "line",
+      "label": "Lantern Room",
+      "brass_key_held": true
+    },
+    {
+      "sequence": 87,
+      "revision": 3,
+      "policy_revision": 0,
+      "mode": "EDITOR",
+      "native_clock": 2,
+      "remix_clock": 0,
+      "pending_input": "line",
+      "label": "Ember Room",
+      "brass_key_held": true
+    },
+    {
+      "sequence": 90,
+      "revision": 4,
+      "policy_revision": 0,
+      "mode": "PLAY",
+      "native_clock": 2,
+      "remix_clock": 0,
+      "pending_input": "line",
+      "label": "Lantern Room",
+      "brass_key_held": true
+    }
+  ],
+  "commits": [
+    {
+      "status": "COMMITTED",
+      "revision": 1,
+      "policy_revision": 0,
+      "time_cost": 0
+    },
+    {
+      "status": "COMMITTED",
+      "revision": 2,
+      "policy_revision": 0,
+      "time_cost": 1
+    },
+    {
+      "status": "COMMITTED",
+      "revision": 3,
+      "policy_revision": 0,
+      "time_cost": 0
+    },
+    {
+      "status": "COMMITTED",
+      "revision": 5,
+      "policy_revision": 0,
+      "time_cost": 1
+    }
+  ],
+  "restore": {
+    "saved_revision": 2,
+    "replaced_revision": 3,
+    "restored_revision": 4,
+    "continuation_revision": 5,
+    "policy_revision": 0,
+    "fresh_generation": true,
+    "same_branch": true,
+    "native_checkpoint_matches": true,
+    "durable_receipt_matches": true
+  },
+  "continuation": {
+    "revision": 5,
+    "mode": "PLAY",
+    "native_clock": 3,
+    "remix_clock": 0,
+    "pending_input": "line",
+    "matches_chrome_and_windows": true,
+    "scheduled_chime": true,
+    "player_visible_label_matches": true,
+    "player_visible_inventory_matches": true,
+    "player_visible_chime_matches": true,
+    "private_references_in_final_reply": false
+  },
+  "workers": {
+    "android_launches": 7,
+    "android_confirmed_reaped": 7
+  },
+  "telemetry": {
+    "service_call_count": 38,
+    "service_elapsed_ms_total": 10238,
+    "complete_model_latency_series": "unavailable",
+    "model_tokens": "unavailable"
+  }
+}
