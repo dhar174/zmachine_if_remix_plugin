@@ -21,7 +21,7 @@ import { ContextMemory, FactSelection, NarrationCheck, ReadExplanation } from ".
 import { createFixtureExecutor } from "../src/fixture/synthetic-world.ts";
 import { fixtureServer } from "../src/mcp/server.ts";
 import { createDemoTrace } from "../src/mcp/demo-trace.ts";
-import { chunkBytes, pickerUri, uploadComplete, uploadProgress } from "../src/mcp/inline-z5-upload.ts";
+import { chunkBytes, pickerResourceUri, uploadComplete, uploadProgress } from "../src/mcp/inline-z5-upload.ts";
 import { scopes } from "../src/mcp/tools.ts";
 import { capture, checkpointView, fingerprint, heidiStory, nativePayload, nativeStory, openStory, priorFixtureAdapter,
   priorInspectionAdapter, priorRelocationAdapter, priorWorkerTransportAdapter, restore, send, storyBytes } from "../src/native/checkpoint.ts";
@@ -39,6 +39,7 @@ import { edit, endpoint, makeFixture, play, take } from "./turn-fixture.ts";
 
 const origin = "https://fixture.test";
 const version = "1.0.0";
+const pickerHtml = "<!doctype html><title>Test picker</title>";
 const owner = OwnerId.parse("owner:fixture");
 const other = OwnerId.parse("owner:other");
 const outcome = z.object({ status: z.string() });
@@ -81,7 +82,7 @@ async function harness(directory: string, browserEnabled = true, fault?: (point:
     metadata: { resource: "https://fixture.test/resource", authorization_servers: ["https://idp.test/"], scopes_supported: Object.values(scopes) },
   };
   const server = fixtureServer(service, origin, auth, { browserEnabled, ...(trace ? { trace } : {}),
-    ...(inline ? { inlinePicker: { html: "<!doctype html><title>Test picker</title>", clock } } : {}) });
+    ...(inline ? { inlinePicker: { html: pickerHtml, clock } } : {}) });
   server.listen(0, "127.0.0.1");
   await once(server, "listening");
   const address = server.address();
@@ -3479,6 +3480,8 @@ void test("inline Z5 MCP relay protects the picker, bounds transfers and recover
   let now = Date.now();
   const openService = () => harness(directory, true, undefined, "native-z5", () => now, true, false, undefined, true, true);
   let fixture = await openService();
+  const pickerUri = pickerResourceUri(pickerHtml);
+  assert.notEqual(pickerUri, pickerResourceUri(pickerHtml + "\n"));
   const pair = z.object({ structuredContent: z.unknown(), content: z.unknown(),
     _meta: z.object({ upload_capability: z.string().regex(/^[a-f0-9]{64}$/u) }) });
   const ref = z.object({ status: z.literal("ADVENTURE_OPEN"), adventure: z.object({ session_id: z.string(), branch_id: z.string() }),
@@ -3513,7 +3516,7 @@ void test("inline Z5 MCP relay protects the picker, bounds transfers and recover
     }
     const resource = z.object({ contents: z.array(z.object({ uri: z.string(), text: z.string(), mimeType: z.string() })) })
       .parse(await fixture.rpc("resources/read", { uri: pickerUri }));
-    assert.deepEqual(resource.contents, [{ uri: pickerUri, text: "<!doctype html><title>Test picker</title>",
+    assert.deepEqual(resource.contents, [{ uri: pickerUri, text: pickerHtml,
       mimeType: "text/html;profile=mcp-app" }]);
     await expectStatus("open_z5_picker", { version }, "INSUFFICIENT_SCOPE", "reader");
 

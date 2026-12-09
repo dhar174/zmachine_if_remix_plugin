@@ -5,7 +5,9 @@ import { storyUploadBytes } from "../native/checkpoint.ts";
 import { failure, ok } from "../turn/contracts.ts";
 import type { TurnService } from "../turn/service.ts";
 
-export const pickerUri = "ui://zmachine/z5-picker.html";
+// ChatGPT can cache resource HTML across calls even after a tool refresh.
+export const pickerResourceUri = (html: string) =>
+  "ui://zmachine/z5-picker-" + createHash("sha256").update(html).digest("hex") + ".html";
 export const chunkBytes = 48 * 1024;
 const lifetime = 5 * 60 * 1000;
 const maxPending = 4;

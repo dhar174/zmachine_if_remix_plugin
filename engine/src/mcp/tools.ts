@@ -8,7 +8,7 @@ import { contextEntity, ContextMemory, contextLimits, FactSelection, inspectionQ
 import type { Failure, Result } from "../ports.ts";
 import { failure, ok } from "../turn/contracts.ts";
 import type { TurnService } from "../turn/service.ts";
-import { pickerUri, uploadCancelInput, uploadChunkInput, uploadComplete, uploadFinishInput,
+import { uploadCancelInput, uploadChunkInput, uploadComplete, uploadFinishInput,
   uploadProgress, uploadStatusInput } from "./inline-z5-upload.ts";
 import type { inlineZ5Upload } from "./inline-z5-upload.ts";
 
@@ -83,7 +83,8 @@ function previewOf(diff: string, editor: boolean) {
   });
 }
 
-export function fixtureTools(service: TurnService, origin: string, browserAvailable: boolean, inline?: ReturnType<typeof inlineZ5Upload>) {
+export function fixtureTools(service: TurnService, origin: string, browserAvailable: boolean,
+  inline?: ReturnType<typeof inlineZ5Upload> & { resourceUri: string }) {
   const browserUrl = (path: string, query?: Record<string, string>) => {
     const url = new URL(path, origin);
     if (query) url.search = new URLSearchParams(query).toString();
@@ -98,7 +99,7 @@ export function fixtureTools(service: TurnService, origin: string, browserAvaila
         () => ok({ status: "PICKER_OPEN" as const,
           message: "This result includes the inline Import a Z5 story card. Use its file picker and Upload & open button. The browser URL is a fallback if the card is unavailable.",
           browser_url: browserUrl("/private-story") }),
-        { resourceUri: pickerUri, visibility: ["model"], resultMetadata: (who) => {
+        { resourceUri: inline.resourceUri, visibility: ["model"], resultMetadata: (who) => {
           const capability = inline.issue(who.owner);
           return capability ? { upload_capability: capability } : {};
         } }),
