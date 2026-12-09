@@ -21,7 +21,7 @@ import { ContextMemory, FactSelection, NarrationCheck, ReadExplanation } from ".
 import { createFixtureExecutor } from "../src/fixture/synthetic-world.ts";
 import { fixtureServer } from "../src/mcp/server.ts";
 import { createDemoTrace } from "../src/mcp/demo-trace.ts";
-import { chunkBytes, pickerResourceUri, uploadComplete, uploadProgress } from "../src/mcp/inline-z5-upload.ts";
+import { chunkBytes, inlineZ5Upload, pickerResourceUri, uploadComplete, uploadProgress } from "../src/mcp/inline-z5-upload.ts";
 import { scopes } from "../src/mcp/tools.ts";
 import { capture, checkpointView, fingerprint, heidiStory, nativePayload, nativeStory, openStory, priorFixtureAdapter,
   priorInspectionAdapter, priorRelocationAdapter, priorWorkerTransportAdapter, restore, send, storyBytes } from "../src/native/checkpoint.ts";
@@ -3553,6 +3553,18 @@ void test("inline Z5 MCP relay protects the picker, bounds transfers and recover
     assert.equal(original.choice, "original");
     assert.deepEqual(await fixture.call("finish_z5_upload", first.credentials), original);
     await expectStatus("get_z5_upload_status", first.identity, "VALIDATION_FAILED", "other");
+    const committed = fixture.service.recoverBetaUpload(owner, first.identity.upload_id, first.identity.choice, first.identity.sha256);
+    assert.ok(committed.ok);
+    const pool = inlineZ5Upload({ uploadBeta: () => Promise.resolve(committed), recoverBetaUpload: () => committed }, () => now);
+    const cachedToken = pool.issue(owner);
+    assert.ok(cachedToken);
+    const cached = transfer(cachedToken, "original", bytes.subarray(0, 64));
+    assert.ok(pool.append(owner, cached.chunk(0)).ok);
+    assert.ok((await pool.finish(owner, cached.credentials)).ok);
+    for (let index = 0; index < 3; index++) assert.ok(pool.issue(OwnerId.parse("owner:pending-" + index)));
+    assert.ok(pool.issue(other));
+    assert.equal(pool.issue(OwnerId.parse("owner:over-capacity")), undefined);
+    assert.ok(pool.status(owner, cached.identity).ok);
     const opening = context.parse(await fixture.call("get_turn_context", { version, ...original.adventure })).context;
     assert.equal(opening.state, "active");
     assert.equal(opening.adventure?.version, "original");

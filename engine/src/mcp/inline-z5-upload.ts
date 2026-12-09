@@ -68,7 +68,13 @@ export function inlineZ5Upload(service: Service, clock = Date.now) {
       sweep();
       const prior = pickers.get(owner);
       if (prior && !prior.finished) return prior.expires > clock() ? prior.token.toString("hex") : undefined;
-      if (!prior && pickers.size >= maxPending) return;
+      if (!prior && pickers.size >= maxPending) {
+        // Completed references remain recoverable from the durable upload record.
+        // Prefer a new active transfer to a cached finish retry.
+        const completedOwner = [...pickers].find(([, picker]) => picker.finished)?.[0];
+        if (!completedOwner) return;
+        pickers.delete(completedOwner);
+      }
       const token = randomBytes(32);
       pickers.set(owner, { token, expires: clock() + lifetime });
       return token.toString("hex");
