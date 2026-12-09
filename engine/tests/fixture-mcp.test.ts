@@ -3486,6 +3486,10 @@ void test("inline Z5 MCP relay protects the picker, bounds transfers and recover
   const start = async () => {
     const result = pair.parse(await fixture.rpc("tools/call", { name: "open_z5_picker", arguments: { version } }));
     const capability = result._meta.upload_capability;
+    const open = z.object({ result: z.object({ status: z.literal("PICKER_OPEN"), message: z.string(), browser_url: z.url() }) })
+      .parse(result.structuredContent).result;
+    assert.match(open.message, /inline Import a Z5 story card/u);
+    assert.equal(open.browser_url, origin + "/private-story");
     assert.ok(!JSON.stringify([result.content, result.structuredContent]).includes(capability));
     return capability;
   };
