@@ -110,14 +110,22 @@ export function inlineZ5Upload(service: Service, clock = Date.now) {
         return failure("VALIDATION_FAILED", "The file changed during upload. Select it again.");
       }
       entry.finishing = true;
+      let retryable = false;
       try {
         const result = await service.uploadBeta(owner, entry.upload_id, entry.choice, entry.buffer);
-        if (!result.ok) return result;
+        if (!result.ok) {
+          retryable = result.error.retry === "same_request";
+          return result;
+        }
         picker.finished = { upload_id: args.upload_id, choice: args.choice, sha256: args.sha256 };
         return completed(args, result.value);
       } finally {
-        delete picker.entry;
-        if (!picker.finished) pickers.delete(owner);
+        if (retryable && picker.expires > clock()) {
+          entry.finishing = false;
+        } else {
+          delete picker.entry;
+          if (!picker.finished) pickers.delete(owner);
+        }
       }
     },
     cancel(owner: Owner, args: z.infer<typeof uploadCancelInput>) {

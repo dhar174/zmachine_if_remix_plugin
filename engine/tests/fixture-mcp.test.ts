@@ -3538,6 +3538,14 @@ void test("inline Z5 MCP relay protects the picker, bounds transfers and recover
         assert.equal(z.object({ subtype: z.string() }).parse(conflict).subtype, "IDEMPOTENCY_CONFLICT");
       }
     }
+    const upload = fixture.service.uploadBeta.bind(fixture.service);
+    fixture.service.uploadBeta = (...args) => {
+      fixture.service.uploadBeta = upload;
+      assert.equal(args[1], first.identity.upload_id);
+      return Promise.resolve(failure("ABORTED", "The worker timed out.", "same_request"));
+    };
+    await expectStatus("finish_z5_upload", first.credentials, "ABORTED");
+    assert.equal(uploadProgress.parse(await fixture.call("get_z5_upload_status", first.identity)).next_offset, padded.length);
     const original = ref.parse(await fixture.call("finish_z5_upload", first.credentials));
     assert.equal(original.choice, "original");
     assert.deepEqual(await fixture.call("finish_z5_upload", first.credentials), original);

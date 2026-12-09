@@ -62,12 +62,12 @@ async function enterChat() {
   continueButton.disabled = true;
   try {
     const content = JSON.stringify(opened);
-    const context = await app.updateModelContext({ content: [{ type: "text", text: content }] }).catch(() => null);
-    // Some hosts support messages without widget context updates. Supply only
-    // the committed reference in the message when the context update fails.
+    // ChatGPT can acknowledge a widget context update without carrying it to
+    // the next chat turn. Include the committed reference in that turn itself.
     const prompt = opened.choice === "edit" ? "Open the Edit draft for my imported Z5." : "Start playing my imported Z5 in Play Original.";
     const sent = await app.sendMessage({ role: "user", content: [{
-      type: "text", text: context === null ? prompt + "\n" + content : prompt,
+      type: "text", text: prompt + "\nUse the connected Z-machine app to call get_turn_context (version " + version +
+        ") with this committed adventure reference and show the opening.\n" + content,
     }] });
     if (sent.isError) throw new Error("Chat could not be opened.");
     continueButton.hidden = true;
