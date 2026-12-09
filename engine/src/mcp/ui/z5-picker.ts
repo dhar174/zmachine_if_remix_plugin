@@ -8,6 +8,7 @@ const mode = z.enum(["original", "edit"]);
 const openedResult = z.object({ status: z.literal("ADVENTURE_OPEN"), choice: mode,
   adventure: z.object({ session_id: z.string(), branch_id: z.string() }) });
 const progressResult = z.object({ status: z.literal("UPLOAD_PROGRESS"), next_offset: z.int().min(0).max(maxBytes) });
+const uploadState = z.discriminatedUnion("status", [openedResult, progressResult]);
 const launchResult = z.object({ version: z.literal(version), result: z.object({
   status: z.literal("PICKER_OPEN"), browser_url: z.url(),
 }) });
@@ -41,6 +42,7 @@ type Transfer = { upload_id: string; choice: z.infer<typeof mode>; sha256: strin
 let capability = "";
 let browserUrl = "";
 let transfer: Transfer | undefined;
+let finishAttempted = false;
 let opened: z.infer<typeof openedResult> | undefined;
 let busy = false;
 let cancelRequested = false;
@@ -120,12 +122,21 @@ async function transferFile(file: File, selected: z.infer<typeof mode>) {
   cancel.hidden = false;
   cancel.disabled = false;
   try {
+    let offset = 0;
+    if (transfer && finishAttempted) {
+      const previous = uploadState.parse(await call("get_z5_upload_status", transfer));
+      if (previous.status === "ADVENTURE_OPEN") {
+        await accept(previous);
+        return;
+      }
+      offset = previous.next_offset;
+    }
     const bytes = new Uint8Array(await file.arrayBuffer());
     const sha256 = Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", bytes)),
       (value) => value.toString(16).padStart(2, "0")).join("");
     transfer ??= { upload_id: crypto.randomUUID(), choice: selected, sha256 };
     const approved = { ...transfer, capability };
-    let offset = 0;
+    if (offset > bytes.length) throw new PickerError("The server could not verify upload progress.");
     while (!cancelRequested && offset < bytes.length) {
       const segment = bytes.subarray(offset, offset + chunkBytes);
       const progress = progressResult.parse(await call("append_z5_chunk", {
@@ -143,6 +154,7 @@ async function transferFile(file: File, selected: z.infer<typeof mode>) {
       return;
     }
     status.textContent = "Opening your story…";
+    finishAttempted = true;
     await accept(openedResult.parse(await call("finish_z5_upload", approved)));
   } catch (error) {
     status.textContent = error instanceof PickerError && error.message.length <= 180
@@ -169,6 +181,7 @@ function clearTransfer() {
   capability = "";
   story.value = "";
   transfer = undefined;
+  finishAttempted = false;
   upload.disabled = true;
   check.hidden = true;
   cancel.hidden = true;
@@ -202,10 +215,9 @@ check.addEventListener("click", () => {
   check.disabled = true;
   upload.disabled = true;
   void call("get_z5_upload_status", transfer).then(async (result) => {
-    const done = openedResult.safeParse(result);
-    if (done.success) await accept(done.data);
+    const previous = uploadState.parse(result);
+    if (previous.status === "ADVENTURE_OPEN") await accept(previous);
     else {
-      progressResult.parse(result);
       status.textContent = "The file is still staged. Choose Upload & open to resume or Cancel upload to discard it.";
     }
   }).catch(() => {

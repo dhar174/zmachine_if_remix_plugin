@@ -37,6 +37,8 @@ import { persistedTransitionValid } from "../src/world/history.ts";
 import { remixStateRef } from "../src/world/model.ts";
 import { edit, endpoint, makeFixture, play, take } from "./turn-fixture.ts";
 
+import { mountPicker } from "./z5-picker-card.ts";
+
 const origin = "https://fixture.test";
 const version = "1.0.0";
 const pickerHtml = "<!doctype html><title>Test picker</title>";
@@ -3599,6 +3601,105 @@ void test("inline Z5 MCP relay protects the picker, bounds transfers and recover
     await expectStatus("get_z5_upload_status", interrupted.identity, "VALIDATION_FAILED");
     await expectStatus("finish_z5_upload", interrupted.credentials, "VALIDATION_FAILED");
   } finally {
+    await fixture.close();
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+const pickerResponse = z.object({ structuredContent: z.object({ result: z.unknown() }) });
+
+void test("inline Z5 picker Upload & open recovers a lost finish response without replaying chunks", async () => {
+  const directory = mkdtempSync(join(tmpdir(), "zirp-picker-lost-finish-"));
+  const fixture = await harness(directory, true, undefined, "native-z5", Date.now, true, false, undefined, true, true);
+  const calls: { name: string; arguments: Record<string, unknown> }[] = [];
+  let original: z.infer<typeof uploadComplete> | undefined;
+  try {
+    const launch = await fixture.rpc("tools/call", { name: "open_z5_picker", arguments: { version } });
+    const card = mountPicker(launch, async (request) => {
+      calls.push(request);
+      const response = await fixture.rpc("tools/call", request);
+      if (request.name === "finish_z5_upload" && !original) {
+        original = uploadComplete.parse(pickerResponse.parse(response).structuredContent.result);
+        throw new Error("The host lost the finish response after the adventure committed.");
+      }
+      return response;
+    });
+    card.select(storyBytes());
+    card.submit();
+    await card.waitFor(() => !card.check.hidden && !card.upload.disabled);
+    assert.ok(original);
+    const finish = calls.at(-1);
+    assert.equal(finish?.name, "finish_z5_upload");
+    const retryStart = calls.length;
+
+    card.submit();
+    await card.waitFor(() => !card.opening.hidden || card.status.textContent.includes("Ask to reopen the picker"));
+    assert.equal(card.continue.hidden, false, card.status.textContent);
+    assert.deepEqual(calls.slice(retryStart).map(({ name }) => name), ["get_z5_upload_status", "get_turn_context"]);
+    const { version: sentVersion, upload_id, choice, sha256 } = finish.arguments;
+    assert.deepEqual(calls[retryStart]?.arguments, { version: sentVersion, upload_id, choice, sha256 });
+    assert.deepEqual(calls[retryStart + 1]?.arguments, { version, ...original.adventure });
+    const db = new DatabaseSync(join(directory, "fixture.sqlite"), { readOnly: true });
+    try {
+      assert.deepEqual(db.prepare("SELECT session, upload_request FROM beta_adventures").all()
+        .map(({ session, upload_request }) => ({ session, upload_request })),
+      [{ session: original.adventure.session_id, upload_request: upload_id }]);
+    } finally {
+      db.close();
+    }
+  } finally {
+    await fixture.close();
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+void test("inline Z5 picker reopens a partial transfer before expiry and preserves a finish in progress", async () => {
+  const directory = mkdtempSync(join(tmpdir(), "zirp-picker-reopen-"));
+  let now = Date.now();
+  const fixture = await harness(directory, true, undefined, "native-z5", () => now, true, false, undefined, true, true);
+  const open = () => fixture.rpc("tools/call", { name: "open_z5_picker", arguments: { version } });
+  const calls: { name: string; arguments: Record<string, unknown> }[] = [];
+  const finishGate = Promise.withResolvers<void>();
+  const send = (request: (typeof calls)[number]) => fixture.rpc("tools/call", request);
+  try {
+    const padded = Buffer.alloc(chunkBytes + storyBytes().length);
+    storyBytes().copy(padded);
+    let partialResponse: unknown;
+    const first = mountPicker(await open(), async (request) => {
+      calls.push(request);
+      partialResponse = await send(request);
+      throw new Error("The card closed after staging its first chunk.");
+    });
+    first.select(padded);
+    first.submit();
+    await first.waitFor(() => !first.check.hidden && !first.upload.disabled);
+    assert.equal(uploadProgress.parse(pickerResponse.parse(partialResponse).structuredContent.result).next_offset, chunkBytes);
+    const [stale] = calls;
+    assert.equal(calls.length, 1);
+    assert.equal(stale?.name, "append_z5_chunk");
+
+    now += 5 * 60 * 1_000 - 1;
+    const uploadBeta = fixture.service.uploadBeta.bind(fixture.service);
+    let finishing = false;
+    fixture.service.uploadBeta = async (...args) => {
+      finishing = true;
+      await finishGate.promise;
+      return uploadBeta(...args);
+    };
+    const replacement = mountPicker(await open(), send);
+    replacement.select(padded);
+    replacement.submit();
+    await replacement.waitFor(() => finishing || replacement.status.textContent.includes("reopen the picker"));
+    assert.ok(finishing, replacement.status.textContent);
+    assert.equal(outcome.parse(await fixture.call(stale.name, stale.arguments)).status, "VALIDATION_FAILED");
+    const duringFinish = mountPicker(await open(), send);
+    assert.equal(duringFinish.upload.disabled, true);
+    finishGate.resolve();
+    await replacement.waitFor(() => !replacement.opening.hidden);
+    assert.equal(replacement.continue.hidden, false);
+    assert.equal(replacement.status.textContent, "Your Original adventure is ready.");
+  } finally {
+    finishGate.resolve();
     await fixture.close();
     rmSync(directory, { recursive: true, force: true });
   }
