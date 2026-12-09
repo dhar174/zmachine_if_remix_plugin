@@ -11,8 +11,13 @@ const progressResult = z.object({ status: z.literal("UPLOAD_PROGRESS"), next_off
 const launchResult = z.object({ version: z.literal(version), result: z.object({
   status: z.literal("PICKER_OPEN"), browser_url: z.url(),
 }) });
-const failureResult = z.object({ message: z.string().max(512) });
-class PickerError extends Error {}
+const openingResult = z.object({ status: z.literal("CONTEXT"), context: z.object({ native_latest: z.array(z.string()) }) });
+const failureResult = z.object({ message: z.string().max(512), retry: z.enum(["none", "same_request", "refresh"]) });
+class PickerError extends Error {
+  constructor(message: string, readonly terminal = false) {
+    super(message);
+  }
+}
 
 function element<T extends HTMLElement>(id: string, kind: { new (): T }) {
   const target = document.getElementById(id);
@@ -29,6 +34,7 @@ const check = element("check", HTMLButtonElement);
 const continueButton = element("continue", HTMLButtonElement);
 const fallback = element("fallback", HTMLButtonElement);
 const status = element("status", HTMLParagraphElement);
+const opening = element("opening", HTMLPreElement);
 
 const app = new App({ name: "Private Z5 picker", version });
 type Transfer = { upload_id: string; choice: z.infer<typeof mode>; sha256: string };
@@ -52,7 +58,8 @@ async function call(name: string, args: Record<string, string | number>) {
   const envelope = z.object({ version: z.literal(version), result: z.unknown() }).parse(response.structuredContent);
   if (response.isError) {
     const error = failureResult.safeParse(envelope.result);
-    throw new PickerError(error.success ? error.data.message : "The private engine could not complete the upload.");
+    if (error.success) throw new PickerError(error.data.message, error.data.retry !== "same_request");
+    throw new PickerError("The private engine could not complete the upload.");
   }
   return envelope.result;
 }
@@ -61,15 +68,16 @@ async function enterChat() {
   if (!opened) return;
   continueButton.disabled = true;
   try {
-    const content = JSON.stringify(opened);
-    // ChatGPT can acknowledge a widget context update without carrying it to
-    // the next chat turn. Include the committed reference in that turn itself.
-    const prompt = opened.choice === "edit" ? "Open the Edit draft for my imported Z5." : "Start playing my imported Z5 in Play Original.";
-    const sent = await app.sendMessage({ role: "user", content: [{
-      type: "text", text: prompt + "\nUse the connected Z-machine app to call get_turn_context (version " + version +
-        ") with this committed adventure reference and show the opening.\n" + content,
-    }] });
+    const { session_id, branch_id } = opened.adventure;
+    const requestedView = opened.choice === "edit"
+      ? "Show my Edit draft." : "Show the opening of my Play Original story without taking a turn.";
+    const prompt = `Use get_turn_context v${version} for ${session_id} and ${branch_id}. ${requestedView}`;
+    // A submitted user message reliably carries the private reference on ChatGPT.
+    const draft = app.getHostCapabilities()?.experimental?.["openai/message"] !== undefined;
+    const sent = await app.sendMessage({ role: "user", content: [{ type: "text", text: prompt }],
+      ...(draft ? { _meta: { "openai/message": { target: "active", send: false } } } : {}) });
     if (sent.isError) throw new Error("Chat could not be opened.");
+    if (draft) status.textContent = "The adventure is ready. Press Send in chat to continue.";
     continueButton.hidden = true;
   } catch {
     status.textContent = "Your adventure is saved. Use Continue in chat to open it.";
@@ -83,8 +91,19 @@ async function accept(result: z.infer<typeof openedResult>) {
   opened = result;
   story.value = "";
   check.hidden = true;
+  cancel.hidden = true;
+  upload.disabled = true;
   status.textContent = result.choice === "edit" ? "Your Edit draft is ready." : "Your Original adventure is ready.";
-  await enterChat();
+  continueButton.hidden = false;
+  if (result.choice === "original") {
+    try {
+      const view = openingResult.parse(await call("get_turn_context", result.adventure));
+      opening.textContent = view.context.native_latest.join("\n");
+      opening.hidden = !opening.textContent;
+    } catch {
+      if (!continueButton.hidden) status.textContent = "Your adventure is saved. Use Continue in chat to read the opening.";
+    }
+  }
 }
 
 async function transferFile(file: File, selected: z.infer<typeof mode>) {
@@ -128,6 +147,11 @@ async function transferFile(file: File, selected: z.infer<typeof mode>) {
   } catch (error) {
     status.textContent = error instanceof PickerError && error.message.length <= 180
       ? error.message : "The transfer was interrupted. Check the upload status or reopen the picker.";
+    if (error instanceof PickerError && error.terminal) {
+      clearTransfer();
+      status.textContent += " Ask to reopen the picker or use the browser picker.";
+      return;
+    }
     check.hidden = !transfer;
     cancel.hidden = !transfer;
     cancel.disabled = false;
@@ -141,16 +165,20 @@ async function transferFile(file: File, selected: z.infer<typeof mode>) {
   }
 }
 
-async function discard() {
-  if (!transfer) return;
-  await call("cancel_z5_upload", { upload_id: transfer.upload_id, capability });
+function clearTransfer() {
   capability = "";
   story.value = "";
-  status.textContent = "Upload cancelled. Ask to upload a story when you are ready.";
   transfer = undefined;
   upload.disabled = true;
   check.hidden = true;
   cancel.hidden = true;
+}
+
+async function discard() {
+  if (!transfer) return;
+  await call("cancel_z5_upload", { upload_id: transfer.upload_id, capability });
+  clearTransfer();
+  status.textContent = "Upload cancelled. Ask to upload a story when you are ready.";
 }
 
 form.addEventListener("submit", (event) => {
@@ -184,7 +212,7 @@ check.addEventListener("click", () => {
     status.textContent = "No completed upload could be confirmed. Check again or reopen the picker to reselect the file.";
   }).finally(() => {
     check.disabled = false;
-    upload.disabled = Boolean(opened);
+    upload.disabled = Boolean(opened) || !capability;
   });
 });
 continueButton.addEventListener("click", () => { void enterChat(); });

@@ -16,6 +16,7 @@ export function z5PickerHtml(script: string) {
     legend { padding: 0; }
     .modes { display: flex; gap: 0.85rem; flex-wrap: wrap; }
     p { margin-block: 0.5rem 0.75rem; }
+    pre { white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; }
     .actions { display: flex; align-items: center; flex-wrap: wrap; gap: 0.5rem; }
     button { font: inherit; padding: 0.35rem 0.8rem; border-radius: 0.5rem; border: 1px solid GrayText; cursor: pointer; }
     button[type=submit] { background: ButtonText; color: ButtonFace; }
@@ -48,6 +49,7 @@ export function z5PickerHtml(script: string) {
       </div>
     </form>
     <p id="status" role="status" aria-live="polite">Connecting to the private engine…</p>
+    <pre id="opening" aria-label="Story opening" hidden></pre>
   </main>
   <script type="module">${script.replace(/<\/script/giu, "<\\/script")}</script>
 </body>

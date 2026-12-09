@@ -32,8 +32,10 @@ const tree = git("rev-parse", "HEAD^{tree}");
 assert.match(revision, /^[a-f0-9]{40}$/u);
 assert.equal(docker("image", "inspect", "--format", "{{.Id}} {{.Os}} {{.Architecture}}", base), base + " linux amd64");
 command(process.execPath, [join(engine, "node_modules/typescript/bin/tsc"), "-p", join(engine, "tsconfig.build.json")]);
+command(process.execPath, [join(engine, "src/mcp/ui/build-picker.mjs")], { cwd: engine });
 const sources = git("ls-files", "-z", "--", "engine/src").split("\0").filter((name) => name.endsWith(".ts"));
 const expected = new Set(sources.flatMap((name) => {
+  if (name === "engine/src/mcp/ui/z5-picker.ts") return ["mcp/ui/z5-picker.bundle.js"];
   const stem = name.slice("engine/src/".length, -3);
   return [stem + ".js", stem + ".d.ts"];
 }));

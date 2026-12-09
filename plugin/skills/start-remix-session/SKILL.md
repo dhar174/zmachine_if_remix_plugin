@@ -7,6 +7,8 @@ Read the [v1 fixture contract](../../references/fixture-mcp.v1.md).
 
 If the player gives a session and branch or the picker supplies an `ADVENTURE_OPEN` result, call `get_turn_context` with those IDs. For a new private Z5 story, call `open_z5_picker` with `version: "1.0.0"` when the tool is available. A `PICKER_OPEN` result carries the **Import a Z5 story** card. Invite the player to choose a local file, select **Play Original** or **Edit**, and click **Upload & open** in the card. Wait for the committed reference before opening a story. The result's `browser_url` is the fallback link. Offer it if the player reports that the card is unavailable or asks for the browser picker. If the tool is absent, offer the configured owner-authenticated browser picker.
 
+In ChatGPT web, **Continue in chat** prepares the message with the committed reference. Ask the player to press **Send** when the message is in the composer. Use the IDs in that message directly.
+
 For the private Z5 beta, **Play Original** starts the story with no directive. **Edit** opens a separate draft. Present the actual opening or latest verified output in readable prose or quotations. Address the player in the story's voice, preserve its words, and invite their next action at the real prompt. Use the adventure page for version selection. Avoid routine setup and qualification language once the player is in the story.
 
 For an imported combined save, use the session and branch IDs returned by the private browser page with `get_turn_context`. Describe the restored Play state and pending input from that context, then continue from the restored head.
