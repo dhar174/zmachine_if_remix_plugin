@@ -9,7 +9,7 @@
   "packageManager": "npm@11.12.1",
   "scripts": {
     "start:fixture": "node dist/mcp/start.js",
-    "build": "tsc -p tsconfig.build.json",
+    "build": "tsc -p tsconfig.build.json && node src/mcp/ui/build-picker.mjs",
     "typecheck": "tsc --noEmit",
     "lint": "eslint src tests --max-warnings 0",
     "test:schema": "node --test tests/schema.test.ts",
@@ -21,7 +21,9 @@
     "zod": "4.6.7"
   },
   "devDependencies": {
+    "@modelcontextprotocol/ext-apps": "2.0.4",
     "@types/node": "24.10.0",
+    "esbuild": "0.28.2",
     "eslint": "9.39.1",
     "typescript": "5.9.3",
     "typescript-eslint": "8.74.0"

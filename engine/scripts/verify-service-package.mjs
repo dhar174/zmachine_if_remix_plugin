@@ -165,7 +165,10 @@ export function verifyLocalCompiler(engine) {
       sourceManifest.devDependencies?.typescript !== locked.version) {
     throw new Error("The TypeScript compiler is not pinned in the source lockfile.");
   }
-  assert.equal(sourceManifest.scripts?.build, "tsc -p tsconfig.build.json", "Unsupported source build command.");
+  const buildCommand = existsSync(join(engine, "src/mcp/ui/build-picker.mjs"))
+    ? "tsc -p tsconfig.build.json && node src/mcp/ui/build-picker.mjs"
+    : "tsc -p tsconfig.build.json";
+  assert.equal(sourceManifest.scripts?.build, buildCommand, "Unsupported source build command.");
   const packagePath = join(engine, "node_modules/typescript/package.json");
   const cliPath = join(engine, "node_modules/typescript/bin/tsc");
   if (!existsSync(packagePath) || !existsSync(cliPath)) throw new Error("The locked local TypeScript compiler is missing.");
@@ -351,6 +354,9 @@ async function main() {
       if (compilerVersion) assert.equal(compiler.version, compilerVersion);
       compilerVersion = compiler.version;
       command(process.execPath, [compiler.path, "-p", "tsconfig.build.json"], { cwd: engine, env, foreground: true });
+      if (existsSync(join(engine, "src/mcp/ui/build-picker.mjs"))) {
+        command(process.execPath, ["src/mcp/ui/build-picker.mjs"], { cwd: engine, env, foreground: true });
+      }
       npmCommand(["ci", "--offline", "--omit=dev", "--ignore-scripts", "--no-audit", "--no-fund"], engine, env);
       npmCommand(["ls", "--offline", "--omit=dev", "--all", "--json"], engine, env, false);
       const inventory = { source_revision: revision, ...inventoryRuntimeNotices(engine) };

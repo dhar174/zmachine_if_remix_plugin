@@ -219,6 +219,19 @@ export class TurnService {
     });
   }
 
+  recoverBetaUpload(owner: Access["owner_id"], operation: string, choice: "original" | "edit", sha256: string) {
+    return this.atomic(() => {
+      const previous = this.privateZ5Beta && this.store.betaUpload(owner, operation);
+      if (!previous) return invalid();
+      if (previous.upload_digest !== canonicalDigest([sha256, choice])) return conflict();
+      const details = this.betaDetails({ owner_id: owner, session_id: previous.session_id, branch_id: previous.branch_id });
+      if (details.ok && choice === "edit" && !details.value.edit_open) {
+        return failure("ABORTED", "The Edit draft is not open yet. Retry the same upload.", "same_request");
+      }
+      return details;
+    });
+  }
+
   async uploadBeta(owner: Access["owner_id"], operation: string, choice: "original" | "edit", bytes: Buffer) {
     if (!this.privateZ5Beta || !z.uuid().safeParse(operation).success) return invalid();
     const admission = genericAdmission(bytes);
