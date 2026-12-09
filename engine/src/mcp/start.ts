@@ -7,6 +7,7 @@ import { authConfig, createFixtureAuth } from "./auth.ts";
 import { fixtureServer } from "./server.ts";
 import { createNativeFixtureExecutor, enableNativeWorkerSupervision } from "../native/executor.ts";
 import { createDemoTrace } from "./demo-trace.ts";
+import { z5PickerHtml } from "./ui/z5-picker-html.ts";
 
 const configSchema = z.strictObject({
   listen_port: z.int().min(1).max(65535), database_file: z.string().min(1), auth: authConfig,
@@ -14,6 +15,7 @@ const configSchema = z.strictObject({
   demo_trace_file: z.string().min(1).optional(),
   private_story_files: z.boolean().default(false),
   private_z5_beta: z.boolean().default(false),
+  in_chat_z5_upload: z.boolean().default(false),
   heidi_trial: z.boolean().default(false),
   native_worker_supervision: z.literal("docker-linux-v1").optional(),
   transfer_key_env: z.string().regex(/^[A-Z][A-Z0-9_]*$/u).optional(),
@@ -26,6 +28,12 @@ if (!configPath || process.argv.length !== 3) {
 } else {
   try {
     const config = configSchema.parse(JSON.parse(readFileSync(configPath, "utf8")) as unknown);
+    if (config.in_chat_z5_upload && !config.private_z5_beta) {
+      throw new Error("Inline upload requires the private Z5 beta.");
+    }
+    const inlinePicker = config.in_chat_z5_upload
+      ? { html: z5PickerHtml(readFileSync(new URL("./ui/z5-picker.bundle.js", import.meta.url), "utf8")) }
+      : undefined;
     if (config.profile === "native-z5" && !config.private_story_files && config.auth.public_origin !== "http://127.0.0.1:" + config.listen_port) {
       throw new Error("The native Z5 profile requires its loopback origin.");
     }
@@ -78,6 +86,7 @@ if (!configPath || process.argv.length !== 3) {
       throw error;
     }
     const server = fixtureServer(service, config.auth.public_origin, auth, {
+      ...(inlinePicker ? { inlinePicker } : {}),
       ...(trace ? { trace } : {}),
       ...(config.audit_tool_status ? {
         audit: ({ tool, status }) => { process.stdout.write(JSON.stringify({ tool, status }) + "\n"); },

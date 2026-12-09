@@ -5,7 +5,7 @@ description: Open or continue a private adventure, or start a fixture remix draf
 
 Read the [v1 fixture contract](../../references/fixture-mcp.v1.md).
 
-If the player gives a session and branch, call `get_turn_context` directly. For a new private story, offer the configured owner-authenticated story picker. Have the owner select and approve the file there.
+If the player gives a session and branch or the picker supplies an `ADVENTURE_OPEN` result, call `get_turn_context` with those IDs. For a new private Z5 story, call `open_z5_picker` with `version: "1.0.0"` when the tool is available. Invite the player to choose a local file, select **Play Original** or **Edit**, and click **Upload & open** in the picker. Wait for the committed reference before opening a story. If the tool is absent, the picker fails to load, or the player asks for the fallback, offer the owner-authenticated browser picker. Use the `browser_url` from `open_z5_picker` when it is available.
 
 For the private Z5 beta, **Play Original** starts the story with no directive. **Edit** opens a separate draft. Present the actual opening or latest verified output in readable prose or quotations. Address the player in the story's voice, preserve its words, and invite their next action at the real prompt. Use the adventure page for version selection. Avoid routine setup and qualification language once the player is in the story.
 

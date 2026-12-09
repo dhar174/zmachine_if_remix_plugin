@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { spawn } from "node:child_process";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
@@ -21,6 +21,7 @@ import { ContextMemory, FactSelection, NarrationCheck, ReadExplanation } from ".
 import { createFixtureExecutor } from "../src/fixture/synthetic-world.ts";
 import { fixtureServer } from "../src/mcp/server.ts";
 import { createDemoTrace } from "../src/mcp/demo-trace.ts";
+import { chunkBytes, pickerUri, uploadComplete, uploadProgress } from "../src/mcp/inline-z5-upload.ts";
 import { scopes } from "../src/mcp/tools.ts";
 import { capture, checkpointView, fingerprint, heidiStory, nativePayload, nativeStory, openStory, priorFixtureAdapter,
   priorInspectionAdapter, priorRelocationAdapter, priorWorkerTransportAdapter, restore, send, storyBytes } from "../src/native/checkpoint.ts";
@@ -62,7 +63,7 @@ const protection = (id: string, field: string) => ({
 
 async function harness(directory: string, browserEnabled = true, fault?: (point: FaultPoint) => void,
   profile: "synthetic" | "synthetic-rules" | "native-z5" = "synthetic", clock = Date.now, transfers = false,
-  heidiTrial = true, trace?: ReturnType<typeof createDemoTrace>, privateZ5Beta = false) {
+  heidiTrial = true, trace?: ReturnType<typeof createDemoTrace>, privateZ5Beta = false, inline = false) {
   const executor = profile === "native-z5" ? createNativeFixtureExecutor() : createFixtureExecutor();
   const service = new TurnService(join(directory, "fixture.sqlite"), executor, clock, fault, profile,
     transfers ? { key: Buffer.alloc(32, 42), heidiTrial, privateZ5Beta } : undefined);
@@ -79,7 +80,8 @@ async function harness(directory: string, browserEnabled = true, fault?: (point:
     callback: () => Promise.resolve(),
     metadata: { resource: "https://fixture.test/resource", authorization_servers: ["https://idp.test/"], scopes_supported: Object.values(scopes) },
   };
-  const server = fixtureServer(service, origin, auth, { browserEnabled, ...(trace ? { trace } : {}) });
+  const server = fixtureServer(service, origin, auth, { browserEnabled, ...(trace ? { trace } : {}),
+    ...(inline ? { inlinePicker: { html: "<!doctype html><title>Test picker</title>", clock } } : {}) });
   server.listen(0, "127.0.0.1");
   await once(server, "listening");
   const address = server.address();
@@ -3472,6 +3474,109 @@ for (const profile of ["fixture-line", "fixture-character", "heidi"] as const) {
   });
 }
 
+void test("inline Z5 MCP relay protects the picker, bounds transfers and recovers committed adventures", async () => {
+  const directory = mkdtempSync(join(tmpdir(), "zirp-inline-z5-"));
+  let now = Date.now();
+  const openService = () => harness(directory, true, undefined, "native-z5", () => now, true, false, undefined, true, true);
+  let fixture = await openService();
+  const pair = z.object({ structuredContent: z.unknown(), content: z.unknown(),
+    _meta: z.object({ upload_capability: z.string().regex(/^[a-f0-9]{64}$/u) }) });
+  const ref = z.object({ status: z.literal("ADVENTURE_OPEN"), adventure: z.object({ session_id: z.string(), branch_id: z.string() }),
+    choice: z.enum(["original", "edit"]) });
+  const start = async () => {
+    const result = pair.parse(await fixture.rpc("tools/call", { name: "open_z5_picker", arguments: { version } }));
+    const capability = result._meta.upload_capability;
+    assert.ok(!JSON.stringify([result.content, result.structuredContent]).includes(capability));
+    return capability;
+  };
+  const bytes = storyBytes();
+  function transfer(capability: string, choice: "original" | "edit" = "original", file = bytes) {
+    const identity = { version, upload_id: randomUUID(), choice, sha256: createHash("sha256").update(file).digest("hex") };
+    const credentials = { ...identity, capability };
+    return { identity, credentials, chunk: (offset: number) => ({ ...credentials, offset,
+      size: file.length, data: file.subarray(offset, offset + chunkBytes).toString("base64") }) };
+  }
+  const expectStatus = async (name: string, args: unknown, status: string, token?: string) =>
+    assert.equal(outcome.parse(await fixture.call(name, args, token)).status, status, name);
+  try {
+    const catalog = z.object({ tools: z.array(z.object({ name: z.string(), _meta: z.object({
+      ui: z.object({ resourceUri: z.string().optional(), visibility: z.array(z.string()) }).optional(),
+    }).optional() })) }).parse(await fixture.rpc("tools/list", {})).tools;
+    const routes = ["open_z5_picker", "append_z5_chunk", "finish_z5_upload", "cancel_z5_upload", "get_z5_upload_status"];
+    for (const [index, name] of routes.entries()) {
+      assert.deepEqual(catalog.find((tool) => tool.name === name)?._meta?.ui,
+        index > 0 ? { visibility: ["app"] } : { resourceUri: pickerUri, visibility: ["model"] });
+    }
+    const resource = z.object({ contents: z.array(z.object({ uri: z.string(), text: z.string(), mimeType: z.string() })) })
+      .parse(await fixture.rpc("resources/read", { uri: pickerUri }));
+    assert.deepEqual(resource.contents, [{ uri: pickerUri, text: "<!doctype html><title>Test picker</title>",
+      mimeType: "text/html;profile=mcp-app" }]);
+    await expectStatus("open_z5_picker", { version }, "INSUFFICIENT_SCOPE", "reader");
+
+    const padded = Buffer.alloc(256 * 1024);
+    bytes.copy(padded);
+    const first = transfer(await start(), "original", padded);
+    const firstChunk = first.chunk(0);
+    await expectStatus("append_z5_chunk", firstChunk, "INSUFFICIENT_SCOPE", "reader");
+    await expectStatus("append_z5_chunk", firstChunk, "VALIDATION_FAILED", "other");
+    await expectStatus("append_z5_chunk", first.chunk(chunkBytes), "VALIDATION_FAILED");
+    await expectStatus("append_z5_chunk", { ...firstChunk, data: "AA=A" }, "VALIDATION_FAILED");
+    const oversized = await fixture.rpc("tools/call", { name: "append_z5_chunk",
+      arguments: { ...firstChunk, size: padded.length + 1 } });
+    assert.ok(z.object({ isError: z.literal(true) }).safeParse(oversized).success);
+    for (const offset of [0, 0, chunkBytes, 2 * chunkBytes, 3 * chunkBytes, 4 * chunkBytes, 5 * chunkBytes]) {
+      assert.equal(uploadProgress.parse(await fixture.call("append_z5_chunk", first.chunk(offset))).next_offset,
+        Math.min(padded.length, offset + chunkBytes));
+      if (offset === 0) {
+        await expectStatus("finish_z5_upload", first.credentials, "VALIDATION_FAILED");
+        const changed = Buffer.alloc(chunkBytes, 1).toString("base64");
+        const conflict = await fixture.call("append_z5_chunk", { ...firstChunk, data: changed });
+        assert.equal(z.object({ subtype: z.string() }).parse(conflict).subtype, "IDEMPOTENCY_CONFLICT");
+      }
+    }
+    const original = ref.parse(await fixture.call("finish_z5_upload", first.credentials));
+    assert.equal(original.choice, "original");
+    assert.deepEqual(await fixture.call("finish_z5_upload", first.credentials), original);
+    await expectStatus("get_z5_upload_status", first.identity, "VALIDATION_FAILED", "other");
+    const opening = context.parse(await fixture.call("get_turn_context", { version, ...original.adventure })).context;
+    assert.equal(opening.state, "active");
+    assert.equal(opening.adventure?.version, "original");
+    const turn = await fixture.call("play_adventure_turn", { version, target: { ...opening.head, request_id: "request:inline-look" },
+      action: { kind: "play", input: { kind: "line", text: "look" } } });
+    assert.ok(receipt.parse(turn).receipt.native_output[0]);
+
+    const aborted = transfer(await start());
+    await expectStatus("append_z5_chunk", aborted.chunk(0), "UPLOAD_PROGRESS");
+    await expectStatus("cancel_z5_upload", { version, upload_id: aborted.identity.upload_id,
+      capability: aborted.credentials.capability }, "UPLOAD_CANCELLED");
+    await expectStatus("finish_z5_upload", aborted.credentials, "VALIDATION_FAILED");
+    const expired = transfer(await start());
+    await expectStatus("append_z5_chunk", expired.chunk(0), "UPLOAD_PROGRESS");
+    now += 5 * 60 * 1000;
+    await expectStatus("finish_z5_upload", expired.credentials, "VALIDATION_FAILED");
+
+    const edit = transfer(await start(), "edit");
+    for (let offset = 0; offset < bytes.length; offset += chunkBytes) {
+      await expectStatus("append_z5_chunk", edit.chunk(offset), "UPLOAD_PROGRESS");
+    }
+    const draft = uploadComplete.parse(await fixture.call("finish_z5_upload", edit.credentials));
+    assert.equal(draft.choice, "edit");
+    assert.equal(context.parse(await fixture.call("get_turn_context", { version, ...draft.adventure })).context.state, "draft");
+    const interrupted = transfer(await start());
+    await expectStatus("append_z5_chunk", interrupted.chunk(0), "UPLOAD_PROGRESS");
+    await fixture.close();
+    fixture = await openService();
+    assert.deepEqual(await fixture.call("get_z5_upload_status", first.identity), original);
+    assert.deepEqual(await fixture.call("get_z5_upload_status", edit.identity), draft);
+    await expectStatus("get_z5_upload_status", { ...first.identity, sha256: "0".repeat(64) }, "VALIDATION_FAILED");
+    await expectStatus("get_z5_upload_status", interrupted.identity, "VALIDATION_FAILED");
+    await expectStatus("finish_z5_upload", interrupted.credentials, "VALIDATION_FAILED");
+  } finally {
+    await fixture.close();
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
 void test("private Z5 beta starts Original and restores the owner's selected version after restart", async () => {
   const directory = mkdtempSync(join(tmpdir(), "zirp-private-beta-"));
   const openService = () => harness(directory, true, undefined, "native-z5", Date.now, true, false, undefined, true);
@@ -3481,6 +3586,7 @@ void test("private Z5 beta starts Original and restores the owner's selected ver
   const uploadSchema = z.object({ ok: z.literal(true), value: z.object({ original: refSchema, modified: refSchema }) });
   try {
     const tools = catalog.parse(await fixture.rpc("tools/list", {})).tools;
+    assert.ok(!tools.some(({ name }) => name === "open_z5_picker"));
     assert.equal(tools.find(({ name }) => name === "play_adventure_turn")?.annotations.destructiveHint, false);
     const headers = { "x-upload-purpose": "beta-original", "x-import-request": randomUUID() };
     const bytes = process.env.ZIRP_BETA_ACCEPTANCE_Z5 ? readFileSync(process.env.ZIRP_BETA_ACCEPTANCE_Z5) : storyBytes();

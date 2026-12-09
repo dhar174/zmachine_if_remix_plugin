@@ -8,6 +8,9 @@ import { contextEntity, ContextMemory, contextLimits, FactSelection, inspectionQ
 import type { Failure, Result } from "../ports.ts";
 import { failure, ok } from "../turn/contracts.ts";
 import type { TurnService } from "../turn/service.ts";
+import { pickerUri, uploadCancelInput, uploadChunkInput, uploadComplete, uploadFinishInput,
+  uploadProgress, uploadStatusInput } from "./inline-z5-upload.ts";
+import type { inlineZ5Upload } from "./inline-z5-upload.ts";
 
 export const scopes = { read: "probe:read", launch: "probe:import", stage: "probe:stage", commit: "probe:commit" } as const;
 export type Principal = { owner: z.infer<typeof HeadExpectation.shape.owner_id>; scopes: ReadonlySet<string> };
@@ -47,9 +50,10 @@ const inspection = z.strictObject({ status: z.literal("INSPECTION"), context: fi
 function route<T extends z.ZodObject, V extends z.ZodType>(
   input: T, output: V, scope: string | readonly string[], description: string, write: boolean, destructive: boolean,
   run: (principal: Principal, args: z.output<T>) => Result<z.input<V>> | Promise<Result<z.input<V>>>,
+  ui?: { resourceUri?: string; visibility?: ("app" | "model")[]; resultMetadata?: (who: Principal) => Record<string, unknown> },
 ) {
   return { input, output: z.strictObject({ version, result: z.union([output, failureView.omit({ version: true })]) }),
-    requiredScopes: typeof scope === "string" ? [scope] : [...scope], description, write, destructive,
+    requiredScopes: typeof scope === "string" ? [scope] : [...scope], description, write, destructive, ui,
     run(principal: Principal, raw: unknown) {
       const args = input.safeParse(raw);
       return args.success ? run(principal, args.data) : failure("VALIDATION_FAILED", "Tool arguments failed schema validation.");
@@ -79,13 +83,36 @@ function previewOf(diff: string, editor: boolean) {
   });
 }
 
-export function fixtureTools(service: TurnService, origin: string, browserAvailable: boolean) {
+export function fixtureTools(service: TurnService, origin: string, browserAvailable: boolean, inline?: ReturnType<typeof inlineZ5Upload>) {
   const browserUrl = (path: string, query?: Record<string, string>) => {
     const url = new URL(path, origin);
     if (query) url.search = new URLSearchParams(query).toString();
     return url.toString();
   };
+  const appOnly = { visibility: ["app" as const] };
   return {
+    ...(inline ? {
+      open_z5_picker: route(z.strictObject({ version }),
+        z.strictObject({ status: z.literal("PICKER_OPEN"), browser_url: approvalLink }),
+        scopes.launch, "Show the private Z5 picker when the player wants to upload a local story.", false, false,
+        () => ok({ status: "PICKER_OPEN" as const, browser_url: browserUrl("/private-story") }),
+        { resourceUri: pickerUri, visibility: ["model"], resultMetadata: (who) => {
+          const capability = inline.issue(who.owner);
+          return capability ? { upload_capability: capability } : {};
+        } }),
+      append_z5_chunk: route(uploadChunkInput.extend({ version }), uploadProgress,
+        scopes.launch, "Receive one bounded segment from the inline story picker.", true, false,
+        (who, args) => inline.append(who.owner, args), appOnly),
+      finish_z5_upload: route(uploadFinishInput.extend({ version }), uploadComplete,
+        scopes.launch, "Open the story approved in the inline picker.", true, false,
+        (who, args) => inline.finish(who.owner, args), appOnly),
+      cancel_z5_upload: route(uploadCancelInput.extend({ version }), z.strictObject({ status: z.literal("UPLOAD_CANCELLED") }),
+        scopes.launch, "Discard an unfinished inline upload.", true, false,
+        (who, args) => inline.cancel(who.owner, args), appOnly),
+      get_z5_upload_status: route(uploadStatusInput.extend({ version }), z.union([uploadProgress, uploadComplete]),
+        scopes.launch, "Recover the result of the owner's inline story upload.", false, false,
+        (who, args) => inline.status(who.owner, args), appOnly),
+    } : {}),
     open_story_session: route(z.strictObject({ version, launch_handle: opaque("launch") }), view, scopes.launch,
       service.privateStories
         ? "Open with an owner-approved browser launch handle. Private story handles are single-use. Bundled fixture handles can reopen their existing session."

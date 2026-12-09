@@ -351,6 +351,9 @@ async function main() {
       if (compilerVersion) assert.equal(compiler.version, compilerVersion);
       compilerVersion = compiler.version;
       command(process.execPath, [compiler.path, "-p", "tsconfig.build.json"], { cwd: engine, env, foreground: true });
+      if (existsSync(join(engine, "src/mcp/ui/build-picker.mjs"))) {
+        command(process.execPath, ["src/mcp/ui/build-picker.mjs"], { cwd: engine, env, foreground: true });
+      }
       npmCommand(["ci", "--offline", "--omit=dev", "--ignore-scripts", "--no-audit", "--no-fund"], engine, env);
       npmCommand(["ls", "--offline", "--omit=dev", "--all", "--json"], engine, env, false);
       const inventory = { source_revision: revision, ...inventoryRuntimeNotices(engine) };

@@ -6,6 +6,7 @@
     "outDir": "dist",
     "declaration": true
   },
+  "exclude": ["src/mcp/ui/z5-picker.ts"],
   "include": [
     "src/**/*.ts"
   ]
