@@ -5,6 +5,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
+import { createSmokePhaseTracker } from "./issue-101-smoke-phase.mjs";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const engine = join(root, "engine");
@@ -85,6 +86,7 @@ let workerImage, coordinatorImage;
 let before = new Set();
 let receipt;
 let failure;
+const phases = createSmokePhaseTracker();
 const cleanupNamed = (name, label, expectedImage) => {
   const ids = docker("ps", "-a", "--no-trunc", "--filter", "name=^/" + name + "$", "--format", "{{.ID}}").split("\n").filter(Boolean);
   assert.ok(ids.length <= 1);
@@ -126,7 +128,7 @@ try {
   mkdirSync(validation);
   for (const name of ["issue-101-supervised-service-smoke.mjs", "issue-101-supervised-cancel-smoke.mjs", "issue-101-supervised-kill-smoke.mjs",
     "issue-101-supervisor-capacity-smoke.mjs", "issue-101-journal-process-smoke.mjs", "issue-101-supervisor-orphan-smoke.mjs",
-    "issue-101-supervisor-concurrency-smoke.mjs"]) {
+    "issue-101-supervisor-concurrency-smoke.mjs", "issue-101-smoke-phase.mjs"]) {
     const script = join(root, "validation", name);
     const copied = join(validation, name);
     copyFileSync(script, copied);
@@ -141,21 +143,21 @@ try {
   coordinatorImage = docker("commit", "--change", "LABEL org.zirp.issue101=coordinator-smoke", coordinatorStage);
   assert.match(coordinatorImage, /^sha256:[a-f0-9]{64}$/u);
   docker("rm", coordinatorStage);
-  const run = (suffix, script, ...extra) => JSON.parse(docker("run", "--rm", "--pull", "never", "--name", runName + suffix,
+  const run = (suffix, script, ...extra) => phases.run(suffix.slice(1), () => JSON.parse(docker("run", "--rm", "--pull", "never", "--name", runName + suffix,
     "--label", "org.zirp.issue101=service-smoke", "--network", "none", "--pid", "host", "--cpus", "1", "--memory", "192m",
     "--memory-swap", "192m", "--pids-limit", "128", "--read-only", "--cap-drop", "ALL", "--security-opt", "no-new-privileges",
     "--tmpfs", "/tmp:rw,nosuid,nodev,noexec,size=64m", "--mount", "type=bind,source=/var/run/docker.sock,target=/var/run/docker.sock",
-    "--entrypoint", "/usr/local/bin/node", coordinatorImage, "--disable-warning=ExperimentalWarning", "/fixture/validation/" + script, ...extra));
-  const result = run("-normal", "issue-101-supervised-service-smoke.mjs");
-  const cancellation = run("-cancel", "issue-101-supervised-cancel-smoke.mjs");
-  const workerKill = run("-kill", "issue-101-supervised-kill-smoke.mjs");
-  const workerTimeout = run("-timeout", "issue-101-supervised-kill-smoke.mjs", "timeout");
-  const admission = run("-capacity", "issue-101-supervisor-capacity-smoke.mjs");
-  const processFence = run("-process", "issue-101-journal-process-smoke.mjs");
-  const orphanBeforeId = run("-orphan-attach", "issue-101-supervisor-orphan-smoke.mjs", "before-attach");
-  const orphanAfterRemoval = run("-orphan-finish", "issue-101-supervisor-orphan-smoke.mjs", "before-finish");
-  const recoveryConfinement = run("-orphan-confinement", "issue-101-supervisor-orphan-smoke.mjs", "recovery-confinement");
-  const concurrency = run("-concurrent", "issue-101-supervisor-concurrency-smoke.mjs");
+    "--entrypoint", "/usr/local/bin/node", coordinatorImage, "--disable-warning=ExperimentalWarning", "/fixture/validation/" + script, ...extra)));
+  const result = await run("-normal", "issue-101-supervised-service-smoke.mjs");
+  const cancellation = await run("-cancel", "issue-101-supervised-cancel-smoke.mjs");
+  const workerKill = await run("-kill", "issue-101-supervised-kill-smoke.mjs");
+  const workerTimeout = await run("-timeout", "issue-101-supervised-kill-smoke.mjs", "timeout");
+  const admission = await run("-capacity", "issue-101-supervisor-capacity-smoke.mjs");
+  const processFence = await run("-process", "issue-101-journal-process-smoke.mjs");
+  const orphanBeforeId = await run("-orphan-attach", "issue-101-supervisor-orphan-smoke.mjs", "before-attach");
+  const orphanAfterRemoval = await run("-orphan-finish", "issue-101-supervisor-orphan-smoke.mjs", "before-finish");
+  const recoveryConfinement = await run("-orphan-confinement", "issue-101-supervisor-orphan-smoke.mjs", "recovery-confinement");
+  const concurrency = await run("-concurrent", "issue-101-supervisor-concurrency-smoke.mjs");
   const after = docker("ps", "-a", "--no-trunc", "--filter", "label=org.zirp.role=native-worker-v1", "--format", "{{.ID}}").split("\n").filter(Boolean);
   assert.deepEqual(after.filter((id) => !before.has(id)), [], "A test worker remained after the rehearsal.");
   assert.equal(git("status", "--porcelain", "--untracked-files=normal"), "", "Rehearsal source changed during the run.");
@@ -201,5 +203,9 @@ try {
   } catch (error) { cleanupErrors.push(error); }
   if (cleanupErrors.length) failure = new AggregateError([...(failure ? [failure] : []), ...cleanupErrors], "Rehearsal or cleanup failed.");
 }
-if (failure) throw failure;
+if (failure) {
+  process.stderr.write(JSON.stringify({ source_revision: revision, worker_image: workerImage, coordinator_image: coordinatorImage,
+    completed_and_failed_phases: phases.receipt() }) + "\n");
+  throw failure;
+}
 process.stdout.write(JSON.stringify(receipt) + "\n");
