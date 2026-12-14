@@ -67,7 +67,7 @@ export function inlineZ5Upload(service: Service, clock = Date.now) {
     issue(owner: Owner) {
       sweep();
       const prior = pickers.get(owner);
-      if (prior && !prior.finished) return prior.expires > clock() ? prior.token.toString("hex") : undefined;
+      if (prior?.entry?.finishing) return;
       if (!prior && pickers.size >= maxPending) {
         // Completed references remain recoverable from the durable upload record.
         // Prefer a new active transfer to a cached finish retry.
@@ -75,6 +75,7 @@ export function inlineZ5Upload(service: Service, clock = Date.now) {
         if (!completedOwner) return;
         pickers.delete(completedOwner);
       }
+      // A new card replaces abandoned staging and invalidates the previous card's capability.
       const token = randomBytes(32);
       pickers.set(owner, { token, expires: clock() + lifetime });
       return token.toString("hex");
