@@ -119,6 +119,15 @@ void test("fixture request budgets are independent, bounded and reset on their m
     const metadata = await fetch(base + "/.well-known/oauth-protected-resource");
     assert.equal(metadata.status, 200);
     assert.deepEqual(await metadata.json(), auth.metadata);
+    const suffixedMetadata = await fetch(base + "/.well-known/oauth-protected-resource/mcp");
+    assert.equal(suffixedMetadata.status, 200);
+    assert.deepEqual(await suffixedMetadata.json(), auth.metadata);
+    const healthz = await fetch(base + "/healthz");
+    assert.equal(healthz.status, 200);
+    assert.deepEqual(await healthz.json(), { ok: true });
+    const health = await fetch(base + "/health");
+    assert.equal(health.status, 200);
+    assert.deepEqual(await health.json(), { ok: true });
 
     now = 9_999;
     const nearMcp = await mcp();

@@ -3509,12 +3509,15 @@ void test("inline Z5 MCP relay protects the picker, bounds transfers and recover
     assert.equal(outcome.parse(await fixture.call(name, args, token)).status, status, name);
   try {
     const catalog = z.object({ tools: z.array(z.object({ name: z.string(), _meta: z.object({
+      "ui/resourceUri": z.string().optional(),
       ui: z.object({ resourceUri: z.string().optional(), visibility: z.array(z.string()) }).optional(),
     }).optional() })) }).parse(await fixture.rpc("tools/list", {})).tools;
     const routes = ["open_z5_picker", "append_z5_chunk", "finish_z5_upload", "cancel_z5_upload", "get_z5_upload_status"];
     for (const [index, name] of routes.entries()) {
-      assert.deepEqual(catalog.find((tool) => tool.name === name)?._meta?.ui,
+      const tool = catalog.find((item) => item.name === name);
+      assert.deepEqual(tool?._meta?.ui,
         index > 0 ? { visibility: ["app"] } : { resourceUri: pickerUri, visibility: ["model"] });
+      assert.equal(tool?._meta?.["ui/resourceUri"], index === 0 ? pickerUri : undefined);
     }
     const resource = z.object({ contents: z.array(z.object({ uri: z.string(), text: z.string(), mimeType: z.string() })) })
       .parse(await fixture.rpc("resources/read", { uri: pickerUri }));

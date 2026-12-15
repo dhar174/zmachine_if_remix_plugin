@@ -59,11 +59,12 @@ function createHandler(routes: Routes, who: Principal, origin: string, profileDe
       const securitySchemes = [{ type: "oauth2" as const, scopes: route.requiredScopes }];
       const ui = route.ui && { ...(route.ui.resourceUri ? { resourceUri: route.ui.resourceUri } : {}),
         ...(route.ui.visibility ? { visibility: route.ui.visibility } : {}) };
+      const uiResourceUri = route.ui?.resourceUri ? { "ui/resourceUri": route.ui.resourceUri } : {};
       return { name, description: route.description,
         inputSchema: advertisedSchema(route.input), outputSchema: advertisedSchema(route.output),
         annotations: { readOnlyHint: !route.write, destructiveHint: route.destructive,
           idempotentHint: true, openWorldHint: false },
-        securitySchemes, _meta: { securitySchemes, ...(ui ? { ui } : {}) },
+        securitySchemes, _meta: { securitySchemes, ...uiResourceUri, ...(ui ? { ui } : {}) },
       };
     });
     function register<K extends ToolName>(name: K, route: Routes[K]) {
@@ -158,14 +159,19 @@ export function fixtureServer(service: TurnService, origin: string, auth: Fixtur
     response.setHeader("referrer-policy", "no-referrer");
     try {
       const url = new URL(request.url ?? "/", origin);
+      if ((url.pathname === "/healthz" || url.pathname === "/health") && request.method === "GET") {
+        return json(response, 200, { ok: true });
+      }
       const loopbackHost = server.address();
       const transportHost = typeof loopbackHost === "object" && loopbackHost ? "127.0.0.1:" + loopbackHost.port : "";
-      const transport = url.pathname === "/mcp" || url.pathname === "/.well-known/oauth-protected-resource";
+      const isResourceMetadata = url.pathname === "/.well-known/oauth-protected-resource" ||
+        url.pathname === "/.well-known/oauth-protected-resource/mcp";
+      const transport = url.pathname === "/mcp" || isResourceMetadata;
       if (url.origin !== origin || request.headers.host !== host.host && !(transport && request.headers.host === transportHost) ||
           request.headers.origin && request.headers.origin !== origin) {
         return json(response, 403, { error: "ORIGIN_DENIED" });
       }
-      if (url.pathname === "/.well-known/oauth-protected-resource" && request.method === "GET") {
+      if (isResourceMetadata && request.method === "GET") {
         return json(response, 200, auth.metadata);
       }
       const retryAfter = requestBudget(url.pathname === "/mcp" ? "mcp" : "browser");

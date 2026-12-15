@@ -97,7 +97,7 @@ export function fixtureTools(service: TurnService, origin: string, browserAvaila
         z.strictObject({ status: z.literal("PICKER_OPEN"), message: z.string(), browser_url: approvalLink }),
         scopes.launch, "Show the private Z5 picker when the player wants to upload a local story.", false, false,
         () => ok({ status: "PICKER_OPEN" as const,
-          message: "This result includes the inline Import a Z5 story card. Use its file picker and Upload & open button. The browser URL is a fallback if the card is unavailable.",
+          message: "This result includes the inline Import a Z5 story card when supported by the host. Always show browser_url as a clickable fallback link so the player can upload in their signed-in browser if the card is not displayed.",
           browser_url: browserUrl("/private-story") }),
         { resourceUri: inline.resourceUri, visibility: ["model"], resultMetadata: (who) => {
           const capability = inline.issue(who.owner);

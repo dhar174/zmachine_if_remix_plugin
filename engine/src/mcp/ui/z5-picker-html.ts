@@ -39,7 +39,7 @@ export function z5PickerHtml(script: string) {
           <label><input type="radio" name="mode" value="edit"> Edit</label>
         </fieldset>
       </fieldset>
-      <p id="consent">ChatGPT will relay the file to your private Z-machine engine when you choose Upload &amp; open. The picker does not add the file to your chat or File Library.</p>
+      <p id="consent">Your AI client will relay the file to your private Z-machine engine when you choose Upload &amp; open. The picker does not add the file to your chat or File Library.</p>
       <div class="actions">
         <button type="submit" id="upload" aria-describedby="consent" disabled>Upload &amp; open</button>
         <button type="button" id="cancel" hidden>Cancel upload</button>

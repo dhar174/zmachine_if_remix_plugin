@@ -55,9 +55,20 @@ function base64(bytes: Uint8Array) {
   return btoa(binary);
 }
 
+function payloadOf(response: { structuredContent?: unknown; content?: ReadonlyArray<{ type: string; text?: string }> }): unknown {
+  if (response.structuredContent !== undefined) return response.structuredContent;
+  const text = response.content?.find((item) => item.type === "text" && typeof item.text === "string")?.text;
+  if (typeof text !== "string") return undefined;
+  try {
+    return JSON.parse(text) as unknown;
+  } catch {
+    return undefined;
+  }
+}
+
 async function call(name: string, args: Record<string, string | number>) {
   const response = await app.callServerTool({ name, arguments: { version, ...args } });
-  const envelope = z.object({ version: z.literal(version), result: z.unknown() }).parse(response.structuredContent);
+  const envelope = z.object({ version: z.literal(version), result: z.unknown() }).parse(payloadOf(response));
   if (response.isError) {
     const error = failureResult.safeParse(envelope.result);
     if (error.success) throw new PickerError(error.data.message, error.data.retry !== "same_request");
@@ -238,7 +249,7 @@ app.onhostcontextchanged = (host) => {
   if (host.styles?.variables) applyHostStyleVariables(host.styles.variables);
 };
 app.ontoolresult = (result) => {
-  const launch = launchResult.safeParse(result.structuredContent);
+  const launch = launchResult.safeParse(payloadOf(result));
   if (!launch.success || result.isError) {
     status.textContent = "The private picker is unavailable. Reconnect the app if prompted.";
     return;
@@ -256,5 +267,5 @@ app.ontoolresult = (result) => {
   status.textContent = "Choose a story file to begin.";
 };
 void app.connect().catch(() => {
-  status.textContent = "This ChatGPT connection could not open the inline picker. Ask for the private browser picker link.";
+  status.textContent = "This connection could not open the inline picker. Ask for the private browser picker link.";
 });

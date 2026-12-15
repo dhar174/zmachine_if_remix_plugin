@@ -1,0 +1,16 @@
+{
+  "name": "zmachine-if-remix",
+  "version": "1.0.0",
+  "description": "Play and resume private Z-machine interactive fiction adventures, or edit a supported remix world via MCP.",
+  "mcpServers": {
+    "zmachine-if-remix": {
+      "httpUrl": "https://<YOUR_CLOUD_RUN_URL>/mcp"
+    }
+  },
+  "skills": [
+    "./skills/start-remix-session",
+    "./skills/play-remix-story",
+    "./skills/edit-remix-world",
+    "./skills/inspect-remix-session"
+  ]
+}
