@@ -10,7 +10,7 @@ import type { Json } from "../contracts.ts";
 export const nativeStory = "96c80b804d4400ed1cf4f9e383727c4d7a0f2925e1eac4e6bbe15bd455190c2b";
 export const runtimeRevision = "6ac63e6b61144d4353a168df16c4ad5c22526f88";
 const runtimeBuild = "d225d898a0c93b7efc020549d16bda391561632c3cc5b06dc62119d498863454";
-const codecBuild = "ba1f5b6fe269ffc2de944b55e6d579f25a4c1cb636ab3a2580027e599ee5daf2";
+const codecBuild = "987ae104582da383fb5a295d6579ac6f8a3fb0c374a07a1c016a1849803c6337";
 const storySize = 88_576;
 export const heidiStory = "3b271bd00c0062a5fe9829094f2b85357fbe26d179a3e852eb4f749aed2fc6e7";
 const heidiSize = 95_744;
@@ -119,6 +119,11 @@ export const priorPrivateBetaAdapter = extname(fileURLToPath(import.meta.url)) =
 
 // Compiled owner beta on BorgBrain before window stream support.
 export const priorBorgBrainAdapter = "900451dbfb00284ae1eb9f0bacb793ebc89b67a34ede222460ee0a6afebd6540";
+
+// Exact prior Glk candidate, for checkpoints created in staging.
+export const priorGlkAdapter = extname(fileURLToPath(import.meta.url)) === ".ts"
+  ? "54c6425d295590941117fb25e71ee59498fcfde8814110884b88b22d9b4d4408"
+  : "da4200f650fff3b3bfc346587db571f0bf0a0e901bfc009eb7d689f49e87ef58";
 
 export function matchesCurrentNativeAdapter(adapter: string) {
   return adapter === nativeIdentity().adapter_build || adapter === priorWorkerTransportAdapter ||
