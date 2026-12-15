@@ -1,5 +1,7 @@
 # Release packaging rehearsal
 
+See the [release-signed BorgBrain beta](borgbrain-signed-beta-d1b2f63.md) and [public ChatGPT submission preparation](../contracts/issue-32-public-chatgpt-submission.md) for the current candidate.
+
 This is an initial local packaging rehearsal for [issue #32](https://github.com/dhar174/zmachine_if_remix_plugin/issues/32). The release candidate and its host qualification remain open. The rehearsal on December 5, 2026 used source commit `c8c6c799497952e67048707d3b656e654f6e37e4` on Windows with Node 24.13.0, npm 11.12.1, Git 2.49.0.windows.1, and bsdtar 3.8.9.
 
 ## Observed package and local checks
