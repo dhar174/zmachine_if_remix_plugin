@@ -146,3 +146,31 @@ void test("eight-hour private demo authentication respects local age and signed 
   await verifyBrowserFixture(28_800);
   await verifyBrowserFixture(28_800, 30_000);
 });
+
+void test("HTTPS token_max_age_seconds allows configurable bearer TTL up to one hour", async () => {
+  const issuer = "https://issuer.test/";
+  const audience = "https://fixture.test/mcp";
+  const now = 1_800_000_000;
+  let clock = now;
+  const { privateKey, publicKey } = await generateKeyPair("ES256");
+  const jwk = await exportJWK(publicKey);
+  const base = {
+    issuer, audience, public_origin: "https://fixture.test", authorization_endpoint: issuer + "authorize",
+    token_endpoint: issuer + "oauth/token", browser_client_id: "fixture-browser",
+    subjects: ["authorized-owner"], jwks: { keys: [{ ...jwk, kid: "https-ttl-key" }] },
+  };
+  assert.throws(() => createFixtureAuth({ ...base, token_max_age_seconds: 3601 }));
+  assert.throws(() => createFixtureAuth({
+    ...base, public_origin: "http://127.0.0.1:3213", private_demo_max_age_seconds: 1800, token_max_age_seconds: 1800,
+  }), /not both/iu);
+  const auth = createFixtureAuth({ ...base, token_max_age_seconds: 3600 }, () => clock * 1000);
+  const bearer = await new SignJWT({ scope: scopes.read }).setIssuer(issuer).setAudience(audience).setSubject("authorized-owner")
+    .setIssuedAt(now).setExpirationTime(now + 7200).setProtectedHeader({ alg: "ES256", kid: "https-ttl-key" }).sign(privateKey);
+  const req = new IncomingMessage(new Socket());
+  req.headers.authorization = "Bearer " + bearer;
+  clock = now + 3599;
+  assert.ok(await auth.authenticate(req));
+  clock = now + 3601;
+  assert.equal(await auth.authenticate(req), undefined);
+  req.socket.destroy();
+});

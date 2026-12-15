@@ -12,12 +12,14 @@ const https = z.url().refine((s) => {
 });
 const scopeList = Object.values(scopes);
 const defaultAuthAgeSeconds = 900;
+const maxHttpsTokenAgeSeconds = 3600;
 export const authConfig = z.strictObject({
   issuer: https, audience: https, public_origin: z.url(),
   authorization_endpoint: https, token_endpoint: https,
   browser_client_id: z.string().min(1).max(256),
   client_secret_env: z.string().regex(/^[A-Z][A-Z0-9_]*$/u).optional(),
   private_demo_max_age_seconds: z.int().min(defaultAuthAgeSeconds).max(28_800).optional(),
+  token_max_age_seconds: z.int().min(defaultAuthAgeSeconds).max(maxHttpsTokenAgeSeconds).optional(),
   subjects: z.array(z.string().min(1).max(256)).min(1).max(10),
   jwks: z.strictObject({ keys: z.array(z.record(z.string(), z.unknown())).min(1).max(10) }),
 });
@@ -70,10 +72,13 @@ export function createFixtureAuth(input: unknown, clock = Date.now, fetcher = fe
       new URL(config.token_endpoint).origin !== new URL(config.issuer).origin) {
     throw new Error("Invalid fixture authentication origin or issuer endpoints.");
   }
+  if (config.private_demo_max_age_seconds !== undefined && config.token_max_age_seconds !== undefined) {
+    throw new Error("Configure either private_demo_max_age_seconds or token_max_age_seconds, not both.");
+  }
   if (config.private_demo_max_age_seconds !== undefined && (origin.hostname !== "127.0.0.1" || config.subjects.length !== 1)) {
     throw new Error("The private demo lifetime requires a loopback browser origin and one owner.");
   }
-  const maxAgeSeconds = config.private_demo_max_age_seconds ?? defaultAuthAgeSeconds;
+  const maxAgeSeconds = config.private_demo_max_age_seconds ?? config.token_max_age_seconds ?? defaultAuthAgeSeconds;
   if (config.jwks.keys.some((key) => ["d", "k", "p", "q", "dp", "dq", "qi", "oth"].some((name) => name in key))) {
     throw new Error("Fixture authentication requires public verification keys.");
   }

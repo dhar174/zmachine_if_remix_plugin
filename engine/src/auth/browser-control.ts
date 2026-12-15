@@ -135,10 +135,10 @@ export function browserControl(authority: Pick<Authority, "display" | "confirm" 
         const fields = hidden("session_id", scope.data.session_id) + hidden("branch_id", scope.data.branch_id);
         const forms = manage.value.map((id) => `<li><form method="post" action="/private-export-review">
           ${csrfField}${fields}${hidden("save_id", id)}<button>Review export of ${escaped(id)}</button></form></li>`).join("");
-        page("Manage private adventure", `<p>Use these references to reopen this adventure in ChatGPT.</p>
+        page("Manage private adventure", `<p>Use these references to reopen this adventure in your AI client.</p>
           <dl><dt>Session</dt><dd>${escaped(scope.data.session_id)}</dd><dt>Branch</dt><dd>${escaped(scope.data.branch_id)}</dd></dl><ul>${forms}</ul>
           <p>Deleting this adventure removes its story, session and ${manage.value.length} combined saves from the engine.</p>
-          <p>Downloaded copies, backups and ChatGPT conversations have their own retention.</p>
+          <p>Downloaded copies, backups and AI chat conversations have their own retention.</p>
           <form method="post" action="/private-delete">${csrfField}${fields}
           <label><input type="checkbox" name="confirmed" value="yes" required> Delete this adventure and its saves</label>
           <button>Delete private adventure</button></form>`);
@@ -161,7 +161,7 @@ export function browserControl(authority: Pick<Authority, "display" | "confirm" 
           ? "Upload the matching story first and keep its handle unused. Choose the combined save from your device."
           : "Choose a supported Z5 story from your device."}
           The engine stores the original bytes privately until you delete the adventure.
-          Story output and approved directive text can enter your ChatGPT conversation.</p>
+          Story output and approved directive text can enter your AI chat conversation.</p>
           <form id="upload" method="post">${csrfField}${controls}<label>File <input type="file" required></label>
           <label><input type="checkbox" name="consent" required> I consent to sending this file to the private engine.</label>
           <button>Upload and authorize import</button></form><pre role="status"></pre>
@@ -186,14 +186,14 @@ export function browserControl(authority: Pick<Authority, "display" | "confirm" 
                 const result = await response.json();
                 if (!result.ok) status.textContent = result.error?.message || 'Upload rejected.';
                 else if (${importing}) {
-                  status.textContent = 'Imported into Play. Share these session identifiers with ChatGPT: ' +
+                  status.textContent = 'Imported into Play. Share these session identifiers with your AI client: ' +
                     result.value.head.session_id + ' / ' + result.value.head.branch_id;
                   button.hidden = true;
                 } else if (form.elements.purpose.value.startsWith('beta-')) {
                   const reference = form.elements.purpose.value === 'beta-edit' ? result.value.modified : result.value.original;
                   window.location.assign('/private-session?' + new URLSearchParams(reference).toString());
                 } else {
-                  const destination = form.elements.purpose.value === 'open' ? 'to ChatGPT' : 'to the combined save page';
+                  const destination = form.elements.purpose.value === 'open' ? 'to your AI client' : 'to the combined save page';
                   status.textContent = 'Copy this single-use handle ' + destination + ': ' + result.value;
                   document.querySelector('#revoke input[name=handle]').value = result.value;
                   document.querySelector('#revoke').hidden = false;
@@ -214,8 +214,8 @@ export function browserControl(authority: Pick<Authority, "display" | "confirm" 
             "Setup advances native time and is included in the opening record. Fixture state and directives are stored locally. " +
             "The MCP client receives authorized fixture output and directive text. Use synthetic text only."
           : "The service stores synthetic fixture state and browser-recorded directives locally. " +
-            "Authorized directive text and visible facts are sent to ChatGPT. Use synthetic text only. " +
-            "ChatGPT retains chat data according to your account settings. The local trial store is retained for verification until removed.";
+            "Authorized directive text and visible facts are sent to your AI client. Use synthetic text only. " +
+            "Your AI client retains chat data according to your account settings. The local trial store is retained for verification until removed.";
         page(native ? "Open the bundled Z5 fixture" : "Open the synthetic fixture", "<p>" + disclosure + "</p>" +
           (fixture.privateStories ? '<p><a href="/private-story">Import a private story</a> · <a href="/private-sessions">Your private adventures</a></p>' : "") +
           `<form method="post" action="/fixture-launch">${csrfField}<button>Consent and create launch handle</button></form>`);
@@ -382,7 +382,7 @@ export function browserControl(authority: Pick<Authority, "display" | "confirm" 
         if (!z.strictObject({}).safeParse(data).success) return reply(400, { error: "INVALID_CONTROL" });
         const launch = fixture.issueFixtureLaunch(session.owner);
         if (!launch.ok) return result(launch);
-        const client = fixture.fixtureProfile === "native-z5" && !fixture.privateStories ? "your local MCP client" : "ChatGPT";
+        const client = fixture.fixtureProfile === "native-z5" && !fixture.privateStories ? "your local MCP client" : "your AI client";
         page("Fixture launch authorized", `<p>Copy this launch handle into ${client}.</p><pre>${escaped(launch.value)}</pre>`);
         return;
       }
@@ -394,7 +394,7 @@ export function browserControl(authority: Pick<Authority, "display" | "confirm" 
           if (!parsed.success) return reply(400, { error: "INVALID_CONTROL" });
           const record = fixture.recordFixtureSource(session.owner, parsed.data);
           if (!record.ok) return result(record);
-          const client = fixture.fixtureProfile === "native-z5" && !fixture.privateStories ? "your local MCP client" : "ChatGPT";
+          const client = fixture.fixtureProfile === "native-z5" && !fixture.privateStories ? "your local MCP client" : "your AI client";
           page("Directive recorded", `<p>Copy this source reference into ${client}.</p><pre>${escaped(record.value)}</pre>`);
           return;
         }
