@@ -125,6 +125,7 @@ function createGlk(state) {
                 win.cursorY = y;
                 // Newline-separated rows keep grid capture readable.
                 if (win.type === 4 && win.text.length && !win.text.endsWith('\n')) {
+                    state.observeWindowText?.(win, '\n');
                     win.text += '\n';
                     state.gridOutput = win.text;
                 }
@@ -218,7 +219,7 @@ function createGlk(state) {
                 // char request
                 let code;
                 if (input.kind === 'char') {
-                    code = input.key.codePointAt(0);
+                    code = input.key === '\n' || input.key === '\r' ? 0xfffffffa : input.key.codePointAt(0);
                     log.boundary = 'match';
                     log.answeredWith = 'char:' + input.key;
                 } else if (input.kind === 'line') {

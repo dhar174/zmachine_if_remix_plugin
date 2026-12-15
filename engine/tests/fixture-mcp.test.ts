@@ -23,9 +23,10 @@ import { fixtureServer } from "../src/mcp/server.ts";
 import { createDemoTrace } from "../src/mcp/demo-trace.ts";
 import { chunkBytes, inlineZ5Upload, pickerResourceUri, uploadComplete, uploadProgress } from "../src/mcp/inline-z5-upload.ts";
 import { scopes } from "../src/mcp/tools.ts";
-import { capture, checkpointView, fingerprint, heidiStory, nativePayload, nativeStory, openStory, priorGlkAdapter, priorOverlapAdapter, priorFixtureAdapter,
+import { capture, checkpointView, fingerprint, heidiStory, matchesCurrentNativeAdapter, nativeIdentity, nativePayload, nativeStory, openStory, priorGlkAdapter, priorOverlapAdapter, priorFixtureAdapter,
   priorInspectionAdapter, priorRelocationAdapter, priorWorkerTransportAdapter, restore, send, storyBytes } from "../src/native/checkpoint.ts";
 import { genericView, runGeneric } from "../src/native/generic.ts";
+import { lookupFixtureCapability } from "../src/native/inspector.ts";
 import { createNativeFixtureExecutor, openNativeFixture } from "../src/native/executor.ts";
 import { previewPolicy } from "../src/policy/policy-resolver.ts";
 import { TurnImage, failure } from "../src/turn/contracts.ts";
@@ -3865,6 +3866,17 @@ void test("generic Space commits once before an overlapping line-input checkpoin
 
   const opening = runGeneric(bytes, { kind: "bootstrap" });
   assert.equal(genericView(opening.checkpoint).pending.kind, "character");
+  const require = createRequire(import.meta.url);
+  const { quetzalUmem } = require("../../experiments/vm-checkpoint/lib/checkpoint-format.js") as {
+    quetzalUmem: (base64: string) => Buffer;
+  };
+  const vmEnvelope = z.object({ payload: z.object({ quetzalB64: z.string() }) });
+  for (const value of ["\n", "\r"]) {
+    const result = runGeneric(bytes, { kind: "execute", checkpoint: opening.checkpoint, input: { kind: "character", value } });
+    const memory = quetzalUmem(vmEnvelope.parse(result.checkpoint.vm).payload.quetzalB64);
+    assert.equal(memory.readUInt16BE(bytes.readUInt16BE(12)), 13, "Enter is stored as ZSCII 13");
+    assert.equal(genericView(result.checkpoint).pending.kind, "line");
+  }
   const moved = runGeneric(bytes, { kind: "execute", checkpoint: opening.checkpoint, input: { kind: "character", value: " " } });
   const recovered = runGeneric(bytes, { kind: "verify", checkpoint: moved.checkpoint });
   assert.deepEqual(recovered.checkpoint, moved.checkpoint);
@@ -3880,6 +3892,14 @@ void test("generic Space commits once before an overlapping line-input checkpoin
   previous.checkpoint.adapter_build = priorOverlapAdapter;
   const stagedProjection = take(executor.project(previous, proposal));
   assert.equal(stagedProjection?.identity.adapter_build, priorOverlapAdapter);
+  const previousFixture = take(await openNativeFixture(owner));
+  const fixtureProposal = { mode: "PLAY", operations: [{ kind: "native.line", text: "look" }] } as Parameters<typeof executor.project>[1];
+  for (const adapter of [priorGlkAdapter, priorOverlapAdapter]) {
+    previousFixture.checkpoint.adapter_build = adapter;
+    assert.equal(matchesCurrentNativeAdapter(adapter), true);
+    assert.equal(take(executor.project(previousFixture, fixtureProposal))?.identity.adapter_build, adapter);
+    assert.equal(lookupFixtureCapability({ ...nativeIdentity(), adapter_build: adapter }, "inspect.visible_objects", "line").ok, true);
+  }
 
   const directory = mkdtempSync(join(tmpdir(), "zirp-overlapping-input-"));
   const fixture = await harness(directory, true, undefined, "native-z5", Date.now, true, false, undefined, true);
@@ -3927,6 +3947,23 @@ void test("generic Z5 preserves host and story-seeded randomness and recreates a
   const exited = runGeneric(bytes, { kind: "execute", checkpoint: character, input: { kind: "character", value: "b" } }).checkpoint;
   assert.match(exited.observation.text, /menu-choice=beta/u);
   assert.equal(genericView(exited).pending.kind, "line");
+});
+
+void test("generic Z5 reports upper-window cursor row separators", () => {
+  const require = createRequire(import.meta.url);
+  const { makeStory } = require("../../experiments/vm-checkpoint/test-support/state-support.cjs") as {
+    makeStory: (name: string) => Buffer;
+  };
+  const bytes = makeStory("resize-grow");
+  const opening = runGeneric(bytes, { kind: "bootstrap" });
+  const moved = runGeneric(bytes, { kind: "execute", checkpoint: opening.checkpoint,
+    input: { kind: "character", value: "x" } });
+  const payload = z.object({ payload: z.object({ publishedOutput: z.object({ gridOutput: z.string() }) }) });
+  const status = moved.checkpoint.observation.status;
+  assert.ok(status.startsWith("\n"));
+  assert.equal((status.match(/\n/gu) ?? []).length, 3);
+  assert.equal(opening.checkpoint.observation.status + status, payload.parse(moved.checkpoint.vm).payload.publishedOutput.gridOutput);
+  assert.deepEqual(runGeneric(bytes, { kind: "verify", checkpoint: moved.checkpoint }).checkpoint, moved.checkpoint);
 });
 
 void test("generic Z5 emits fresh status text and bounds shim history across continuations", () => {

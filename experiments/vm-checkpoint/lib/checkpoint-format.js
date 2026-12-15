@@ -495,7 +495,7 @@ function validateReadContinuation(p, boundary, expected) {
         if (rd.parseaddr >= rd.bufaddr + 1 && rd.parseaddr <= rd.bufaddr + 1 + rd.buffer.length) {
             // Input may overwrite the capacity before tokenisation. For a
             // generic story, bound the table against every possible byte value.
-            if (!expected.genericWireIdentity || rd.parseaddr + 2 + 4 * 255 > staticBase) {
+            if (!expected.allowSafeOverlappingParseTable || rd.parseaddr + 2 + 4 * 255 > staticBase) {
                 throw new CheckpointError('E_BOUNDARY', 'line readData.parseaddr (' + rd.parseaddr + ') lies inside the text-buffer continuation write span [bufaddr+1, bufaddr+1+' + rd.buffer.length + ']: the response would inflate the parse capacity byte before tokenise reads it');
             }
         }

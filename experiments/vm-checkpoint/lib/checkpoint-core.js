@@ -151,6 +151,7 @@ function captureCheckpoint(adapter, context) {
         runtimeRevision: REVISION,
         legacyWireIdentity: context.legacyWireIdentity,
         genericWireIdentity: context.genericWireIdentity,
+        allowSafeOverlappingParseTable: context.allowSafeOverlappingParseTable,
     });
     return envelope;
 }
@@ -189,6 +190,7 @@ function restoreCheckpoint(envelope, storyBytes, expected = {}, createAdapter = 
         storyBytes: trustedStory,
         legacyWireIdentity: expected.legacyWireIdentity,
         genericWireIdentity: expected.genericWireIdentity,
+        allowSafeOverlappingParseTable: expected.allowSafeOverlappingParseTable,
     });
 
     // The vendored ZVM mutates the story buffer in place: ZVM.prepare wraps

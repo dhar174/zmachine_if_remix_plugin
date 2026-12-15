@@ -10,7 +10,7 @@ import type { Json } from "../contracts.ts";
 export const nativeStory = "96c80b804d4400ed1cf4f9e383727c4d7a0f2925e1eac4e6bbe15bd455190c2b";
 export const runtimeRevision = "6ac63e6b61144d4353a168df16c4ad5c22526f88";
 const runtimeBuild = "d225d898a0c93b7efc020549d16bda391561632c3cc5b06dc62119d498863454";
-const codecBuild = "35d533f632874cde1e4c0df81bddd3acff68d1f4acb3fdf7dd8d86216c36c6bd";
+const codecBuild = "b99d5d22f184e1442727cf646f36af6cb7b2a9e2cc4b303b0ee725fbb822adf4";
 const storySize = 88_576;
 export const heidiStory = "3b271bd00c0062a5fe9829094f2b85357fbe26d179a3e852eb4f749aed2fc6e7";
 const heidiSize = 95_744;
@@ -117,7 +117,8 @@ export const priorPrivateBetaAdapter = extname(fileURLToPath(import.meta.url)) =
   ? "083eec5f31c9bad2e6c4c40cea9f378698300079413e30c30719a046b6bbdeb4"
   : "e6ccc32a15cd79307891a906fb38de477d2ce6c3450bfbbde09ba73a50ccd05c";
 
-// Compiled owner beta on BorgBrain before window stream support.
+// Compiled owner beta on BorgBrain before window stream support. That package
+// shipped JavaScript only, so no source-mode producing identity is accepted.
 export const priorBorgBrainAdapter = "900451dbfb00284ae1eb9f0bacb793ebc89b67a34ede222460ee0a6afebd6540";
 
 // Exact prior Glk candidate, for checkpoints created in staging.
@@ -131,11 +132,12 @@ export const priorOverlapAdapter = extname(fileURLToPath(import.meta.url)) === "
   : "b542d15f5a81fa2d2d98c0e07739df7650c5225170dfca1ec3b47db2c1483f0c";
 export function matchesCurrentNativeAdapter(adapter: string) {
   return adapter === nativeIdentity().adapter_build || adapter === priorWorkerTransportAdapter ||
-    adapter === priorSupervisorAdapter || adapter === priorPrivateBetaAdapter || adapter === priorBorgBrainAdapter;
+    adapter === priorSupervisorAdapter || adapter === priorPrivateBetaAdapter || adapter === priorBorgBrainAdapter ||
+    adapter === priorGlkAdapter || adapter === priorOverlapAdapter;
 }
 
 const identityFor = (story: string, length?: number) => length !== undefined
-  ? { storySha256: story, storySize: length, runtimeRevision, legacyWireIdentity: true, genericWireIdentity: true } : story === nativeStory ? expected : {
+  ? { storySha256: story, storySize: length, runtimeRevision, legacyWireIdentity: true, genericWireIdentity: true, allowSafeOverlappingParseTable: true } : story === nativeStory ? expected : {
   storySha256: heidiStory, storySize: heidiSize, runtimeRevision, legacyWireIdentity: true,
 };
 

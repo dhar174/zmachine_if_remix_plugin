@@ -185,6 +185,7 @@ function checkpointIdentity({ story_sha256, adapter_build, checkpoint_format }: 
   const compatible = adapter_build === priorRelocationAdapter || adapter_build === priorInspectionAdapter ||
     adapter_build === priorWorkerTransportAdapter || adapter_build === priorSupervisorAdapter ||
     adapter_build === priorPrivateBetaAdapter || adapter_build === priorBorgBrainAdapter ||
+    adapter_build === priorGlkAdapter || adapter_build === priorOverlapAdapter ||
     story_sha256 === nativeStory && adapter_build === priorFixtureAdapter;
   return compatible ? { ...current, adapter_build } : current;
 }
