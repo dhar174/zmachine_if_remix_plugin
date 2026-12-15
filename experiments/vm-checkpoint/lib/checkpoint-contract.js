@@ -73,8 +73,10 @@ function wireIdentity(generic = false) {
     const identity = implementationIdentity();
     const sources = sourceDigest(ADAPTER_FILES.filter((name) => name !== 'vm-checkpoint/lib/checkpoint-contract.js'));
     if (sources === '98bed957b148bfca2a56f07d2f57bc1f0e48a13df1955267afa0d306d576eaf5') {
-        // Existing Glk candidate checkpoints have the same v2 representation.
-        return { ...identity, adapterBuildSha256: 'ba1f5b6fe269ffc2de944b55e6d579f25a4c1cb636ab3a2580027e599ee5daf2' };
+        // Preserve the checkpoint wire identities used by the preceding Glk build.
+        return { ...identity, adapterBuildSha256: generic
+            ? '2d374c9408da6730b0170e06e51ec9224e14b91d613f76d84e096657f8139eaf'
+            : '2fd2b4f6ffcd00759e8d73c76c09633f833595f47b3bb2d651e817494d36b736' };
     }
     if (sources === '93e76f453bb4faf10b80e34b7735a336da375aafda2737e087ab7b3b26fad407') {
         return { ...identity, adapterBuildSha256: generic

@@ -286,6 +286,8 @@ test('generic overlapping input buffers require room for the largest parse table
     const env = capturedLineEnvelope();
     const { staticBase } = layout(env);
     const { wireIdentity } = require('../lib/checkpoint-contract.js');
+    assert.strictEqual(wireIdentity(true).adapterBuildSha256, '2d374c9408da6730b0170e06e51ec9224e14b91d613f76d84e096657f8139eaf');
+    assert.strictEqual(wireIdentity(false).adapterBuildSha256, '2fd2b4f6ffcd00759e8d73c76c09633f833595f47b3bb2d651e817494d36b736');
     const generic = { ...EXPECTED_STORY, legacyWireIdentity: true, genericWireIdentity: true };
     const atEnd = mutatePayload(env, (p) => {
         p.readData.bufaddr = staticBase - 1024;
