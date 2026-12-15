@@ -364,12 +364,20 @@ export async function runCompiledRestore(stage, scratch, afterReady = () => {}, 
       assert.equal(draftCtx.state, "draft");
       assert.equal(draftCtx.mode, "EDITOR");
       assert.deepEqual(draftCtx.operations, ["presentation.opening"]);
-      const db = new DatabaseSync(database, { readOnly: true });
-      const row = (sql, ...args) => db.prepare(sql).get(...args);
-      const originalBranch = JSON.stringify([subject, originalAdventureRef(openedUpload.adventure).session_id, openedUpload.adventure.branch_id]);
-      function originalAdventureRef(adv) { return adv; }
-      const origImg = JSON.parse(row("SELECT c.body FROM heads h JOIN checkpoints c ON h.checkpoint=c.id WHERE h.branch=?", originalBranch).body);
-      db.close();
+      const readBranchImage = (adventure) => {
+        const db = new DatabaseSync(database, { readOnly: true });
+        try {
+          const row = db.prepare(
+            "SELECT c.body FROM heads h JOIN checkpoints c ON h.checkpoint=c.id " +
+            "WHERE json_extract(h.branch, '$[1]')=? AND json_extract(h.branch, '$[2]')=?",
+          ).get(adventure.session_id, adventure.branch_id);
+          assert.equal(typeof row?.body, "string");
+          return JSON.parse(row.body);
+        } finally {
+          db.close();
+        }
+      };
+      const origImg = readBranchImage(openedUpload.adventure);
       const request = { version, target: { ...draftCtx.head, request_id: "request:" + randomUUID() },
         action: { kind: "presentation.opening", name: "Twilight Courtyard", description: "Lanterns glow softly over damp flagstones." } };
       const staged = await call("prepare_turn", request);
@@ -390,10 +398,7 @@ export async function runCompiledRestore(stage, scratch, afterReady = () => {}, 
       assert.equal(playModified.clocks, null);
       const modifiedHtml = await (await get(modifiedPath, { cookie: sessionCookie })).text();
       assert.ok(modifiedHtml.includes("Twilight Courtyard") && modifiedHtml.includes("Lanterns glow softly over damp flagstones."));
-      const dbCheck = new DatabaseSync(database, { readOnly: true });
-      const modImg = JSON.parse(dbCheck.prepare("SELECT c.body FROM heads h JOIN checkpoints c ON h.checkpoint=c.id WHERE h.branch=?")
-        .get(JSON.stringify([subject, modifiedAdventure.session_id, modifiedAdventure.branch_id])).body);
-      dbCheck.close();
+      const modImg = readBranchImage(modifiedAdventure);
       assert.deepEqual(modImg.native, origImg.native);
       assert.deepEqual(modImg.checkpoint.clocks, origImg.checkpoint.clocks);
       assert.deepEqual(await read(originalRef), originalBefore);
@@ -414,10 +419,7 @@ export async function runCompiledRestore(stage, scratch, afterReady = () => {}, 
       assert.equal(loaded.status, 303, await loaded.text());
       const restored = await read(modifiedRef);
       assert.deepEqual(restored.opening_presentation, { owner: "remix", active: true, name: "Twilight Courtyard", description: "Lanterns glow softly over damp flagstones." });
-      const dbRestored = new DatabaseSync(database, { readOnly: true });
-      const restImg = JSON.parse(dbRestored.prepare("SELECT c.body FROM heads h JOIN checkpoints c ON h.checkpoint=c.id WHERE h.branch=?")
-        .get(JSON.stringify([subject, modifiedAdventure.session_id, modifiedAdventure.branch_id])).body);
-      dbRestored.close();
+      const restImg = readBranchImage(modifiedAdventure);
       assert.deepEqual(restImg.native, origImg.native);
       assert.equal(stderr.trim(), "");
       return { story_sha256: digest, picker_upload: "passed", generic_edit_opening: "passed",
