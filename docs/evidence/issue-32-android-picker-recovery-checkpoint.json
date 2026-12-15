@@ -33,6 +33,9 @@
     "abandoned_commits": 0,
     "replacement_commits": 1,
     "within_original_window": false,
+    "replacement_used_new_upload_identity": true,
+    "replacement_start_offset": 0,
+    "replacement_seconds_after_reopen": 56.055,
     "earlier_authentication_rejections": 2
   },
   "play_original_turn": {
