@@ -194,6 +194,8 @@ The selected internal qualification candidate is `8df8e602f6d444081eaacd960212a8
 
 On the merged PR #111 tree, ChatGPT Classic for Windows completed the lost-finish-response retry, replacement of a partially staged transfer before expiry, and one committed Play Original turn. Player-visible observations were checked against the fault relay and the durable service receipts. This contributes partial A40 evidence. The owner-operated Android trial recovered the original adventure after a dropped finish response, replaced a partially staged upload before expiry, and verified one Play Original commit at revision 1. A separate attempt recovered after the original card expired. Other host checks and release-candidate qualification remain open. [Desktop and Android results](release-readiness.md#december-14-in-chat-z5-picker-recovery)
 
+The December 14 authenticated Chrome deletion trial added partial A42 evidence. The owner-authorized operator deleted the disposable adventure and its save, verified both old versions and the save were rejected in the browser and through MCP, and confirmed zero relevant SQLite rows. [Deletion observations and receipt](release-readiness.md#december-14-authenticated-deletion-and-old-references)
+
 ## Remaining qualification
 
 Complete component, fault and concurrency, live-model, packaged-candidate, and host/device evidence is still required for the applicable release claims. Final issue #31 results depend on issues #29, #30, and #32 and the relevant component evidence. [Issue #29](https://github.com/dhar174/zmachine_if_remix_plugin/issues/29) · [Issue #30](https://github.com/dhar174/zmachine_if_remix_plugin/issues/30) · [Issue #32](https://github.com/dhar174/zmachine_if_remix_plugin/issues/32)

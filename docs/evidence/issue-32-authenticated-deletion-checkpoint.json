@@ -1,0 +1,82 @@
+{
+  "schema_version": "1.0.0",
+  "observed_on": "2026-12-14",
+  "host": {
+    "surface": "chatgpt_web_connector_and_chrome_adventure_manager",
+    "browser": "Chrome on Windows",
+    "operator": "Account owner's authorized operator"
+  },
+  "source": {
+    "main_revision": "fb2cea10da49e841f750f0e545c532a41a2411d7",
+    "artifact_revision": "1e410b3155e76725d05ce3c06a24ac6c78051d1c",
+    "service_archive_sha256": "11fe71db96a1849d444ee454ae51b89cd9803b85dadc07a50e261a55f3b55fbf",
+    "worker_archive_sha256": "84a47bcc6360d769deab0f28cd1ffe57d88990b988914db67bfca44ef197aa9d",
+    "worker_image": "sha256:8c68681269cb24f7a422f70151648c4942ef54f3a29e7b567f72e64b229caedc",
+    "fixture_sha256": "96c80b804d4400ed1cf4f9e383727c4d7a0f2925e1eac4e6bbe15bd455190c2b",
+    "node_version": "24.23.0",
+    "docker_server_version": "29.8.0"
+  },
+  "setup": {
+    "fixture_bytes": 88576,
+    "authenticated_browser_upload": true,
+    "original_open": true,
+    "separate_edit_draft_open": true,
+    "save": {
+      "status": "SAVED",
+      "revision": 0
+    },
+    "mcp_reauthentication_needed": true
+  },
+  "before_deletion": {
+    "beta_adventures": 1,
+    "private_stories": 1,
+    "saved_sessions": 1,
+    "heads": 1,
+    "checkpoints": 1,
+    "private_uploads": 0,
+    "private_downloads": 0
+  },
+  "browser": {
+    "explicit_confirmation": true,
+    "delete_returned_ok": true,
+    "old_original_rejected": true,
+    "old_edit_draft_rejected": true,
+    "retained_save_form": "VALIDATION_FAILED",
+    "still_signed_in": true,
+    "adventure_list_entries": 0
+  },
+  "mcp_after_deletion": {
+    "original_context": "VALIDATION_FAILED",
+    "edit_context": "VALIDATION_FAILED",
+    "restore": "VALIDATION_FAILED",
+    "restore_retry": "none"
+  },
+  "database_after_deletion": {
+    "remaining": {
+      "beta_adventures": 0,
+      "private_stories": 0,
+      "saved_sessions": 0,
+      "heads": 0,
+      "checkpoints": 0,
+      "checkpoint_links": 0,
+      "fixture_drafts": 0,
+      "private_uploads": 0,
+      "private_downloads": 0,
+      "private_imports": 0,
+      "requests": 0,
+      "events": 0,
+      "recovery_requests": 0
+    },
+    "integrity": "ok",
+    "foreign_key_violations": 0
+  },
+  "cleanup": {
+    "stopped": true,
+    "tunnel_closed": true,
+    "coordinator_stop_exit": 0,
+    "windows_listeners": 0,
+    "wsl_listeners": 0,
+    "worker_containers": 0,
+    "disposable_database_and_key_files_removed": true
+  }
+}
