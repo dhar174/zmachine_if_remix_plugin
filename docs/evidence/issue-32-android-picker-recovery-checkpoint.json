@@ -1,0 +1,68 @@
+{
+  "schema_version": "1.0.0",
+  "local_date": "2026-12-14",
+  "surface": "chatgpt_android",
+  "client": "ChatGPT native Android app",
+  "client_operation": "owner-operated",
+  "source": {
+    "main_revision": "fb2cea10da49e841f750f0e545c532a41a2411d7",
+    "artifact_revision": "1e410b3155e76725d05ce3c06a24ac6c78051d1c",
+    "service_archive_sha256": "11fe71db96a1849d444ee454ae51b89cd9803b85dadc07a50e261a55f3b55fbf",
+    "worker_archive_sha256": "84a47bcc6360d769deab0f28cd1ffe57d88990b988914db67bfca44ef197aa9d",
+    "fixture_sha256": "96c80b804d4400ed1cf4f9e383727c4d7a0f2925e1eac4e6bbe15bd455190c2b"
+  },
+  "lost_finish": {
+    "status": "PASS",
+    "committed_response_dropped": true,
+    "original_upload_and_adventure_recovered": true,
+    "durable_rows": 1,
+    "post_commit_chunk_calls": 0,
+    "post_commit_finish_calls": 0,
+    "opening_context_verified": true,
+    "opening_revision": 0,
+    "opening_moves": 0,
+    "player_evidence": "Owner-supplied screenshots show the inline card and the recovered Play Original opening"
+  },
+  "partial_reopen": {
+    "status": "PARTIAL",
+    "original_picker_expiry_seconds": 300,
+    "staged_bytes": 49152,
+    "fixture_bytes": 88576,
+    "reopen_seconds": 765.962,
+    "finish_seconds": 822.017,
+    "abandoned_commits": 0,
+    "replacement_commits": 1,
+    "within_original_window": false,
+    "earlier_authentication_rejections": 2
+  },
+  "play_original_turn": {
+    "adventure": "lost-finish-recovered",
+    "status": "COMMITTED",
+    "revision": 1,
+    "durable_commits": 1,
+    "native_output_entries": 2,
+    "player_reported_command": "look"
+  },
+  "before_expiry_retry": {
+    "status": "PASS",
+    "first_chunk_bytes": 49152,
+    "fixture_bytes": 88576,
+    "reopen_seconds": 37.522,
+    "finish_seconds": 60.163,
+    "original_card_expiry_seconds": 300,
+    "completed_before_original_expiry": true,
+    "abandoned_commits": 0,
+    "replacement_commits": 1,
+    "opening_context_verified": true,
+    "automatic_fault_clear_confirmed": true,
+    "authentication_rejections": 0
+  },
+  "cleanup": {
+    "launcher": "stopped",
+    "coordinator_stop_exit": 0,
+    "tunnel_closed": true,
+    "windows_listeners": 0,
+    "wsl_listeners": 0,
+    "worker_containers": 0
+  }
+}
