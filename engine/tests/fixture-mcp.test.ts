@@ -3875,7 +3875,7 @@ void test("generic Space commits once before an overlapping line-input checkpoin
   previous.checkpoint.adapter_build = priorGlkAdapter;
   const executor = createNativeFixtureExecutor();
   const proposal = { mode: "PLAY", operations: [{ kind: "native.character", value: " " }] } as Parameters<NonNullable<typeof executor.project>>[1];
-  const projection = take(executor.project!(previous, proposal));
+  const projection = take(executor.project(previous, proposal));
   assert.equal(projection?.identity.adapter_build, priorGlkAdapter);
 
   const directory = mkdtempSync(join(tmpdir(), "zirp-overlapping-input-"));
