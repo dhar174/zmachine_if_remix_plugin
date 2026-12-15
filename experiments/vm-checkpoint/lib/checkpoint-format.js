@@ -131,7 +131,7 @@ function validateEnvelope(envelope, expected) {
         throw new CheckpointError('E_STORY', 'checkpoint story size mismatch');
     }
     if (id.schema !== SCHEMA_VERSION) throw new CheckpointError('E_VERSION', 'identity.schema mismatch');
-    const implementation = expected.legacyWireIdentity ? wireIdentity() : implementationIdentity();
+    const implementation = expected.legacyWireIdentity ? wireIdentity(expected.genericWireIdentity) : implementationIdentity();
     if (expected.runtimeRevision !== implementation.runtimeRevision) {
         throw new CheckpointError('E_RUNTIME', 'expected runtime revision does not match the active pinned implementation');
     }

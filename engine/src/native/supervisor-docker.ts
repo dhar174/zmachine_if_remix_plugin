@@ -151,7 +151,8 @@ export class DockerWorkerSupervisor {
     const version = await docker(["version", "--format", "{{.Server.Version}} {{.Server.Os}} {{.Server.Arch}}"], undefined, undefined, 1024);
     const cgroup = await docker(["info", "--format", "{{.CgroupVersion}}"], undefined, undefined, 1024);
     const image = await docker(["image", "inspect", "--format", "{{.Id}} {{.Os}} {{.Architecture}}", pin.image], undefined, undefined, 1024);
-    if (version.code !== 0 || version.errors.length || version.output.toString("utf8").trim() !== "29.8.0 linux amd64" ||
+    const approvedDockerVersions = ["29.8.0 linux amd64", "29.10.2 linux amd64"];
+    if (version.code !== 0 || version.errors.length || !approvedDockerVersions.includes(version.output.toString("utf8").trim()) ||
         cgroup.code !== 0 || cgroup.errors.length || cgroup.output.toString("utf8").trim() !== "2" ||
         image.code !== 0 || image.errors.length || image.output.toString("utf8").trim() !== pin.image + " linux amd64") {
       throw new Error("The pinned container runtime cannot be attested.");

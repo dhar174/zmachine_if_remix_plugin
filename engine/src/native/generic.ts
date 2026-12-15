@@ -104,8 +104,9 @@ const reject = (code: string): never => { throw Object.assign(new Error(code), {
 function configure(adapter: ReturnType<typeof openStory>) {
   const { vm, Glk, state } = adapter.__g1bInternals() as unknown as {
     vm: GenericVm;
-    Glk: { glk_put_jstring: (text: string) => unknown; glk_set_window: (window: TextWindow | null) => unknown };
-    state: { output: string; gridOutput: string; requestLog: unknown[] };
+    Glk: { glk_set_window: (window: TextWindow | null) => unknown };
+    state: { output: string; gridOutput: string; requestLog: unknown[];
+      observeWindowText?: (window: TextWindow, text: string) => void };
   };
   vm.run = () => {
     vm.stop = 0;
@@ -137,15 +138,10 @@ function configure(adapter: ReturnType<typeof openStory>) {
   vm.restore = () => unsupported("E_GAME_FILE");
   let main = "";
   let status = "";
-  let window: TextWindow | null = null;
-  const setWindow = Glk.glk_set_window.bind(Glk);
-  Glk.glk_set_window = (selected) => { window = selected; return setWindow(selected); };
-  const print = Glk.glk_put_jstring.bind(Glk);
-  Glk.glk_put_jstring = (text) => {
-    if (window?.type === 4) status += text;
+  state.observeWindowText = (window, text) => {
+    if (window.type === 4) status += text;
     else main += text;
     if (Buffer.byteLength(main) + Buffer.byteLength(status) > limits.output_bytes) unsupported("E_OUTPUT");
-    return print(text);
   };
   return {
     readOutput() {
