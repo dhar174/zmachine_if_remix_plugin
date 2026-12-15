@@ -10,7 +10,7 @@ import type { Json } from "../contracts.ts";
 export const nativeStory = "96c80b804d4400ed1cf4f9e383727c4d7a0f2925e1eac4e6bbe15bd455190c2b";
 export const runtimeRevision = "6ac63e6b61144d4353a168df16c4ad5c22526f88";
 const runtimeBuild = "d225d898a0c93b7efc020549d16bda391561632c3cc5b06dc62119d498863454";
-const codecBuild = "d6349927a65a024ed881bf555222595476b3a64966765b38f07c6c88749ddc4f";
+const codecBuild = "35d533f632874cde1e4c0df81bddd3acff68d1f4acb3fdf7dd8d86216c36c6bd";
 const storySize = 88_576;
 export const heidiStory = "3b271bd00c0062a5fe9829094f2b85357fbe26d179a3e852eb4f749aed2fc6e7";
 const heidiSize = 95_744;
@@ -125,6 +125,10 @@ export const priorGlkAdapter = extname(fileURLToPath(import.meta.url)) === ".ts"
   ? "54c6425d295590941117fb25e71ee59498fcfde8814110884b88b22d9b4d4408"
   : "da4200f650fff3b3bfc346587db571f0bf0a0e901bfc009eb7d689f49e87ef58";
 
+// Exact signed staging candidate used before the grid transcript correction.
+export const priorOverlapAdapter = extname(fileURLToPath(import.meta.url)) === ".ts"
+  ? "3aeca73a3827fd083d519f92a172a1ea19b561572b08e670ebac28808d86a961"
+  : "b542d15f5a81fa2d2d98c0e07739df7650c5225170dfca1ec3b47db2c1483f0c";
 export function matchesCurrentNativeAdapter(adapter: string) {
   return adapter === nativeIdentity().adapter_build || adapter === priorWorkerTransportAdapter ||
     adapter === priorSupervisorAdapter || adapter === priorPrivateBetaAdapter || adapter === priorBorgBrainAdapter;

@@ -126,6 +126,7 @@ function createGlk(state) {
                 // Newline-separated rows keep grid capture readable.
                 if (win.type === 4 && win.text.length && !win.text.endsWith('\n')) {
                     win.text += '\n';
+                    state.gridOutput = win.text;
                 }
             }
         },

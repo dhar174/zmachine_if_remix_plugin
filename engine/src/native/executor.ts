@@ -9,7 +9,7 @@ import { ResolverSnapshot } from "../policy/resolver-contracts.ts";
 import type { Result } from "../ports.ts";
 import { TurnImage, failure, limits, ok } from "../turn/contracts.ts";
 import type { Access, TurnExecutor } from "../turn/contracts.ts";
-import { heidiStory, isNativeStory, nativeIdentity, nativePayload, nativeStory, priorBorgBrainAdapter, priorGlkAdapter, priorFixtureAdapter, priorInspectionAdapter, priorRelocationAdapter, priorSupervisorAdapter, priorPrivateBetaAdapter, priorWorkerTransportAdapter, startupRecord, validateCheckpoint } from "./checkpoint.ts";
+import { heidiStory, isNativeStory, nativeIdentity, nativePayload, nativeStory, priorBorgBrainAdapter, priorGlkAdapter, priorOverlapAdapter, priorFixtureAdapter, priorInspectionAdapter, priorRelocationAdapter, priorSupervisorAdapter, priorPrivateBetaAdapter, priorWorkerTransportAdapter, startupRecord, validateCheckpoint } from "./checkpoint.ts";
 import type { NativeInput } from "./checkpoint.ts";
 import type { DockerWorkerSupervisor } from "./supervisor-docker.ts";
 import type { NativeRelocation } from "./relocation-contract.ts";
@@ -178,7 +178,7 @@ function checkpointIdentity({ story_sha256, adapter_build, checkpoint_format }: 
   const generic = genericIdentity(story_sha256);
   if (checkpoint_format === generic.checkpoint_format) {
     // Exact compiled adapter used by the owner beta before window streams.
-    return adapter_build === priorBorgBrainAdapter || adapter_build === priorGlkAdapter
+    return adapter_build === priorBorgBrainAdapter || adapter_build === priorGlkAdapter || adapter_build === priorOverlapAdapter
       ? { ...generic, adapter_build } : generic;
   }
   const current = nativeIdentity(story_sha256);

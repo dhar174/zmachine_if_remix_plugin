@@ -23,7 +23,7 @@ import { fixtureServer } from "../src/mcp/server.ts";
 import { createDemoTrace } from "../src/mcp/demo-trace.ts";
 import { chunkBytes, inlineZ5Upload, pickerResourceUri, uploadComplete, uploadProgress } from "../src/mcp/inline-z5-upload.ts";
 import { scopes } from "../src/mcp/tools.ts";
-import { capture, checkpointView, fingerprint, heidiStory, nativePayload, nativeStory, openStory, priorGlkAdapter, priorFixtureAdapter,
+import { capture, checkpointView, fingerprint, heidiStory, nativePayload, nativeStory, openStory, priorGlkAdapter, priorOverlapAdapter, priorFixtureAdapter,
   priorInspectionAdapter, priorRelocationAdapter, priorWorkerTransportAdapter, restore, send, storyBytes } from "../src/native/checkpoint.ts";
 import { genericView, runGeneric } from "../src/native/generic.ts";
 import { createNativeFixtureExecutor, openNativeFixture } from "../src/native/executor.ts";
@@ -3877,6 +3877,9 @@ void test("generic Space commits once before an overlapping line-input checkpoin
   const proposal = { mode: "PLAY", operations: [{ kind: "native.character", value: " " }] } as Parameters<NonNullable<typeof executor.project>>[1];
   const projection = take(executor.project(previous, proposal));
   assert.equal(projection?.identity.adapter_build, priorGlkAdapter);
+  previous.checkpoint.adapter_build = priorOverlapAdapter;
+  const stagedProjection = take(executor.project(previous, proposal));
+  assert.equal(stagedProjection?.identity.adapter_build, priorOverlapAdapter);
 
   const directory = mkdtempSync(join(tmpdir(), "zirp-overlapping-input-"));
   const fixture = await harness(directory, true, undefined, "native-z5", Date.now, true, false, undefined, true);

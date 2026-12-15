@@ -72,7 +72,7 @@ function wireIdentity(generic = false) {
     // The factory hook is opt-in. Legacy v2 state retains its verified wire identity.
     const identity = implementationIdentity();
     const sources = sourceDigest(ADAPTER_FILES.filter((name) => name !== 'vm-checkpoint/lib/checkpoint-contract.js'));
-    if (sources === '98bed957b148bfca2a56f07d2f57bc1f0e48a13df1955267afa0d306d576eaf5') {
+    if (sources === '950c1f04ee753c84049f00eda55bd785e37e10ef53608ba2f2f10246ef98eeaa') {
         // Preserve the checkpoint wire identities used by the preceding Glk build.
         return { ...identity, adapterBuildSha256: generic
             ? '2d374c9408da6730b0170e06e51ec9224e14b91d613f76d84e096657f8139eaf'
