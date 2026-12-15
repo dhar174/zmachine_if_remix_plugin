@@ -1,0 +1,77 @@
+{
+  "schema_version": "1.0.0",
+  "observed_on": "2026-12-14",
+  "host": {
+    "surface": "chatgpt_desktop",
+    "client": "ChatGPT Classic",
+    "client_version": "1.2026.190.0",
+    "os": "Windows 11",
+    "os_version": "26H2 (26340.10147)",
+    "displayed_model": "6.2 Astra High"
+  },
+  "chat_alias": "<desktop-picker-chat>",
+  "source": {
+    "main_revision": "fb2cea10da49e841f750f0e545c532a41a2411d7",
+    "artifact_revision": "1e410b3155e76725d05ce3c06a24ac6c78051d1c",
+    "tree": "b19d291a40737211353b1bc248230c0676e02a4f",
+    "service_archive_sha256": "11fe71db96a1849d444ee454ae51b89cd9803b85dadc07a50e261a55f3b55fbf",
+    "verified_service_archive_files": 91,
+    "worker_archive_sha256": "84a47bcc6360d769deab0f28cd1ffe57d88990b988914db67bfca44ef197aa9d",
+    "worker_image": "sha256:8c68681269cb24f7a422f70151648c4942ef54f3a29e7b567f72e64b229caedc",
+    "adapter_build": "900451dbfb00284ae1eb9f0bacb793ebc89b67a34ede222460ee0a6afebd6540",
+    "node_version": "24.23.0",
+    "docker_server_version": "29.8.0",
+    "fixture_sha256": "96c80b804d4400ed1cf4f9e383727c4d7a0f2925e1eac4e6bbe15bd455190c2b"
+  },
+  "lost_finish": {
+    "status": "PASS",
+    "dropped_committed_finish": true,
+    "original_upload_recovered": true,
+    "original_adventure_recovered": true,
+    "durable_rows": 1,
+    "extra_appends": 0,
+    "extra_finishes": 0,
+    "prior_native_abort_before_commit": true,
+    "post_recovery_context": true,
+    "same_chat": true
+  },
+  "partial_reopen": {
+    "status": "PASS",
+    "staged_bytes": 49152,
+    "fixture_bytes": 88576,
+    "reopen_seconds": 74.662,
+    "finish_seconds": 101.969,
+    "original_picker_expiry_seconds": 300,
+    "abandoned_commits": 0,
+    "replacement_commits": 1,
+    "experiment_adventures": 2,
+    "unique_owners": 1,
+    "remaining_staged_uploads": 0,
+    "play_original": {
+      "command": "look",
+      "status": "COMMITTED",
+      "revision": 1,
+      "durable_commits": 1,
+      "native_output_entries": 2,
+      "session_matches_replacement": true
+    },
+    "same_chat": true,
+    "opening_revision_visible": 0,
+    "committed_revision_visible": 1
+  },
+  "observations": {
+    "existing_connection_expired": true,
+    "connection_recovered_in_chrome": true,
+    "selection_and_upload_in_desktop": true,
+    "upload_button_needed_scrolling": true,
+    "local_fixture_path_entered_in_private_test_chat": true
+  },
+  "cleanup": {
+    "tunnel_closed": true,
+    "coordinator_stop_exit": 0,
+    "windows_listeners": 0,
+    "ubuntu_listeners": 0,
+    "worker_containers": 0,
+    "launcher_initial_fixture_closed": false
+  }
+}
