@@ -131,7 +131,7 @@ function validateEnvelope(envelope, expected) {
         throw new CheckpointError('E_STORY', 'checkpoint story size mismatch');
     }
     if (id.schema !== SCHEMA_VERSION) throw new CheckpointError('E_VERSION', 'identity.schema mismatch');
-    const implementation = expected.legacyWireIdentity ? wireIdentity() : implementationIdentity();
+    const implementation = expected.legacyWireIdentity ? wireIdentity(expected.genericWireIdentity) : implementationIdentity();
     if (expected.runtimeRevision !== implementation.runtimeRevision) {
         throw new CheckpointError('E_RUNTIME', 'expected runtime revision does not match the active pinned implementation');
     }
@@ -488,12 +488,16 @@ function validateReadContinuation(p, boundary, expected) {
         // table inside the text write span would have its capacity byte
         // inflated by the response itself, so the validated capacity is not
         // the effective capacity and the parse writes could exceed the
-        // validated span (review finding F2).  Genuine captures keep the
-        // buffer objects disjoint; parseaddr = bufaddr itself stays safe
-        // (the byte it names is the text buffer's own capacity byte, which
-        // the text write never overwrites).
+        // validated span (review finding F2). Generic stories can share
+        // these buffers when the full 255-entry table fits in dynamic memory.
+        // parseaddr = bufaddr itself stays safe because that byte is not
+        // overwritten by the text continuation.
         if (rd.parseaddr >= rd.bufaddr + 1 && rd.parseaddr <= rd.bufaddr + 1 + rd.buffer.length) {
-            throw new CheckpointError('E_BOUNDARY', 'line readData.parseaddr (' + rd.parseaddr + ') lies inside the text-buffer continuation write span [bufaddr+1, bufaddr+1+' + rd.buffer.length + ']: the response would inflate the parse capacity byte before tokenise reads it');
+            // Input may overwrite the capacity before tokenisation. For a
+            // generic story, bound the table against every possible byte value.
+            if (!expected.allowSafeOverlappingParseTable || rd.parseaddr + 2 + 4 * 255 > staticBase) {
+                throw new CheckpointError('E_BOUNDARY', 'line readData.parseaddr (' + rd.parseaddr + ') lies inside the text-buffer continuation write span [bufaddr+1, bufaddr+1+' + rd.buffer.length + ']: the response would inflate the parse capacity byte before tokenise reads it');
+            }
         }
         if (rd.parseaddr < 0x40 || rd.parseaddr >= staticBase) {
             throw new CheckpointError('E_BOUNDARY', 'line readData.parseaddr (' + rd.parseaddr + ') lies outside writable dynamic memory [0x40, ' + staticBase + ')');

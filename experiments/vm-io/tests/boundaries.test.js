@@ -81,6 +81,18 @@ test('a matching key resolves the menu choice through the character boundary', (
     assert.ok(pick.delta.includes('[F07:menu-choice=beta]'));
 });
 
+test('line feed and carriage return send the Enter key at a character prompt', () => {
+    for (const key of ['\n', '\r']) {
+        const a = freshAdapter();
+        a.start();
+        a.send({ kind: 'line', text: 'menu' });
+        const result = a.send({ kind: 'char', key });
+        assert.strictEqual(result.lastAnsweredRequest().boundary, 'match');
+        assert.ok(result.delta.includes('[F07:menu-key=13]'), 'Enter reaches the VM as ZSCII 13');
+        assert.strictEqual(result.status, 'waiting_for_line_input');
+    }
+});
+
 test('read-only internal inspection does not advance VM time', () => {
     const a = freshAdapter();
     const start = a.start();

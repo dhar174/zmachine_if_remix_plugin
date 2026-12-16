@@ -23,10 +23,11 @@ import { fixtureServer } from "../src/mcp/server.ts";
 import { createDemoTrace } from "../src/mcp/demo-trace.ts";
 import { chunkBytes, inlineZ5Upload, pickerResourceUri, uploadComplete, uploadProgress } from "../src/mcp/inline-z5-upload.ts";
 import { scopes } from "../src/mcp/tools.ts";
-import { capture, checkpointView, fingerprint, heidiStory, nativePayload, nativeStory, openStory, priorFixtureAdapter,
+import { capture, checkpointView, fingerprint, heidiStory, matchesCurrentNativeAdapter, nativeIdentity, nativePayload, nativeStory, openStory, priorGlkAdapter, priorOverlapAdapter, priorFixtureAdapter,
   priorInspectionAdapter, priorRelocationAdapter, priorWorkerTransportAdapter, restore, send, storyBytes } from "../src/native/checkpoint.ts";
 import { genericView, runGeneric } from "../src/native/generic.ts";
-import { createNativeFixtureExecutor } from "../src/native/executor.ts";
+import { lookupFixtureCapability } from "../src/native/inspector.ts";
+import { createNativeFixtureExecutor, openNativeFixture } from "../src/native/executor.ts";
 import { previewPolicy } from "../src/policy/policy-resolver.ts";
 import { TurnImage, failure } from "../src/turn/contracts.ts";
 import type { Access, FaultPoint, TurnExecutor } from "../src/turn/contracts.ts";
@@ -3845,6 +3846,86 @@ void test("private Z5 beta commits a fixture edit only in Modified", async () =>
   }
 });
 
+void test("generic Space commits once before an overlapping line-input checkpoint", async () => {
+  // Build a small synthetic program on the redistributable fixture's tables.
+  const bytes = storyBytes();
+  const start = bytes.readUInt16BE(6);
+  const staticBase = bytes.readUInt16BE(14);
+  const buffer = staticBase - 1100;
+  const parse = buffer + 2;
+  bytes[buffer] = 20;
+  Buffer.from([
+    0xf6, 0x7f, 1, 0x10, // read_char 1 -> global 0
+    0xe4, 0x0f, buffer >> 8, buffer & 255, parse >> 8, parse & 255, 0x11,
+    0xe4, 0x0f, buffer >> 8, buffer & 255, parse >> 8, parse & 255, 0x12,
+    0xba, // quit after the second line
+  ]).copy(bytes, start);
+  let checksum = 0;
+  for (let i = 64; i < bytes.readUInt16BE(26) * 4; i++) checksum = (checksum + bytes[i]!) & 0xffff;
+  bytes.writeUInt16BE(checksum, 28);
+
+  const opening = runGeneric(bytes, { kind: "bootstrap" });
+  assert.equal(genericView(opening.checkpoint).pending.kind, "character");
+  const require = createRequire(import.meta.url);
+  const { quetzalUmem } = require("../../experiments/vm-checkpoint/lib/checkpoint-format.js") as {
+    quetzalUmem: (base64: string) => Buffer;
+  };
+  const vmEnvelope = z.object({ payload: z.object({ quetzalB64: z.string() }) });
+  for (const value of ["\n", "\r"]) {
+    const result = runGeneric(bytes, { kind: "execute", checkpoint: opening.checkpoint, input: { kind: "character", value } });
+    const memory = quetzalUmem(vmEnvelope.parse(result.checkpoint.vm).payload.quetzalB64);
+    assert.equal(memory.readUInt16BE(bytes.readUInt16BE(12)), 13, "Enter is stored as ZSCII 13");
+    assert.equal(genericView(result.checkpoint).pending.kind, "line");
+  }
+  const moved = runGeneric(bytes, { kind: "execute", checkpoint: opening.checkpoint, input: { kind: "character", value: " " } });
+  const recovered = runGeneric(bytes, { kind: "verify", checkpoint: moved.checkpoint });
+  assert.deepEqual(recovered.checkpoint, moved.checkpoint);
+  assert.equal(recovered.fingerprint, moved.fingerprint);
+  assert.equal(genericView(moved.checkpoint).pending.kind, "line");
+
+  const previous = take(await openNativeFixture(owner, bytes, true));
+  previous.checkpoint.adapter_build = priorGlkAdapter;
+  const executor = createNativeFixtureExecutor();
+  const proposal = { mode: "PLAY", operations: [{ kind: "native.character", value: " " }] } as Parameters<NonNullable<typeof executor.project>>[1];
+  const projection = take(executor.project(previous, proposal));
+  assert.equal(projection?.identity.adapter_build, priorGlkAdapter);
+  previous.checkpoint.adapter_build = priorOverlapAdapter;
+  const stagedProjection = take(executor.project(previous, proposal));
+  assert.equal(stagedProjection?.identity.adapter_build, priorOverlapAdapter);
+  const previousFixture = take(await openNativeFixture(owner));
+  const fixtureProposal = { mode: "PLAY", operations: [{ kind: "native.line", text: "look" }] } as Parameters<typeof executor.project>[1];
+  for (const adapter of [priorGlkAdapter, priorOverlapAdapter]) {
+    previousFixture.checkpoint.adapter_build = adapter;
+    assert.equal(matchesCurrentNativeAdapter(adapter), true);
+    assert.equal(take(executor.project(previousFixture, fixtureProposal))?.identity.adapter_build, adapter);
+    assert.equal(lookupFixtureCapability({ ...nativeIdentity(), adapter_build: adapter }, "inspect.visible_objects", "line").ok, true);
+  }
+
+  const directory = mkdtempSync(join(tmpdir(), "zirp-overlapping-input-"));
+  const fixture = await harness(directory, true, undefined, "native-z5", Date.now, true, false, undefined, true);
+  try {
+    const adventure = take(await fixture.service.uploadBeta(owner, randomUUID(), "original", bytes)).original;
+    const read = async () => context.parse(await fixture.call("get_turn_context", { version, ...adventure })).context;
+    const before = await read();
+    assert.equal(before.head.expected_revision, 0);
+    assert.equal(before.pending_input, "character");
+    const request = { version, target: { ...before.head, request_id: "request:overlap-space" },
+      action: { kind: "play", input: { kind: "character", value: " " } } };
+    const first = receipt.parse(await fixture.call("play_adventure_turn", request)).receipt;
+    assert.equal(first.status, "COMMITTED");
+    assert.deepEqual(receipt.parse(await fixture.call("play_adventure_turn", request)).receipt, first);
+    const after = await read();
+    assert.equal(after.head.expected_revision, 1);
+    assert.equal(after.pending_input, "line");
+    const next = { version, target: { ...after.head, request_id: "request:overlap-line" },
+      action: { kind: "play", input: { kind: "line", text: "look" } } };
+    assert.equal(receipt.parse(await fixture.call("play_adventure_turn", next)).receipt.status, "COMMITTED");
+    assert.equal((await read()).head.expected_revision, 2);
+  } finally {
+    await fixture.close();
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
 void test("generic Z5 preserves host and story-seeded randomness and recreates a character prompt", () => {
   const bytes = storyBytes();
   const first = runGeneric(bytes, { kind: "bootstrap" }).checkpoint;
@@ -3866,6 +3947,23 @@ void test("generic Z5 preserves host and story-seeded randomness and recreates a
   const exited = runGeneric(bytes, { kind: "execute", checkpoint: character, input: { kind: "character", value: "b" } }).checkpoint;
   assert.match(exited.observation.text, /menu-choice=beta/u);
   assert.equal(genericView(exited).pending.kind, "line");
+});
+
+void test("generic Z5 reports upper-window cursor row separators", () => {
+  const require = createRequire(import.meta.url);
+  const { makeStory } = require("../../experiments/vm-checkpoint/test-support/state-support.cjs") as {
+    makeStory: (name: string) => Buffer;
+  };
+  const bytes = makeStory("resize-grow");
+  const opening = runGeneric(bytes, { kind: "bootstrap" });
+  const moved = runGeneric(bytes, { kind: "execute", checkpoint: opening.checkpoint,
+    input: { kind: "character", value: "x" } });
+  const payload = z.object({ payload: z.object({ publishedOutput: z.object({ gridOutput: z.string() }) }) });
+  const status = moved.checkpoint.observation.status;
+  assert.ok(status.startsWith("\n"));
+  assert.equal((status.match(/\n/gu) ?? []).length, 3);
+  assert.equal(opening.checkpoint.observation.status + status, payload.parse(moved.checkpoint.vm).payload.publishedOutput.gridOutput);
+  assert.deepEqual(runGeneric(bytes, { kind: "verify", checkpoint: moved.checkpoint }).checkpoint, moved.checkpoint);
 });
 
 void test("generic Z5 emits fresh status text and bounds shim history across continuations", () => {

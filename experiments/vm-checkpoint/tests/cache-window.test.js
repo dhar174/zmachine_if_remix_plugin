@@ -187,37 +187,26 @@ for (const kind of ['resize-reopen']) {
     });
 }
 
-test('selected-upper input: existing transcript consistency gate refuses capture (not qualified recovery)', t => {
-    const dir = scratch(t), story = makeStory('selected-upper');
-    assert.equal(digest(story), PINS['selected-upper']);
-    write(path.join(dir, 'story.z5'), story);
-    const adapter = createIfvmsAdapter(Buffer.from(story)); adapter.start();
-    const before = machineFingerprint(adapter), metadata = observe(adapter);
-    const { state } = adapter.__g1bInternals();
-    assert.equal(metadata.io.currentwin, 1);
-    assert.equal(metadata.windows.upper.text, 'U\n'); assert.equal(state.gridOutput, 'U');
-    assert.throws(() => captureCheckpoint(adapter, { storySha256: digest(story), storySize: story.length }),
-        error => error.code === 'E_STRUCTURE' && /grid transcript/.test(error.message));
-    assert.deepEqual(machineFingerprint(adapter), before); assert.deepEqual(observe(adapter), metadata);
+test('selected-upper input preserves its grid transcript and recovers exactly', t => {
+    const c = prepare(t, 'selected-upper', []);
+    const suffix = [key('x')];
+    const result = restored(c, suffix);
+    c.unchanged();
+    assert.equal(c.metadata.io.currentwin, 1);
+    assert.equal(c.metadata.windows.upper.text, 'U\n');
+    assert.equal(c.envelope.payload.publishedOutput.gridOutput, 'U\n');
+    exactRecovery(c, result, reference(c, suffix));
 });
-
-test('existing-upper growth: missing shim stream API faults before a capturable boundary', t => {
-    const dir = scratch(t), story = makeStory('resize-grow');
-    assert.equal(digest(story), PINS['resize-grow']);
-    const file = write(path.join(dir, 'story.z5'), story);
-    const result = run(CHILD, [], JSON.stringify({ story: file, inputs: [key('x')] }));
-    // The pinned VM still logs this handled fault. Issue #49's diagnostic
-    // scaffold preserves it as bounded JSON data, rather than protocol noise.
-    assert.equal(result.status, 0, 'diagnostic scaffold records the handled VM fault');
-    const record = JSON.parse(result.stdout.trim().split('\n').at(-1));
-    assert.equal(record.vmDiagnostics.length, 1);
-    assert.match(record.vmDiagnostics[0], /^TypeError: Glk\.glk_window_get_stream is not a function\n/);
-    assert.match(record.vmDiagnostics[0], /at newClass\.split_window/);
-    assert.equal(record.steps[0].status, 'error');
-    assert.equal(record.captureError.code, 'E_NOT_AT_BOUNDARY'); assert.equal(record.envelope, null);
-    assert.match(record.fingerprint.errors.join('\n'), /glk_window_get_stream/);
+test('existing-upper growth preserves its stream and recovers exactly', t => {
+    const c = prepare(t, 'resize-grow', [key('x')]);
+    const suffix = [key('y')];
+    const result = restored(c, suffix);
+    c.unchanged();
+    assert.equal(c.metadata.windows.upper.type, 4);
+    assert.equal(c.metadata.windows.upper.parentIsMain, true);
+    assert.equal(c.metadata.io.height, 4);
+    exactRecovery(c, result, reference(c, suffix));
 });
-
 test('guard scaffolding: invalid selector/role relations reject; malformed fields remain E_STRUCTURE', t => {
     const c = prepare(t, 'immutable', []);
     const expected = { storySha256: digest(c.story), storySize: c.story.length,

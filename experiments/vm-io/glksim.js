@@ -100,6 +100,13 @@ function createGlk(state) {
 
         glk_window_get_parent(win) { return win.parent; },
 
+        glk_window_get_stream(win) {
+            if (!windows.includes(win) || (win.type !== 3 && win.type !== 4)) {
+                return unexpected('glk_window_get_stream');
+            }
+            return win;
+        },
+
         glk_window_get_size(win, widthBox, heightBox) {
             if (widthBox) widthBox.set_value(DEFAULT_WIDTH);
             if (heightBox) heightBox.set_value(DEFAULT_HEIGHT);
@@ -118,7 +125,9 @@ function createGlk(state) {
                 win.cursorY = y;
                 // Newline-separated rows keep grid capture readable.
                 if (win.type === 4 && win.text.length && !win.text.endsWith('\n')) {
+                    state.observeWindowText?.(win, '\n');
                     win.text += '\n';
+                    state.gridOutput = win.text;
                 }
             }
         },
@@ -128,11 +137,7 @@ function createGlk(state) {
         // ---- output -----------------------------------------------------
 
         glk_put_jstring(str /*, system */) {
-            if (currentWindow) {
-                currentWindow.text += str;
-                if (currentWindow.type === 4) state.gridOutput = currentWindow.text;
-                else state.output = currentWindow.text;
-            }
+            if (currentWindow) Glk.glk_put_jstring_stream(currentWindow, str);
         },
 
         glk_set_style(style) { /* styles not part of transcript evidence */ },
@@ -214,7 +219,7 @@ function createGlk(state) {
                 // char request
                 let code;
                 if (input.kind === 'char') {
-                    code = input.key.codePointAt(0);
+                    code = input.key === '\n' || input.key === '\r' ? 0xfffffffa : input.key.codePointAt(0);
                     log.boundary = 'match';
                     log.answeredWith = 'char:' + input.key;
                 } else if (input.kind === 'line') {
@@ -248,7 +253,15 @@ function createGlk(state) {
         glk_stream_open_file() { return unexpected('glk_stream_open_file'); },
         glk_stream_open_file_uni() { return unexpected('glk_stream_open_file_uni'); },
         glk_stream_close() { return unexpected('glk_stream_close'); },
-        glk_put_jstring_stream(str, text) { return unexpected('glk_put_jstring_stream', String(text).slice(0, 80)); },
+        glk_put_jstring_stream(win, text) {
+            if (!windows.includes(win) || (win.type !== 3 && win.type !== 4)) {
+                return unexpected('glk_put_jstring_stream');
+            }
+            state.observeWindowText?.(win, text);
+            win.text += text;
+            if (win.type === 4) state.gridOutput = win.text;
+            else state.output = win.text;
+        },
         glk_put_char_stream_uni(str, code) { return unexpected('glk_put_char_stream_uni', code); },
         glk_get_line_stream_uni() { return unexpected('glk_get_line_stream_uni'); },
         glk_get_char_stream_uni() { return unexpected('glk_get_char_stream_uni'); },

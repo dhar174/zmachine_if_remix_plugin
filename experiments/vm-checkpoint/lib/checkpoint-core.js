@@ -120,7 +120,7 @@ function captureCheckpoint(adapter, context) {
         identity: {
             storySha256: storyIdentity.storySha256,
             storySize: storyIdentity.storySize,
-            ...(context.legacyWireIdentity ? wireIdentity() : implementationIdentity()),
+            ...(context.legacyWireIdentity ? wireIdentity(context.genericWireIdentity) : implementationIdentity()),
             schema: SCHEMA_VERSION,
         },
         boundary: kind === 'line'
@@ -150,6 +150,8 @@ function captureCheckpoint(adapter, context) {
         storySize: context.storySize,
         runtimeRevision: REVISION,
         legacyWireIdentity: context.legacyWireIdentity,
+        genericWireIdentity: context.genericWireIdentity,
+        allowSafeOverlappingParseTable: context.allowSafeOverlappingParseTable,
     });
     return envelope;
 }
@@ -187,6 +189,8 @@ function restoreCheckpoint(envelope, storyBytes, expected = {}, createAdapter = 
         runtimeRevision: REVISION,
         storyBytes: trustedStory,
         legacyWireIdentity: expected.legacyWireIdentity,
+        genericWireIdentity: expected.genericWireIdentity,
+        allowSafeOverlappingParseTable: expected.allowSafeOverlappingParseTable,
     });
 
     // The vendored ZVM mutates the story buffer in place: ZVM.prepare wraps

@@ -282,6 +282,29 @@ test('a parseaddr inside the text-buffer continuation write span rejects with E_
     assert.strictEqual(validateEnvelope(boundaryCase, EXPECTED_STORY), true, 'parseaddr = bufaddr (the capacity byte itself) is the modeled-safe overlap boundary');
 });
 
+test('generic overlapping input buffers require room for the largest parse table', () => {
+    const env = capturedLineEnvelope();
+    const { staticBase } = layout(env);
+    const { wireIdentity } = require('../lib/checkpoint-contract.js');
+    assert.strictEqual(wireIdentity(true).adapterBuildSha256, '2d374c9408da6730b0170e06e51ec9224e14b91d613f76d84e096657f8139eaf');
+    assert.strictEqual(wireIdentity(false).adapterBuildSha256, '2fd2b4f6ffcd00759e8d73c76c09633f833595f47b3bb2d651e817494d36b736');
+    const generic = { ...EXPECTED_STORY, legacyWireIdentity: true, genericWireIdentity: true,
+        allowSafeOverlappingParseTable: true };
+    const atEnd = mutatePayload(env, (p) => {
+        p.readData.bufaddr = staticBase - 1024;
+        p.readData.parseaddr = staticBase - 1022;
+    });
+    Object.assign(atEnd.identity, wireIdentity(true));
+    withUmemByte(atEnd, atEnd.payload.readData.bufaddr, atEnd.payload.readData.buffer.length);
+    assert.strictEqual(validateEnvelope(atEnd, generic), true, 'full table ending at static memory must fit');
+    expectCode(() => validateEnvelope(atEnd, { ...generic, allowSafeOverlappingParseTable: false }), 'E_BOUNDARY');
+    const tooLong = mutatePayload(atEnd, (p) => { p.readData.parseaddr += 1; });
+    expectCode(() => validateEnvelope(tooLong, generic), 'E_BOUNDARY');
+    const pinned = mutatePayload(atEnd, () => {});
+    Object.assign(pinned.identity, wireIdentity(false));
+    pinned.integrity.envelopeSha256 = sha256Hex(canonicalEnvelopeString(pinned));
+    expectCode(() => validateEnvelope(pinned, { ...EXPECTED_STORY, legacyWireIdentity: true }), 'E_BOUNDARY');
+});
 test('a quetzal whose validated memory image is not the applied image rejects with E_STRUCTURE (review F1/F7)', () => {
     const env = capturedLineEnvelope();
     const { staticBase } = layout(env);

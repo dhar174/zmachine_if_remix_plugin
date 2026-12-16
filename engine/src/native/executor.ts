@@ -9,7 +9,7 @@ import { ResolverSnapshot } from "../policy/resolver-contracts.ts";
 import type { Result } from "../ports.ts";
 import { TurnImage, failure, limits, ok } from "../turn/contracts.ts";
 import type { Access, TurnExecutor } from "../turn/contracts.ts";
-import { heidiStory, isNativeStory, nativeIdentity, nativePayload, nativeStory, priorFixtureAdapter, priorInspectionAdapter, priorRelocationAdapter, priorSupervisorAdapter, priorPrivateBetaAdapter, priorWorkerTransportAdapter, startupRecord, validateCheckpoint } from "./checkpoint.ts";
+import { heidiStory, isNativeStory, nativeIdentity, nativePayload, nativeStory, priorBorgBrainAdapter, priorGlkAdapter, priorOverlapAdapter, priorFixtureAdapter, priorInspectionAdapter, priorRelocationAdapter, priorSupervisorAdapter, priorPrivateBetaAdapter, priorWorkerTransportAdapter, startupRecord, validateCheckpoint } from "./checkpoint.ts";
 import type { NativeInput } from "./checkpoint.ts";
 import type { DockerWorkerSupervisor } from "./supervisor-docker.ts";
 import type { NativeRelocation } from "./relocation-contract.ts";
@@ -67,6 +67,7 @@ function worker(request: Request, signal: AbortSignal, claimDigest: string, stor
       E_OUTPUT: "The story output or checkpoint exceeds the beta limits.",
       E_WINDOW_TOPOLOGY: "This story changed to an unsupported window layout.",
       E_RECAPTURE: "The story reached a state the beta cannot safely resume.",
+      E_BOUNDARY: "The beta cannot safely checkpoint the next input prompt.",
       E_VM_BEHAVIOR: "The story requested behavior this beta cannot safely continue.",
       E_GAME_FILE: "This story requested a game-managed save or restore. Use the adventure page and the plugin’s Save action.",
       E_UNDO: "This story requested VM undo. Load an earlier save from the adventure page.",
@@ -174,10 +175,17 @@ const inputOf = (operation: Parameters<TurnExecutor["project"]>[1]["operations"]
     operation?.kind === "native.character" ? { kind: "character", value: operation.value } : null;
 
 function checkpointIdentity({ story_sha256, adapter_build, checkpoint_format }: TurnImage["checkpoint"]) {
-  if (checkpoint_format === genericIdentity(story_sha256).checkpoint_format) return genericIdentity(story_sha256);
+  const generic = genericIdentity(story_sha256);
+  if (checkpoint_format === generic.checkpoint_format) {
+    // Exact compiled adapter used by the owner beta before window streams.
+    return adapter_build === priorBorgBrainAdapter || adapter_build === priorGlkAdapter || adapter_build === priorOverlapAdapter
+      ? { ...generic, adapter_build } : generic;
+  }
   const current = nativeIdentity(story_sha256);
   const compatible = adapter_build === priorRelocationAdapter || adapter_build === priorInspectionAdapter ||
-    adapter_build === priorWorkerTransportAdapter || adapter_build === priorSupervisorAdapter || adapter_build === priorPrivateBetaAdapter ||
+    adapter_build === priorWorkerTransportAdapter || adapter_build === priorSupervisorAdapter ||
+    adapter_build === priorPrivateBetaAdapter || adapter_build === priorBorgBrainAdapter ||
+    adapter_build === priorGlkAdapter || adapter_build === priorOverlapAdapter ||
     story_sha256 === nativeStory && adapter_build === priorFixtureAdapter;
   return compatible ? { ...current, adapter_build } : current;
 }
