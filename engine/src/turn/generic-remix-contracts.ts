@@ -94,6 +94,7 @@ export const GenericRemixState = z.strictObject({
   rooms: z.record(NativeRoomId, ScenePresentationEntry)
     .refine((rooms) => Object.keys(rooms).length <= 128, { message: "Exceeded edited room presentation limit." }),
   checkpoint_presentation: ScenePresentationEntry.optional(),
+  checkpoint_suspended: z.literal(true).optional(),
   dynamic_rooms: z.array(z.int().min(1).max(65535)).max(128),
   entities: z.array(GenericRemixEntity).max(256),
   facts: z.array(GenericRemixFact).max(512),
@@ -206,6 +207,7 @@ export const GenericRemixContext = z.strictObject({
   location_scope: z.enum(["native_room", "overlay_room", "checkpoint"]),
   anchor_id: GenericAnchorId,
   persists_on_revisit: z.boolean(),
+  limitation: z.string().min(1).max(512).optional(),
   scene_presentation: z.strictObject({
     owner: z.literal("remix"),
     name: nameText.optional(),

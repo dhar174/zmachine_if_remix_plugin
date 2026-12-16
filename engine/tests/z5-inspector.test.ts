@@ -244,37 +244,43 @@ void test("Z5 inspector fails closed without throwing or hanging on malformed an
   assert.equal(badQ.room.status, "unverified");
 });
 
-void test("generic remix rejects notes-only overlay presentation edits and prunes checkpoint descendants transitively", () => {
+void test("generic remix rejects notes-only overlay presentation edits and preserves checkpoint/dynamic edits safely across native turns", () => {
+  const roomId = `native:${"a".repeat(64)}:room:1`;
   const before: GenericRemixState = {
     version: "1.0.0",
-    rooms: {},
+    rooms: { [roomId]: { name: "Original Room", updated_at_revision: 1 } },
+    checkpoint_presentation: { name: "Ephemeral Hall", description: "Anchored at unverified checkpoint.", updated_at_revision: 2 },
     dynamic_rooms: [],
     entities: [
       { id: "remix:loc-ephemeral", kind: "location", label: "Misty Alcove", description: "Anchored at unverified checkpoint.", anchor_id: "checkpoint", exit_label: "Misty Alcove" },
-      { id: "remix:loc-nested", kind: "location", label: "Upper Loft", description: "Inside Misty Alcove.", anchor_id: "remix:loc-ephemeral", exit_label: "Upper Loft" },
-      { id: "remix:item-trinket", kind: "item", label: "Paper Charm", description: "Left inside loft.", location_id: "remix:loc-nested" },
       { id: "remix:item-carried", kind: "item", label: "Pocket Lantern", location_id: "remix:player" },
     ],
     facts: [
-      { id: "fact:loft", subject_id: "remix:loc-nested", field: "clue:dust", value: "Fresh footprints", visibility: "player" },
       { id: "fact:lantern", subject_id: "remix:item-carried", field: "clue:glow", value: "Warm amber", visibility: "player" },
     ],
   };
 
   assert.equal(applyScenePresentation(before, { kind: "presentation.scene", notes: "should be rejected on overlay room" }, "remix:loc-ephemeral", 2), undefined);
 
-  const after = advanceGenericRemixOnNativePlay(before, undefined, undefined);
-  assert.ok(after);
-  assert.deepEqual(after.entities.map((e) => e.id), ["remix:item-carried"]);
-  assert.deepEqual(after.facts.map((f) => f.id), ["fact:lantern"]);
-  assert.equal(genericRemixNativeAdvanceConsistent(before, after), true);
+  // In-place `look` on an unverified checkpoint with unchanged headline keeps the checkpoint edit active.
+  const afterLook = advanceGenericRemixOnNativePlay(before, undefined, undefined, { kind: "native.line", text: "look" });
+  assert.ok(afterLook);
+  assert.equal(afterLook.checkpoint_presentation?.name, "Ephemeral Hall");
+  assert.equal(afterLook.checkpoint_suspended, undefined);
+  assert.equal(genericRemixNativeAdvanceConsistent(before, afterLook), true);
 
-  const withoutCarried: GenericRemixState = {
-    ...before,
-    entities: before.entities.filter((e) => e.id !== "remix:item-carried"),
-    facts: before.facts.filter((f) => f.id !== "fact:lantern"),
-  };
-  const cleared = advanceGenericRemixOnNativePlay(withoutCarried, undefined, undefined);
-  assert.equal(cleared, undefined);
-  assert.equal(genericRemixNativeAdvanceConsistent(withoutCarried, cleared), true);
+  // Movement command suspends (never deletes!) checkpoint artifacts, and dynamic reuse preserves earlier room edits.
+  const afterMove = advanceGenericRemixOnNativePlay(
+    before,
+    { compiler: "inform6", object_count: 10, vocabulary_count: 20, room: { status: "verified", id: roomId, object_number: 1, short_name: "Hall", player_object: 2, status_headline: "Hall" }, visible_objects: [], inventory: [] },
+    { compiler: "inform6", object_count: 10, vocabulary_count: 20, room: { status: "verified", id: roomId, object_number: 1, short_name: "Hall", player_object: 2, status_headline: "Crypt" }, visible_objects: [], inventory: [] },
+    { kind: "native.line", text: "north" },
+  );
+  assert.ok(afterMove);
+  assert.equal(afterMove.checkpoint_presentation?.name, "Ephemeral Hall");
+  assert.equal(afterMove.checkpoint_suspended, true);
+  assert.deepEqual(afterMove.dynamic_rooms, [1]);
+  assert.equal(afterMove.rooms[roomId]?.name, "Original Room");
+  assert.deepEqual(afterMove.entities.map((e) => e.id), ["remix:loc-ephemeral", "remix:item-carried"]);
+  assert.equal(genericRemixNativeAdvanceConsistent(before, afterMove), true);
 });

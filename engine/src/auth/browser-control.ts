@@ -125,7 +125,7 @@ export function browserControl(authority: Pick<Authority, "display" | "confirm" 
                   ? `Generic Z5 Edit mode is active for verified native room ${escaped(context.native_inspection?.room.status === "verified" ? context.native_inspection.room.short_name : context.generic_remix.anchor_id)} (edits persist on revisit). Ask your AI client to propose scene text, items, NPCs, facts, or added rooms, then approve the exact change in your browser.`
                   : context?.generic_remix?.location_scope === "overlay_room"
                     ? `Generic Z5 Edit mode is active inside overlay room ${escaped(context.generic_remix.active_overlay_room?.label ?? context.generic_remix.anchor_id)}.`
-                    : "Generic Z5 Edit mode is active at this checkpoint (unverified room: scene edits apply at this checkpoint and clear on the next native turn unless anchored in a verified room)."
+                    : "Generic Z5 Edit mode is active at this checkpoint (unverified or reused room: scene edits stay active here and across in-place commands like look, and suspend—preserved in branch state—if you move)."
               : edit_support === "unsupported" ? "Draft saved. Native editing is unsupported for this story and build."
                 : "Native edit support has not yet been verified.";
           const openingSection = context?.opening_presentation
@@ -143,8 +143,10 @@ export function browserControl(authority: Pick<Authority, "display" | "confirm" 
                 : "Current checkpoint only (not persisted across revisits)"
             : "";
           const remixSection = remix && (remix.scene_presentation || remix.active_overlay_room ||
-              remix.room_entities.length > 0 || remix.remix_inventory.length > 0 || remix.room_facts.length > 0)
+              remix.room_entities.length > 0 || remix.remix_inventory.length > 0 || remix.room_facts.length > 0 || remix.limitation)
             ? `<section><h2>Remix scene</h2><p><strong>Scope:</strong> ${scopeBadge}</p>${
+              remix.limitation ? `<p><strong>Note:</strong> ${escaped(remix.limitation)}</p>` : ""
+            }${
               remix.active_overlay_room
                 ? `<p><em>Native VM paused (${escaped(remix.active_overlay_room.native_anchor_id)}). Use your AI client to return when ready.</em></p>`
                 : ""
@@ -187,7 +189,7 @@ export function browserControl(authority: Pick<Authority, "display" | "confirm" 
               <dl><dt>Session</dt><dd>${escaped(current.session_id)}</dd><dt>Branch</dt><dd>${escaped(current.branch_id)}</dd></dl>` : "") +
             (context?.restored_from ? `<p>Continued from saved revision ${context.restored_from.expected_revision}.</p>` : "") +
             openingSection + remixSection +
-            (context?.native_latest ? `<details><summary>Latest story output</summary><pre>${escaped(context.native_latest.join("\n"))}</pre></details>` : "") +
+            (context?.native_latest ? `<details><summary>${remix?.scene_presentation || context?.opening_presentation ? "Original Z-machine output (unmodified native interpreter)" : "Latest story output"}</summary><pre>${escaped(context.native_latest.join("\n"))}</pre></details>` : "") +
             inspectionSection +
             (restore ? `<h2>Saves for this version</h2><ul>${restore}</ul>` : "") +
             `<form method="post" action="/private-delete">${csrfField}${fields}

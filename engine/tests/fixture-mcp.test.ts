@@ -32,6 +32,7 @@ import { previewPolicy } from "../src/policy/policy-resolver.ts";
 import { TurnImage, failure } from "../src/turn/contracts.ts";
 import type { Access, FaultPoint, TurnExecutor } from "../src/turn/contracts.ts";
 import { TurnService } from "../src/turn/service.ts";
+import { defaultNativeInspectionProvider, type NativeInspectionProvider } from "../src/turn/z5-inspector.ts";
 import { branchKey } from "../src/turn/sqlite-turns.ts";
 import { atPedestal, bridgeContext } from "../src/turn/extension-bridge.ts";
 import { persistedTransitionValid } from "../src/world/history.ts";
@@ -67,10 +68,11 @@ const protection = (id: string, field: string) => ({
 
 async function harness(directory: string, browserEnabled = true, fault?: (point: FaultPoint) => void,
   profile: "synthetic" | "synthetic-rules" | "native-z5" = "synthetic", clock = Date.now, transfers = false,
-  heidiTrial = true, trace?: ReturnType<typeof createDemoTrace>, privateZ5Beta = false, inline = false) {
+  heidiTrial = true, trace?: ReturnType<typeof createDemoTrace>, privateZ5Beta = false, inline = false,
+  inspector?: NativeInspectionProvider) {
   const executor = profile === "native-z5" ? createNativeFixtureExecutor() : createFixtureExecutor();
   const service = new TurnService(join(directory, "fixture.sqlite"), executor, clock, fault, profile,
-    transfers ? { key: Buffer.alloc(32, 42), heidiTrial, privateZ5Beta } : undefined);
+    transfers ? { key: Buffer.alloc(32, 42), heidiTrial, privateZ5Beta } : undefined, undefined, inspector);
   const auth = {
     authenticate: (req: IncomingMessage) => {
       const token = req.headers.authorization;
@@ -4229,8 +4231,9 @@ void test("generic Z5 Edit Anywhere customizes mid-game rooms across revisits, a
     if (orig0.native_inspection?.room.status === "verified") {
       assert.equal(orig0.native_inspection.room.short_name, "Stone Courtyard");
     }
-    await fixture.call("play_adventure_turn", { version, target: { ...orig0.head, request_id: "request:orig-north" },
-      action: { kind: "play", input: { kind: "line", text: "north" } } });
+    const origNorth = receipt.parse(await fixture.call("play_adventure_turn", { version, target: { ...orig0.head, request_id: "request:orig-north" },
+      action: { kind: "play", input: { kind: "line", text: "north" } } }));
+    assert.equal(origNorth.receipt.generic_remix, undefined);
     const origAtStudy = await read(original);
     assert.equal(origAtStudy.native_inspection?.room.status, "verified");
     if (origAtStudy.native_inspection?.room.status === "verified") {
@@ -4296,8 +4299,16 @@ void test("generic Z5 Edit Anywhere customizes mid-game rooms across revisits, a
     const studyHtml = await (await fixture.get("/private-session?session_id=" + encodeURIComponent(modified.session_id) + "&branch_id=" + encodeURIComponent(modified.branch_id))).text();
     assert.ok(studyHtml.includes("Edit this scene") && studyHtml.includes("Clockwork &lt;script&gt;Study&lt;/script&gt;") && studyHtml.includes("Secret Attic"));
 
+    // Native `look` on Play Modified returns BOTH unaltered native_output and the active remix scene_presentation!
+    const lookPlay = receipt.parse(await fixture.call("play_adventure_turn", { version, target: { ...studyPlay.head, request_id: "request:look-modified" },
+      action: { kind: "play", input: { kind: "line", text: "look" } } }));
+    assert.equal(lookPlay.receipt.generic_remix?.scene_presentation?.name, "Clockwork <script>Study</script>");
+    assert.equal(lookPlay.receipt.generic_remix?.scene_presentation?.description, "Brass gears tick inside the oak bookshelves.");
+    assert.equal(lookPlay.receipt.generic_remix?.room_facts.length, 1);
+    assert.ok(lookPlay.receipt.native_output.join("\n").includes("Timber Study"));
+
     // Enter Secret Attic via play_adventure_turn (native VM pauses!)
-    await fixture.call("play_adventure_turn", { version, target: { ...studyPlay.head, request_id: "request:enter-attic" },
+    await fixture.call("play_adventure_turn", { version, target: { ...(await read(modified)).head, request_id: "request:enter-attic" },
       action: { kind: "remix.navigate", transition: "enter", target_id: atticId } });
     const inAttic = await read(modified);
     assert.equal(inAttic.generic_remix?.location_scope, "overlay_room");
@@ -4341,8 +4352,9 @@ void test("generic Z5 Edit Anywhere customizes mid-game rooms across revisits, a
     assert.deepEqual(atCourtyard.generic_remix?.remix_inventory.map((i) => i.id), [compassId]);
 
     // 4. Revisit Timber Study: ALL Timber Study edits (presentation, NPC, facts, Secret Attic door) reappear automatically!
-    await fixture.call("play_adventure_turn", { version, target: { ...atCourtyard.head, request_id: "request:mod-north-back" },
-      action: { kind: "play", input: { kind: "line", text: "north" } } });
+    const revisitTurn = receipt.parse(await fixture.call("play_adventure_turn", { version, target: { ...atCourtyard.head, request_id: "request:mod-north-back" },
+      action: { kind: "play", input: { kind: "line", text: "north" } } }));
+    assert.equal(revisitTurn.receipt.generic_remix?.scene_presentation?.name, "Clockwork <script>Study</script>");
     const revisitedStudy = await read(modified);
     assert.equal(revisitedStudy.generic_remix?.scene_presentation?.name, "Clockwork <script>Study</script>");
     assert.ok(revisitedStudy.generic_remix?.room_entities.some((e) => e.id === archivistId));
@@ -4376,6 +4388,103 @@ void test("generic Z5 Edit Anywhere customizes mid-game rooms across revisits, a
       action: { kind: "play", input: { kind: "line", text: "south" } },
     })).status, "COMMITTED");
     assert.deepEqual(await read(original), origAtStudy);
+  } finally {
+    await fixture.close();
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+void test("generic Z5 Edit Anywhere preserves unverified or reused-room scene edits across look, save/restore, and uncertain movement", async () => {
+  const twoRoom = readFileSync(new URL("../../tests/fixtures/zmachine/two-room/two-room.z5", import.meta.url));
+  const unverifiedInspector: NativeInspectionProvider = {
+    inspect(story, checkpoint) {
+      const base = defaultNativeInspectionProvider.inspect(story, checkpoint);
+      if (!base) return undefined;
+      return {
+        ...base,
+        room: { status: "unverified", reason: "Simulated dynamically reused room #78." },
+        visible_objects: [],
+        inventory: [],
+      };
+    },
+    vocabulary: (story, sha) => defaultNativeInspectionProvider.vocabulary(story, sha),
+  };
+  const directory = mkdtempSync(join(tmpdir(), "zirp-generic-unverified-"));
+  const openService = () => harness(directory, true, undefined, "native-z5", Date.now, true, false, undefined, true, false, unverifiedInspector);
+  let fixture = await openService();
+  const read = async (ref: { session_id: string; branch_id: string }) =>
+    context.parse(await fixture.call("get_turn_context", { version, ...ref })).context;
+
+  try {
+    const uploaded = take(await fixture.service.uploadBeta(owner, randomUUID(), "original", twoRoom));
+    const modified = uploaded.modified;
+    assert.equal((await fixture.post("/beta-version", { ...uploaded.original, version: "edit" })).status, 303);
+    const editCtx = await read(modified);
+    assert.equal(editCtx.native_inspection?.room.status, "unverified");
+    assert.ok(editCtx.operations.includes("presentation.scene"));
+
+    const editReq = {
+      version,
+      target: { ...editCtx.head, request_id: "request:unverified-scene" },
+      action: { kind: "presentation.scene", name: "Whispering Atrium", description: "Faint brass gears hum behind mist." },
+    };
+    const rawStage = await fixture.call("prepare_turn", editReq);
+    const stageParsed = prepared.safeParse(rawStage);
+    assert.ok(stageParsed.success, JSON.stringify(rawStage));
+    const stage = stageParsed.data;
+    assert.equal((await fixture.post("/approve", { candidate: stage.candidate_id, digest: stage.diff_digest })).status, 200);
+    assert.equal(receipt.parse(await fixture.call("commit_turn", { ...editReq, candidate_id: stage.candidate_id, diff_digest: stage.diff_digest })).receipt.status, "COMMITTED");
+
+    assert.equal((await fixture.post("/beta-version", { ...modified, version: "modified" })).status, 303);
+    const lookRes = receipt.parse(await fixture.call("play_adventure_turn", {
+      version,
+      target: { ...(await read(modified)).head, request_id: "request:unverified-look-1" },
+      action: { kind: "play", input: { kind: "line", text: "look" } },
+    }));
+    assert.equal(lookRes.receipt.generic_remix?.scene_presentation?.name, "Whispering Atrium");
+    assert.equal(lookRes.receipt.generic_remix?.scene_presentation?.description, "Faint brass gears hum behind mist.");
+    assert.equal(lookRes.receipt.generic_remix?.persists_on_revisit, false);
+    assert.ok(lookRes.receipt.generic_remix?.limitation);
+    assert.ok(lookRes.receipt.native_output.join("\n").includes("Stone Courtyard"));
+
+    const saved = z.object({ status: z.literal("SAVED"), save_id: z.string() })
+      .parse(await fixture.call("save_session", { version, target: { ...(await read(modified)).head, request_id: "request:save-unverified" } })).save_id;
+
+    // Move north (uncertain room boundary): approved edit is preserved in state, NOT deleted, NOT displayed on the new room, and limitation is explicit.
+    const moveRes = receipt.parse(await fixture.call("play_adventure_turn", {
+      version,
+      target: { ...(await read(modified)).head, request_id: "request:unverified-north" },
+      action: { kind: "play", input: { kind: "line", text: "north" } },
+    }));
+    assert.equal(moveRes.receipt.generic_remix?.scene_presentation, undefined);
+    assert.ok(moveRes.receipt.generic_remix?.limitation?.includes("suspended"));
+
+    // Inspect persisted DB image and browser page directly to verify checkpoint_presentation is preserved alongside checkpoint_suspended: true.
+    const movedHead = (await read(modified)).head;
+    const htmlMoved = await (await fixture.get("/private-session?session_id=" + encodeURIComponent(modified.session_id) + "&branch_id=" + encodeURIComponent(modified.branch_id))).text();
+    assert.ok(htmlMoved.includes("suspended"));
+    const dbCheck = new DatabaseSync(join(directory, "fixture.sqlite"), { readOnly: true });
+    try {
+      const row = dbCheck.prepare("SELECT c.body FROM heads h JOIN checkpoints c ON h.checkpoint = c.id WHERE h.branch = ?").get(branchKey({ owner_id: owner, ...movedHead })) as { body: string };
+      const persisted = TurnImage.parse(JSON.parse(row.body));
+      assert.equal(persisted.generic_remix?.checkpoint_presentation?.name, "Whispering Atrium");
+      assert.equal(persisted.generic_remix?.checkpoint_suspended, true);
+    } finally {
+      dbCheck.close();
+    }
+
+    // Restart coordinator, restore save, and verify `look` still displays the preserved scene!
+    await fixture.close();
+    fixture = await openService();
+    const afterRestart = await read(modified);
+    assert.equal((await fixture.post("/beta-load", { ...afterRestart.head, save_id: saved, request_id: "request:restore-unverified" })).status, 303);
+    const restoredLook = receipt.parse(await fixture.call("play_adventure_turn", {
+      version,
+      target: { ...(await read(modified)).head, request_id: "request:unverified-look-after-restore" },
+      action: { kind: "play", input: { kind: "line", text: "look" } },
+    }));
+    assert.equal(restoredLook.receipt.generic_remix?.scene_presentation?.name, "Whispering Atrium");
+    assert.equal(restoredLook.receipt.generic_remix?.scene_presentation?.description, "Faint brass gears hum behind mist.");
   } finally {
     await fixture.close();
     rmSync(directory, { recursive: true, force: true });

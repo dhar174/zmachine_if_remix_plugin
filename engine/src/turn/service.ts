@@ -1168,7 +1168,8 @@ export class TurnService {
       ...(record.bridge ? { bridge: record.bridge } : {}),
       ...(record.capability_ids.includes(openingPresentationCapability) && validTransition.image.opening_presentation?.active
         ? { opening_presentation: openingPresentationContext(validTransition.image.opening_presentation) } : {}),
-      ...(record.generic_remix ? (() => {
+      ...(record.generic_remix || isGenericNative(validTransition.image.checkpoint) &&
+          this.store.betaAdventure(record.receipt)?.modified === validTransition.image.checkpoint.branch_id ? (() => {
         const genericCtx = projectGenericRemixContext(validTransition.image,
           this.inspectGeneric(record.receipt, validTransition.image), editor);
         return genericCtx ? { generic_remix: genericCtx } : {};
@@ -1533,7 +1534,7 @@ export class TurnService {
         const afterInsp = this.inspector.inspect(work.storyBytes, nativePayload.parse(executed.value.native).checkpoint, {
           dynamicRooms: image.generic_remix?.dynamic_rooms, storySha256: image.checkpoint.story_sha256,
         });
-        const advanced = advanceGenericRemixOnNativePlay(image.generic_remix, beforeInsp, afterInsp);
+        const advanced = advanceGenericRemixOnNativePlay(image.generic_remix, beforeInsp, afterInsp, operation);
         if (advanced) executed.value.generic_remix = advanced;
       }
       const next = buildImage(image, executed.value, plan, this.executor, budget, stage.proposal, work.genericRemixAnchor);

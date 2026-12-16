@@ -446,10 +446,20 @@ export async function runCompiledRestore(stage, scratch, afterReady = () => {}, 
           action: { kind: "play", input: { kind: "line", text: betaEdit.returnCommand } },
         })).status, "COMMITTED");
         assert.equal((await read(modifiedRef)).generic_remix?.scene_presentation, undefined);
-        assert.equal((await call("play_adventure_turn", {
+        const revisitMove = await call("play_adventure_turn", {
           version, target: { ...(await read(modifiedRef)).head, request_id: "request:" + randomUUID() },
           action: { kind: "play", input: { kind: "line", text: betaEdit.moveCommand } },
-        })).status, "COMMITTED");
+        });
+        assert.equal(revisitMove.status, "COMMITTED");
+        assert.equal(revisitMove.receipt.generic_remix?.scene_presentation?.name, "Rehearsal Annex");
+        const lookModified = await call("play_adventure_turn", {
+          version, target: { ...(await read(modifiedRef)).head, request_id: "request:" + randomUUID() },
+          action: { kind: "play", input: { kind: "line", text: "look" } },
+        });
+        assert.equal(lookModified.status, "COMMITTED");
+        assert.equal(lookModified.receipt.generic_remix?.scene_presentation?.name, "Rehearsal Annex");
+        assert.equal(lookModified.receipt.generic_remix?.scene_presentation?.description, "Quiet stone alcove with fresh parchment.");
+        assert.ok(lookModified.receipt.native_output.length > 0);
         const revisited = await read(modifiedRef);
         assert.equal(revisited.generic_remix?.scene_presentation?.name, "Rehearsal Annex");
         assert.equal(revisited.generic_remix?.persists_on_revisit, true);
