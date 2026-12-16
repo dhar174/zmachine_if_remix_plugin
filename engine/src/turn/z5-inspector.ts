@@ -64,6 +64,30 @@ export const GenericNativeInspection = z.strictObject({
 });
 export type GenericNativeInspection = z.infer<typeof GenericNativeInspection>;
 
+// The original two-room fixture is the only story for which this room mapping has
+// been qualified against this exact generic interpreter and adapter build.
+const qualifiedTwoRoomIdentity = {
+  story_sha256: "2513f19a93da2e467a5d9060640b02303ee1b13a66755d3cee3a5a6d3420aa60",
+  runtime_build: "d225d898a0c93b7efc020549d16bda391561632c3cc5b06dc62119d498863454",
+  checkpoint_format: "format:ifvms-generic-v1",
+} as const;
+const qualifiedTwoRoomAdapters = new Set([
+  "f8ccf3c44e51676f70fa1df351821b973300bc03d19ac867a20653229bcea7f9", // TypeScript source
+  "b8a1d6fee84c22c094d05963ffa688c88ccee99edf22cdf45c196a2546c749cd", // emitted JavaScript
+]);
+
+export function qualifyGenericRoomInspection(inspection: GenericNativeInspection | undefined,
+  identity: { story_sha256: string; runtime_build: string; adapter_build: string; checkpoint_format: string }): GenericNativeInspection | undefined {
+  if (!inspection || inspection.room.status !== "verified") return inspection;
+  const qualified = qualifiedTwoRoomAdapters.has(identity.adapter_build) &&
+    Object.entries(qualifiedTwoRoomIdentity).every(([key, value]) => identity[key as keyof typeof qualifiedTwoRoomIdentity] === value);
+  if (qualified) return inspection;
+  return { ...inspection, room: { status: "unverified",
+    reason: "Room identity is not qualified for this exact story, runtime, and adapter build.",
+    ...(inspection.room.status_headline ? { status_headline: inspection.room.status_headline } : {}) },
+  visible_objects: [], inventory: [] };
+}
+
 export interface Z5StoryIndex {
   story_sha256: string;
   compiler: "inform6" | "generic_v5";

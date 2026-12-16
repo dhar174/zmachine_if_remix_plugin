@@ -2,12 +2,12 @@ import { createHash } from "node:crypto";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
-import { runGeneric } from "../src/native/generic.ts";
+import { genericIdentity, runGeneric } from "../src/native/generic.ts";
 import { decodeZString, detectDynamicRoomReuse, extractQuetzalUmem, extractStatusHeadline, indexZ5Story,
-  inspectZ5Checkpoint } from "../src/turn/z5-inspector.ts";
+  inspectZ5Checkpoint, qualifyGenericRoomInspection } from "../src/turn/z5-inspector.ts";
 import { advanceGenericRemixOnNativePlay, applyGenericRemixTransition, applyScenePresentation,
   genericRemixNativeAdvanceConsistent, historicalGenericRemixNativeAdvanceConsistent,
-  legacyGenericRemixNativeAdvanceConsistent } from "../src/turn/generic-remix.ts";
+  legacyGenericRemixNativeAdvanceConsistent, resolveCurrentAnchor } from "../src/turn/generic-remix.ts";
 import type { GenericRemixState } from "../src/turn/generic-remix-contracts.ts";
 
 const twoRoomPath = new URL("../../tests/fixtures/zmachine/two-room/two-room.z5", import.meta.url);
@@ -111,6 +111,14 @@ void test("Z5 inspector decodes two-room Inform 6 story, tracks revisits, and de
   assert.ok(start);
   assert.equal(start.room.status, "verified");
   assert.equal(start.room.short_name, "Stone Courtyard");
+  const identity = genericIdentity(index.story_sha256);
+  assert.equal(qualifyGenericRoomInspection(start, identity)?.room.status, "verified");
+  assert.equal(qualifyGenericRoomInspection(start, { ...identity,
+    adapter_build: "b8a1d6fee84c22c094d05963ffa688c88ccee99edf22cdf45c196a2546c749cd" })?.room.status, "verified");
+  assert.equal(qualifyGenericRoomInspection(start, { ...identity, story_sha256: "f".repeat(64) })?.room.status, "unverified");
+  assert.equal(qualifyGenericRoomInspection(start, { ...identity, runtime_build: "other" })?.room.status, "unverified");
+  assert.equal(qualifyGenericRoomInspection(start, { ...identity, adapter_build: "other" })?.room.status, "unverified");
+  assert.equal(qualifyGenericRoomInspection(start, { ...identity, checkpoint_format: "other" })?.room.status, "unverified");
   const startRoomId = start.room.id;
   const startRoomNum = start.room.object_number;
 
@@ -234,6 +242,7 @@ void test("Z5 inspector supports Inform 6.33 G00 + G03 layout and ZIL ROOMS cont
   assert.equal(i633Insp.room.status, "verified");
   assert.equal(i633Insp.room.object_number, 1);
   assert.equal(i633Insp.room.player_object, 2);
+  assert.equal(qualifyGenericRoomInspection(i633Insp, genericIdentity(i633.sha))?.room.status, "unverified");
 });
 
 void test("Z5 inspector fails closed without throwing or hanging on malformed and adversarial binaries", () => {
@@ -300,18 +309,20 @@ void test("generic remix rejects notes-only overlay presentation edits and prese
 
   assert.equal(applyScenePresentation(before, { kind: "presentation.scene", notes: "should be rejected on overlay room" }, "remix:loc-ephemeral", 2), undefined);
 
-  // A native command can move the player even when both inspection headlines are missing.
+  // Missing or changed headlines do not prove a room mismatch; the active edit stays visible with a limitation.
   const afterLook = advanceGenericRemixOnNativePlay(before, undefined, undefined);
   assert.ok(afterLook);
   assert.equal(afterLook.checkpoint_presentation?.name, "Ephemeral Hall");
-  assert.equal(afterLook.checkpoint_suspended, true);
+  assert.equal(afterLook.checkpoint_suspended, undefined);
   assert.equal(genericRemixNativeAdvanceConsistent(before, afterLook), true);
   const repeatedHeadline = { compiler: "inform6" as const, object_count: 10, vocabulary_count: 20,
     room: { status: "unverified" as const, reason: "unknown location", status_headline: "Hall" },
     visible_objects: [], inventory: [] };
-  assert.equal(advanceGenericRemixOnNativePlay(before, repeatedHeadline, repeatedHeadline)?.checkpoint_suspended, true);
+  assert.equal(advanceGenericRemixOnNativePlay(before, repeatedHeadline, repeatedHeadline)?.checkpoint_suspended, undefined);
+  const changedHeadline = { ...repeatedHeadline, room: { ...repeatedHeadline.room, status_headline: "Another title" } };
+  assert.equal(advanceGenericRemixOnNativePlay(before, repeatedHeadline, changedHeadline)?.checkpoint_suspended, undefined);
 
-  // Movement command suspends (never deletes!) checkpoint artifacts, and dynamic reuse preserves earlier room edits.
+  // A changed headline on the same object does not prove the checkpoint edit moved; dynamic reuse still preserves room edits.
   const afterMove = advanceGenericRemixOnNativePlay(
     before,
     { compiler: "inform6", object_count: 10, vocabulary_count: 20, room: { status: "verified", id: roomId, object_number: 1, short_name: "Hall", player_object: 2, status_headline: "Hall" }, visible_objects: [], inventory: [] },
@@ -319,11 +330,23 @@ void test("generic remix rejects notes-only overlay presentation edits and prese
   );
   assert.ok(afterMove);
   assert.equal(afterMove.checkpoint_presentation?.name, "Ephemeral Hall");
-  assert.equal(afterMove.checkpoint_suspended, true);
+  assert.equal(afterMove.checkpoint_suspended, undefined);
   assert.deepEqual(afterMove.dynamic_rooms, [1]);
+  assert.equal(afterMove.last_verified_room, roomId);
   assert.equal(afterMove.rooms[roomId]?.name, "Original Room");
   assert.deepEqual(afterMove.entities.map((e) => e.id), ["remix:loc-ephemeral", "remix:item-carried"]);
   assert.equal(genericRemixNativeAdvanceConsistent(before, afterMove), true);
+  assert.equal(historicalGenericRemixNativeAdvanceConsistent(before, afterMove, "preserve-v2"), true);
+  assert.equal(historicalGenericRemixNativeAdvanceConsistent(before, afterMove, "preserve-v1"), false);
+  assert.equal(historicalGenericRemixNativeAdvanceConsistent(before, afterMove), false);
+  const verifiedBefore = { compiler: "inform6" as const, object_count: 10, vocabulary_count: 20,
+    room: { status: "verified" as const, id: roomId, object_number: 1, short_name: "Hall", player_object: 2 },
+    visible_objects: [], inventory: [] };
+  const verifiedAfter = { ...verifiedBefore, room: { ...verifiedBefore.room, id: `native:${"a".repeat(64)}:room:2`, object_number: 2 } };
+  assert.equal(resolveCurrentAnchor(before, verifiedBefore).scope, "checkpoint");
+  const mismatch = advanceGenericRemixOnNativePlay(before, verifiedBefore, verifiedAfter);
+  assert.equal(mismatch?.checkpoint_suspended, true);
+  assert.equal(mismatch?.checkpoint_presentation?.name, "Ephemeral Hall");
 
   // Candidate 9f88b02 pruned checkpoint artifacts and newly reused room presentations on native Play.
   const legacy = { ...before, checkpoint_presentation: undefined, dynamic_rooms: [1], rooms: {},

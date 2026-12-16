@@ -196,6 +196,8 @@ export function persistedTransitionValid(previous: TurnImage | undefined, image:
     previous.checkpoint.clocks.overlay === image.checkpoint.clocks.overlay);
   if (record.generic_native_advance && (!isGenericNative(current) || record.generic_remix ||
       record.capability_ids.includes(openingPresentationCapability))) return false;
+  if (record.opening_presentation_semantics && (!isGenericNative(current) ||
+      !record.capability_ids.includes(openingPresentationCapability))) return false;
   if (isGenericNative(current) && rows.length === 1 && OpeningPresentationEvent.safeParse(rows[0]).success) {
     const event = OpeningPresentationEvent.parse(rows[0]);
     const presentation = image.opening_presentation;
@@ -206,9 +208,11 @@ export function persistedTransitionValid(previous: TurnImage | undefined, image:
         record.receipt.visibility !== "owner" || record.receipt.in_fiction_result !== "success" ||
         record.receipt.time_cost !== 0 || record.receipt.native_output.length > 0 ||
         record.receipt.narration_facts.length > 0 || image.amendment !== null ||
-        current.policy_revision !== 0 || current.clocks.native !== 0 || current.clocks.overlay !== 0 ||
-        current.clocks.policy !== "native_running") return false;
-    if (!previous) return current.revision === 1 && image.generic_remix === undefined;
+        current.policy_revision !== 0 || current.clocks.native !== 0) return false;
+    if (!record.opening_presentation_semantics &&
+        (current.clocks.overlay !== 0 || current.clocks.policy !== "native_running")) return false;
+    if (!previous) return current.revision === 1 && image.generic_remix === undefined &&
+      current.clocks.overlay === 0 && current.clocks.policy === "native_running";
     return isGenericNative(previous.checkpoint) && previous.opening_presentation?.active === true &&
       current.revision === previous.checkpoint.revision + 1 &&
       same(previous.native, image.native) && same(previous.checkpoint.native_state, current.native_state) &&
@@ -248,11 +252,11 @@ export function persistedTransitionValid(previous: TurnImage | undefined, image:
       return false;
     }
     const replay = applyGenericRemixTransition(simulatedBefore, action, gr.anchor, canonicalDigest(gr.proposal),
-      gr.semantics === "archive-v1" ? "archive-v1" : "legacy");
+      gr.semantics ? "archive-v1" : "legacy");
     if (!replay.ok) return false;
     if (unresolvedInteraction && !same(record.receipt.narration_facts, replay.value.facts)) return false;
     const expectedOverlay = (previous?.checkpoint.clocks.overlay ?? 0) + (replay.value.time === "overlay" ? 1 : 0);
-    const expectedPresentation = replay.value.time === "overlay" && previous?.opening_presentation
+    const expectedPresentation = gr.semantics !== "archive-v2" && replay.value.time === "overlay" && previous?.opening_presentation
       ? { ...previous.opening_presentation, active: false } : previous?.opening_presentation;
     const nextPolicy = action.kind === "remix.navigate" && (action.transition === "enter" || action.transition === "move")
       ? "native_paused" : action.kind === "remix.navigate" && action.transition === "return"

@@ -122,10 +122,12 @@ export function browserControl(authority: Pick<Authority, "display" | "confirm" 
               ? context?.pending_input === "halted"
                 ? "This adventure has halted and cannot stage further remix edits."
                 : context?.generic_remix?.location_scope === "native_room"
+                ? context.generic_remix.persists_on_revisit
                   ? `Generic Z5 Edit mode is active for verified native room ${escaped(context.native_inspection?.room.status === "verified" ? context.native_inspection.room.short_name : context.generic_remix.anchor_id)} (edits persist on revisit). Ask your AI client to propose scene text, items, NPCs, facts, or added rooms, then approve the exact change in your browser.`
+                  : "An earlier room edit remains visible provisionally. Room identity is unverified, so it may appear in another room after an undetected move."
                   : context?.generic_remix?.location_scope === "overlay_room"
                     ? `Generic Z5 Edit mode is active inside overlay room ${escaped(context.generic_remix.active_overlay_room?.label ?? context.generic_remix.anchor_id)}.`
-                    : "Generic Z5 Edit mode is active at this checkpoint (unverified or reused room: scene edits stay active here and across in-place commands like look, and suspend—preserved in branch state—if you move)."
+                    : "Generic Z5 Edit mode is active here. Room identity is unverified: edits stay visible, but may appear in another room after an undetected move."
               : edit_support === "unsupported" ? "Draft saved. Native editing is unsupported for this story and build."
                 : "Native edit support has not yet been verified.";
           const openingSection = context?.opening_presentation
@@ -366,10 +368,12 @@ export function browserControl(authority: Pick<Authority, "display" | "confirm" 
         const genericSummary = genericDiff.success && genericDiff.data.generic_remix ? (() => {
           const g = genericDiff.data.generic_remix;
           const scopeDesc = g.location_scope === "native_room"
-            ? `Verified native room${g.native_room_name ? `: ${escaped(g.native_room_name)}` : ""} (${escaped(g.anchor_id)}, persists on revisit)`
+            ? g.persists_on_revisit
+              ? `Verified native room${g.native_room_name ? `: ${escaped(g.native_room_name)}` : ""} (${escaped(g.anchor_id)}, persists on revisit)`
+              : "Room identity unverified (edit stays visible but may appear in another room after an undetected move; further scene edits change the same provisional group)"
             : g.location_scope === "overlay_room"
               ? `Overlay room (${escaped(g.anchor_id)})`
-              : "Current checkpoint only (clears on next native move)";
+              : "Room identity unverified (edit stays visible but may appear in another room after an undetected move; further scene edits change the same provisional group)";
           return `<section><h2>Generic remix change (${escaped(g.action_kind)})</h2><p><strong>Target:</strong> ${scopeDesc}</p>` +
             `<h3>Prior</h3><pre>${escaped(JSON.stringify(g.prior, null, 2))}</pre>` +
             `<h3>Proposed</h3><pre>${escaped(JSON.stringify(g.proposed, null, 2))}</pre></section>`;

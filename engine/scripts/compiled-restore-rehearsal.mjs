@@ -422,13 +422,15 @@ export async function runCompiledRestore(stage, scratch, afterReady = () => {}, 
       const restImg = readBranchImage(modifiedAdventure);
       assert.deepEqual(restImg.native, origImg.native);
       let midGameRevisit = "skipped";
+      let checkpointEdit = "skipped";
       if (betaEdit.returnCommand) {
         assert.equal((await call("play_adventure_turn", {
           version, target: { ...restored.head, request_id: "request:" + randomUUID() },
           action: { kind: "play", input: { kind: "line", text: betaEdit.moveCommand } },
         })).status, "COMMITTED");
         const movedCtx = await read(modifiedRef);
-        assert.equal(movedCtx.native_inspection?.room.status, "verified");
+        const roomQualified = movedCtx.native_inspection?.room.status === "verified";
+        if (!roomQualified) assert.equal(movedCtx.native_inspection?.room.status, "unverified");
         assert.equal((await post("/beta-version", { csrf, ...modifiedAdventure, version: "edit" }, sessionCookie)).status, 303);
         const editAnywhereCtx = await read(modifiedRef);
         assert.ok(editAnywhereCtx.operations.includes("presentation.scene") && editAnywhereCtx.operations.includes("remix.entity"));
@@ -445,30 +447,51 @@ export async function runCompiledRestore(stage, scratch, afterReady = () => {}, 
           version, target: { ...(await read(modifiedRef)).head, request_id: "request:" + randomUUID() },
           action: { kind: "play", input: { kind: "line", text: betaEdit.returnCommand } },
         })).status, "COMMITTED");
-        assert.equal((await read(modifiedRef)).generic_remix?.scene_presentation, undefined);
+        const returned = await read(modifiedRef);
+        if (roomQualified) assert.equal(returned.generic_remix?.scene_presentation, undefined);
+        else {
+          assert.equal(returned.generic_remix?.scene_presentation?.name, "Rehearsal Annex");
+          assert.ok(returned.generic_remix?.limitation?.includes("undetected move"));
+        }
         const revisitMove = await call("play_adventure_turn", {
           version, target: { ...(await read(modifiedRef)).head, request_id: "request:" + randomUUID() },
           action: { kind: "play", input: { kind: "line", text: betaEdit.moveCommand } },
         });
         assert.equal(revisitMove.status, "COMMITTED");
-        assert.equal(revisitMove.receipt.generic_remix?.scene_presentation?.name, "Rehearsal Annex");
+        if (roomQualified) assert.equal(revisitMove.receipt.generic_remix?.scene_presentation?.name, "Rehearsal Annex");
+        else {
+          assert.equal(revisitMove.receipt.generic_remix?.scene_presentation?.name, "Rehearsal Annex");
+          assert.ok(revisitMove.receipt.generic_remix?.limitation?.includes("undetected move"));
+        }
         const lookModified = await call("play_adventure_turn", {
           version, target: { ...(await read(modifiedRef)).head, request_id: "request:" + randomUUID() },
           action: { kind: "play", input: { kind: "line", text: "look" } },
         });
         assert.equal(lookModified.status, "COMMITTED");
-        assert.equal(lookModified.receipt.generic_remix?.scene_presentation?.name, "Rehearsal Annex");
-        assert.equal(lookModified.receipt.generic_remix?.scene_presentation?.description, "Quiet stone alcove with fresh parchment.");
         assert.ok(lookModified.receipt.native_output.length > 0);
         const revisited = await read(modifiedRef);
-        assert.equal(revisited.generic_remix?.scene_presentation?.name, "Rehearsal Annex");
-        assert.equal(revisited.generic_remix?.persists_on_revisit, true);
-        midGameRevisit = "passed";
+        if (roomQualified) {
+          assert.equal(lookModified.receipt.generic_remix?.scene_presentation?.name, "Rehearsal Annex");
+          assert.equal(lookModified.receipt.generic_remix?.scene_presentation?.description, "Quiet stone alcove with fresh parchment.");
+          assert.equal(revisited.generic_remix?.scene_presentation?.name, "Rehearsal Annex");
+          assert.equal(revisited.generic_remix?.persists_on_revisit, true);
+          midGameRevisit = "passed";
+          checkpointEdit = "not_applicable_qualified_room";
+        } else {
+          assert.equal(lookModified.receipt.generic_remix?.scene_presentation?.name, "Rehearsal Annex");
+          assert.equal(revisited.generic_remix?.persists_on_revisit, false);
+          const preserved = readBranchImage(modifiedAdventure).generic_remix;
+          assert.equal(preserved?.checkpoint_presentation?.name, "Rehearsal Annex");
+          assert.equal(preserved?.checkpoint_suspended, undefined);
+          midGameRevisit = "unsupported_unqualified_room";
+          checkpointEdit = "passed";
+        }
       }
       assert.equal(stderr.trim(), "");
       return { story_sha256: digest, picker_upload: "passed", generic_edit_opening: "passed",
         play_modified: "passed", native_turn_clears_opening: "passed", restart_and_restore_opening: "passed",
-        mid_game_edit_and_revisit: midGameRevisit, supervision: readSupervisionEvidence(database) };
+        mid_game_edit_and_revisit: midGameRevisit, checkpoint_scoped_edit: checkpointEdit,
+        supervision: readSupervisionEvidence(database) };
     }
     if (betaStory) {
       const digest = createHash("sha256").update(betaStory).digest("hex");

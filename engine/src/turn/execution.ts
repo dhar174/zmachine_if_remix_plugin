@@ -265,7 +265,7 @@ export function buildImage(before: TurnImage, execution: Execution, plan: Effect
   const nativeDigest = canonicalDigest(execution.native);
   const world = execution.world ?? before.snapshot.world;
   const openingPresentation: OpeningPresentationState | undefined = opening ? execution.opening_presentation
-    : (runNative || plan.time === "overlay") && before.opening_presentation
+    : runNative && before.opening_presentation
       ? { ...before.opening_presentation, active: false } : before.opening_presentation;
   const genericRemix: GenericRemixState | undefined = genericRemixOp || (runNative && isGenericNative(before.checkpoint))
     ? execution.generic_remix : before.generic_remix;
@@ -308,8 +308,7 @@ function openingPresentationValid(image: TurnImage): boolean {
   if (!presentation) return true;
   const { checkpoint, snapshot } = image;
   if (!isGenericNative(checkpoint) || snapshot.entities.length > 0 || snapshot.world !== undefined ||
-      checkpoint.bridge !== undefined || checkpoint.clocks.native !== 0 ||
-      (presentation.active && checkpoint.clocks.overlay !== 0)) {
+      checkpoint.bridge !== undefined || checkpoint.clocks.native !== 0) {
     return false;
   }
   return !presentation.active || Boolean(genericOpeningView(image));

@@ -38,7 +38,7 @@ import { GenericRemixPlanningSnapshot, RemixEntityAction, RemixFactAction, Remix
   isGenericRemixAction, isGenericRemixEditorAction } from "./generic-remix-contracts.ts";
 import { advanceGenericRemixOnNativePlay, applyGenericRemixTransition, genericRemixEffects,
   projectGenericRemixContext, resolveCurrentAnchor } from "./generic-remix.ts";
-import { defaultNativeInspectionProvider } from "./z5-inspector.ts";
+import { defaultNativeInspectionProvider, qualifyGenericRoomInspection } from "./z5-inspector.ts";
 import type { GenericNativeInspection, NativeInspectionProvider } from "./z5-inspector.ts";
 import { NativeRelocation, NativeRelocationEvent, relocationCapability } from "../native/relocation-contract.ts";
 import { brassKeyRelocation, observeRelocation, relocationCoverage, relocationDeclaredEffects, nativeInventoryPlanningEntities } from "../native/relocation.ts";
@@ -294,10 +294,10 @@ export class TurnService {
     const story = this.store.storyFor(access);
     if (!story || createHash("sha256").update(story).digest("hex") !== image.checkpoint.story_sha256) return undefined;
     try {
-      return this.inspector.inspect(story, nativePayload.parse(image.native).checkpoint, {
+      return qualifyGenericRoomInspection(this.inspector.inspect(story, nativePayload.parse(image.native).checkpoint, {
         dynamicRooms: image.generic_remix?.dynamic_rooms,
         storySha256: image.checkpoint.story_sha256,
-      });
+      }), image.checkpoint);
     } catch { return undefined; }
   }
 
@@ -1544,12 +1544,13 @@ export class TurnService {
       if (expired()) return timedOut();
       if (!executed.ok) return executed;
       if (isGenericNative(image.checkpoint) && plan.time === "native" && work.storyBytes) {
-        const beforeInsp = this.inspector.inspect(work.storyBytes, nativePayload.parse(image.native).checkpoint, {
+        if (createHash("sha256").update(work.storyBytes).digest("hex") !== image.checkpoint.story_sha256) return invalid();
+        const beforeInsp = qualifyGenericRoomInspection(this.inspector.inspect(work.storyBytes, nativePayload.parse(image.native).checkpoint, {
           dynamicRooms: image.generic_remix?.dynamic_rooms, storySha256: image.checkpoint.story_sha256,
-        });
-        const afterInsp = this.inspector.inspect(work.storyBytes, nativePayload.parse(executed.value.native).checkpoint, {
+        }), image.checkpoint);
+        const afterInsp = qualifyGenericRoomInspection(this.inspector.inspect(work.storyBytes, nativePayload.parse(executed.value.native).checkpoint, {
           dynamicRooms: image.generic_remix?.dynamic_rooms, storySha256: image.checkpoint.story_sha256,
-        });
+        }), image.checkpoint);
         const advanced = advanceGenericRemixOnNativePlay(image.generic_remix, beforeInsp, afterInsp);
         if (advanced) executed.value.generic_remix = advanced;
       }
@@ -1564,9 +1565,10 @@ export class TurnService {
         ...(crossing || plan.world_mode && (candidate.checkpoint.bridge?.owner === "remix" || candidate.snapshot.world?.version === "2.0.0") ?
           { world_proposal: stage.proposal } : {}),
         ...(bridge ? { bridge } : {}),
-        ...(isGenericNative(image.checkpoint) && plan.time === "native" ? { generic_native_advance: "preserve-v1" as const } : {}),
+        ...(isGenericNative(image.checkpoint) && plan.time === "native" ? { generic_native_advance: "preserve-v2" as const } : {}),
+        ...(openingEdit ? { opening_presentation_semantics: "native-only-v1" as const } : {}),
         ...(genericRemixOp && work.genericRemixAnchor ? { generic_remix: { proposal: stage.proposal, anchor: work.genericRemixAnchor,
-          semantics: "archive-v1" as const } } : {}),
+          semantics: "archive-v2" as const } } : {}),
         recovery: { retry: "same_request", checkpoint: candidate.checkpoint.checkpoint_id },
         receipt: {
           ...RequestIdentity.parse(JSON.parse(id) as unknown), version: "1.0.0", status: "COMMITTED",

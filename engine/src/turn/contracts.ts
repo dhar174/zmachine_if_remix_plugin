@@ -39,10 +39,11 @@ export const DurableReceipt = z.strictObject({
   capability_ids: z.array(z.string()),
   world_proposal: ProposalSchema.optional(),
   bridge: BridgeReceipt.optional(),
-  generic_native_advance: z.literal("preserve-v1").optional(),
+  generic_native_advance: z.enum(["preserve-v1", "preserve-v2"]).optional(),
+  opening_presentation_semantics: z.literal("native-only-v1").optional(),
   generic_remix: z.strictObject({
     proposal: ProposalSchema,
-    semantics: z.literal("archive-v1").optional(),
+    semantics: z.enum(["archive-v1", "archive-v2"]).optional(),
     anchor: GenericRemixPlanningSnapshot.pick({
       location_scope: true, anchor_id: true, persists_on_revisit: true, native_room_name: true,
     }),
