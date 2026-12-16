@@ -61,9 +61,9 @@ function hasCheckpointArtifacts(state: GenericRemixState): boolean {
 }
 
 function compactGenericRemixState(state: GenericRemixState): GenericRemixState | undefined {
-  const { version, checkpoint_presentation, checkpoint_suspended, rooms, dynamic_rooms, entities, facts, active_overlay_room } = state;
+  const { version, checkpoint_presentation, checkpoint_suspended, suspended_checkpoints, rooms, dynamic_rooms, entities, facts, active_overlay_room } = state;
   if (!checkpoint_presentation && Object.keys(rooms).length === 0 && dynamic_rooms.length === 0 &&
-      entities.length === 0 && facts.length === 0 && !active_overlay_room) {
+      entities.length === 0 && facts.length === 0 && !active_overlay_room && !suspended_checkpoints?.length) {
     return undefined;
   }
   const keepSuspended = checkpoint_suspended === true && hasCheckpointArtifacts(state);
@@ -75,8 +75,34 @@ function compactGenericRemixState(state: GenericRemixState): GenericRemixState |
     facts,
     ...(checkpoint_presentation ? { checkpoint_presentation } : {}),
     ...(keepSuspended ? { checkpoint_suspended: true as const } : {}),
+    ...(suspended_checkpoints?.length ? { suspended_checkpoints } : {}),
     ...(active_overlay_room ? { active_overlay_room } : {}),
   });
+}
+
+function archiveSuspendedCheckpoint(state: GenericRemixState): GenericRemixState | undefined {
+  if (!state.checkpoint_suspended) return state;
+  if ((state.suspended_checkpoints?.length ?? 0) >= 128) return undefined;
+  const archivedIds = new Set<string>(["checkpoint"]);
+  let changed = true;
+  while (changed) {
+    changed = false;
+    for (const entity of state.entities) {
+      const parent = entity.kind === "location" ? entity.anchor_id : entity.location_id;
+      if (!archivedIds.has(entity.id) && archivedIds.has(parent)) {
+        archivedIds.add(entity.id);
+        changed = true;
+      }
+    }
+  }
+  const entities = state.entities.filter((entity) => archivedIds.has(entity.id));
+  const facts = state.facts.filter((fact) => archivedIds.has(fact.subject_id));
+  const group = { ...(state.checkpoint_presentation ? { presentation: state.checkpoint_presentation } : {}), entities, facts };
+  const candidate = GenericRemixState.safeParse({ ...state, checkpoint_presentation: undefined, checkpoint_suspended: undefined,
+    entities: state.entities.filter((entity) => !archivedIds.has(entity.id)),
+    facts: state.facts.filter((fact) => !archivedIds.has(fact.subject_id)),
+    suspended_checkpoints: [...(state.suspended_checkpoints ?? []), group] });
+  return candidate.success ? candidate.data : undefined;
 }
 
 export function genericRemixEffects(action: GenericRemixAction, anchor_id: GenericAnchorId) {
@@ -187,16 +213,19 @@ export type GenericTransitionSource = {
 
 export function applyGenericRemixTransition(before: GenericTransitionSource, action: GenericRemixAction,
   planning: Pick<GenericRemixPlanningSnapshot, "location_scope" | "anchor_id" | "persists_on_revisit" | "native_room_name">,
-  proposalDigest: string) {
-  const base = before.generic_remix ?? emptyGenericRemixState();
+  proposalDigest: string, semantics: "archive-v1" | "legacy" = "archive-v1") {
   const { location_scope: scope, anchor_id } = planning;
+  const original = before.generic_remix ?? emptyGenericRemixState();
+  const base = semantics === "archive-v1" && action.kind !== "remix.navigate" && anchor_id === "checkpoint"
+    ? archiveSuspendedCheckpoint(original) : original;
+  if (!base) return failure("ABORTED", "The suspended checkpoint archive limit has been reached.");
   const nextRevision = before.checkpoint.revision + 1;
   if (!isGenericNative(before.checkpoint)) {
     return failure("CAPABILITY_MISSING", "Generic remix actions require a generic Z5 adventure.");
   }
 
   if (action.kind === "presentation.scene") {
-    const applied = applyScenePresentation(before.generic_remix, action, anchor_id, nextRevision);
+    const applied = applyScenePresentation(base, action, anchor_id, nextRevision);
     if (!applied) return failure("VALIDATION_FAILED", "The scene presentation edit changes nothing or targets an unavailable room.");
     const preview: GenericRemixDiffPreview = {
       action_kind: "presentation.scene", location_scope: scope, anchor_id,
@@ -213,9 +242,11 @@ export function applyGenericRemixTransition(before: GenericTransitionSource, act
 
   if (action.kind === "remix.entity") {
     if (action.op === "add") {
-      if (base.entities.length >= 256) return failure("ABORTED", "Maximum remix entity count reached for this branch.");
+      if (base.entities.length + (base.suspended_checkpoints ?? []).reduce((sum, entry) => sum + entry.entities.length, 0) >= 256)
+        return failure("ABORTED", "Maximum remix entity count reached for this branch.");
       const id = action.entity_id ?? `remix:${action.entity_kind!}-${proposalDigest.slice(0, 16)}`;
-      if (base.entities.some((entity) => entity.id === id)) {
+      if (base.entities.some((entity) => entity.id === id) ||
+          base.suspended_checkpoints?.some((entry) => entry.entities.some((entity) => entity.id === id))) {
         return failure("VALIDATION_FAILED", "A remix entity with that ID already exists.");
       }
       const created: GenericRemixEntity = action.entity_kind === "location"
@@ -324,14 +355,17 @@ export function applyGenericRemixTransition(before: GenericTransitionSource, act
       });
     }
     const visibility = action.visibility ?? prior?.visibility ?? "player";
+    const originalFactId = `fact:${canonicalDigest([subjectId, action.field]).slice(0, 24)}`;
+    const reusedFactId = base.suspended_checkpoints?.some((entry) => entry.facts.some((fact) => fact.id === originalFactId));
     const nextFact: GenericRemixFact = {
-      id: prior?.id ?? `fact:${canonicalDigest([subjectId, action.field]).slice(0, 24)}`,
+      id: prior?.id ?? (reusedFactId ? `fact:${canonicalDigest([subjectId, action.field, proposalDigest]).slice(0, 24)}` : originalFactId),
       subject_id: subjectId, field: action.field, value: action.value!, visibility,
     };
     if (prior && canonicalJson(prior) === canonicalJson(nextFact)) {
       return failure("VALIDATION_FAILED", "The remix fact edit changes nothing.");
     }
-    if (!prior && base.facts.length >= 512) return failure("ABORTED", "Maximum remix fact count reached for this branch.");
+    if (!prior && base.facts.length + (base.suspended_checkpoints ?? []).reduce((sum, entry) => sum + entry.facts.length, 0) >= 512)
+      return failure("ABORTED", "Maximum remix fact count reached for this branch.");
     const nextFacts = prior
       ? base.facts.map((fact) => fact.subject_id === subjectId && fact.field === action.field ? nextFact : fact)
       : [...base.facts, nextFact];
@@ -474,7 +508,7 @@ export function genericRemixNativeAdvanceConsistent(before: GenericRemixState | 
   if (!before) {
     return !after || (Object.keys(after.rooms).length === 0 && after.entities.length === 0 &&
       after.facts.length === 0 && !after.checkpoint_presentation && !after.checkpoint_suspended &&
-      after.dynamic_rooms.length <= 1);
+      !after.suspended_checkpoints?.length && after.dynamic_rooms.length <= 1);
   }
   if (!after) return false;
   if (after.dynamic_rooms.length < before.dynamic_rooms.length ||
@@ -488,6 +522,7 @@ export function genericRemixNativeAdvanceConsistent(before: GenericRemixState | 
     ? (after.checkpoint_suspended === before.checkpoint_suspended || after.checkpoint_suspended === true)
     : after.checkpoint_suspended === undefined;
   return validSuspension &&
+    canonicalJson(after.suspended_checkpoints ?? []) === canonicalJson(before.suspended_checkpoints ?? []) &&
     canonicalJson(after.rooms) === canonicalJson(before.rooms) &&
     canonicalJson(after.entities) === canonicalJson(before.entities) &&
     canonicalJson(after.facts) === canonicalJson(before.facts);
@@ -496,7 +531,8 @@ export function genericRemixNativeAdvanceConsistent(before: GenericRemixState | 
 /** Validate only the exact native-turn cleanup produced by the earlier generic-edit candidate. */
 export function legacyGenericRemixNativeAdvanceConsistent(before: GenericRemixState | undefined,
   after: GenericRemixState | undefined): boolean {
-  if (before?.active_overlay_room || before?.checkpoint_suspended || after?.active_overlay_room ||
+  if (before?.active_overlay_room || before?.checkpoint_suspended || before?.suspended_checkpoints?.length ||
+      after?.suspended_checkpoints?.length || after?.active_overlay_room ||
       after?.checkpoint_presentation || after?.checkpoint_suspended) return false;
   if (!before) return !after || (Object.keys(after.rooms).length === 0 && after.entities.length === 0 &&
     after.facts.length === 0 && after.dynamic_rooms.length <= 1);
@@ -556,7 +592,29 @@ export function genericRemixImageValid(image: TurnImage): boolean {
     const parent = entity.kind === "location" ? entity.anchor_id : entity.location_id;
     if (parent.startsWith("remix:") && parent !== genericRemixPlayer && !ids.has(parent)) return false;
   }
-  return remix.facts.every((fact) => !fact.subject_id.startsWith("remix:") || ids.has(fact.subject_id));
+  if (!remix.facts.every((fact) => !fact.subject_id.startsWith("remix:") || ids.has(fact.subject_id))) return false;
+  const factIds = new Set(remix.facts.map((fact) => fact.id));
+  if (factIds.size !== remix.facts.length) return false;
+  for (const archived of remix.suspended_checkpoints ?? []) {
+    const reachable = new Set<string>(["checkpoint"]);
+    let changed = true;
+    while (changed) {
+      changed = false;
+      for (const entity of archived.entities) {
+        const parent = entity.kind === "location" ? entity.anchor_id : entity.location_id;
+        if (!reachable.has(entity.id) && reachable.has(parent)) { reachable.add(entity.id); changed = true; }
+      }
+    }
+    for (const entity of archived.entities) {
+      if (ids.has(entity.id) || !reachable.has(entity.id)) return false;
+      ids.add(entity.id);
+    }
+    for (const fact of archived.facts) {
+      if (!reachable.has(fact.subject_id) || factIds.has(fact.id)) return false;
+      factIds.add(fact.id);
+    }
+  }
+  return true;
 }
 
 export function projectGenericRemixContext(image: TurnImage, inspection: GenericNativeInspection | undefined,
@@ -611,11 +669,13 @@ export function projectGenericRemixContext(image: TurnImage, inspection: Generic
   const hasActiveCheckpointEdits = scope === "checkpoint" && !checkpointSuspended &&
     Boolean(scene_presentation || roomEntities.length > 0 || roomFacts.some((fact) => visibleIds.has(fact.subject_id) && !remixInventory.some((i) => i.id === fact.subject_id)));
   const limitation = checkpointSuspended || hasDynamicSuspended
-    ? "Room identity could not be verified across native turns (unverified or dynamically reused room). Previously approved scene edits are preserved in the branch and suspended so they do not display on the wrong location." +
-      (checkpointSuspended ? " Editing another unverified scene is unavailable while a previous checkpoint edit is suspended." : "")
+    ? "Room identity could not be verified across native turns (unverified or dynamically reused room). Previously approved scene edits are preserved in the branch and suspended so they do not display on the wrong location."
     : hasActiveCheckpointEdits
-      ? "Room identity is unverified or dynamically reused. This remix applies at the current checkpoint and suspends after a native turn because location continuity cannot be verified."
-      : undefined;
+      ? "Room identity is unverified or dynamically reused. This remix applies at the current checkpoint and suspends after a native turn because location continuity cannot be verified." +
+        (state?.suspended_checkpoints?.length ? " Earlier checkpoint edits remain preserved separately." : "")
+      : state?.suspended_checkpoints?.length
+        ? "Earlier checkpoint edits remain preserved but cannot be reattached without verified location identity."
+        : undefined;
 
   const hasContent = Boolean(scene_presentation || activeOverlayEntity || roomEntities.length > 0 ||
     remixInventory.length > 0 || roomFacts.length > 0 || limitation);

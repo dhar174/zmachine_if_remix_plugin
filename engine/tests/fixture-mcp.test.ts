@@ -4481,6 +4481,14 @@ void test("generic Z5 Edit Anywhere suspends unverified scene edits on native tu
     const carriedStage = prepared.parse(await fixture.call("prepare_turn", carriedReq));
     assert.equal((await fixture.post("/approve", { candidate: carriedStage.candidate_id, digest: carriedStage.diff_digest })).status, 200);
     assert.equal(receipt.parse(await fixture.call("commit_turn", { ...carriedReq, candidate_id: carriedStage.candidate_id, diff_digest: carriedStage.diff_digest })).receipt.status, "COMMITTED");
+    const factReq = { version, target: { ...(await read(modified)).head, request_id: "request:checkpoint-fact" },
+      action: { kind: "remix.fact", op: "set", subject: "room", field: "clue:old", value: "Old room clue" } };
+    const factRaw = await fixture.call("prepare_turn", factReq);
+    const factParsed = prepared.safeParse(factRaw);
+    assert.ok(factParsed.success, JSON.stringify(factRaw));
+    const factStage = factParsed.data;
+    assert.equal((await fixture.post("/approve", { candidate: factStage.candidate_id, digest: factStage.diff_digest })).status, 200);
+    assert.equal(receipt.parse(await fixture.call("commit_turn", { ...factReq, candidate_id: factStage.candidate_id, diff_digest: factStage.diff_digest })).receipt.status, "COMMITTED");
 
     assert.equal((await fixture.post("/beta-version", { ...modified, version: "modified" })).status, 303);
     const playCtx = await read(modified);
@@ -4516,34 +4524,56 @@ void test("generic Z5 Edit Anywhere suspends unverified scene edits on native tu
       assert.equal(staleEntity.status, "CAPABILITY_MISSING");
     }
     assert.equal((await fixture.post("/beta-version", { ...modified, version: "edit" })).status, 303);
-    const blockedEdit = await read(modified);
-    assert.ok(!blockedEdit.operations.includes("presentation.scene"));
-    assert.ok(blockedEdit.generic_remix?.limitation?.includes("Editing another unverified scene is unavailable"));
-    const secondEdit = outcome.parse(await fixture.call("prepare_turn", {
-      version, target: { ...blockedEdit.head, request_id: "request:second-unverified-edit" },
-      action: { kind: "presentation.scene", name: "Another room" },
-    }));
-    assert.equal(secondEdit.status, "CAPABILITY_MISSING");
+    const secondContext = await read(modified);
+    assert.ok(secondContext.operations.includes("presentation.scene"));
+    const secondReq = { version, target: { ...secondContext.head, request_id: "request:second-unverified-edit" },
+      action: { kind: "presentation.scene", name: "Another room" } };
+    const secondStage = prepared.parse(await fixture.call("prepare_turn", secondReq));
+    assert.equal((await fixture.post("/approve", { candidate: secondStage.candidate_id, digest: secondStage.diff_digest })).status, 200);
+    assert.equal(receipt.parse(await fixture.call("commit_turn", { ...secondReq, candidate_id: secondStage.candidate_id, diff_digest: secondStage.diff_digest })).receipt.status, "COMMITTED");
+    const secondFactReq = { version, target: { ...(await read(modified)).head, request_id: "request:second-checkpoint-fact" },
+      action: { kind: "remix.fact", op: "set", subject: "room", field: "clue:old", value: "New room clue" } };
+    const secondFactStage = prepared.parse(await fixture.call("prepare_turn", secondFactReq));
+    assert.equal((await fixture.post("/approve", { candidate: secondFactStage.candidate_id, digest: secondFactStage.diff_digest })).status, 200);
+    assert.equal(receipt.parse(await fixture.call("commit_turn", { ...secondFactReq, candidate_id: secondFactStage.candidate_id, diff_digest: secondFactStage.diff_digest })).receipt.status, "COMMITTED");
+    const secondScene = await read(modified);
+    assert.equal(secondScene.generic_remix?.scene_presentation?.name, "Another room");
+    assert.ok(!secondScene.generic_remix?.room_entities.some((entity) => entity.id === "remix:checkpoint-item"));
+    assert.ok(!secondScene.generic_remix?.room_facts.some((fact) => fact.value === "Old room clue"));
+    assert.ok(secondScene.generic_remix?.remix_inventory.some((entity) => entity.id === "remix:carried-item"));
 
-    // Inspect persisted DB image and browser page directly to verify checkpoint_presentation is preserved alongside checkpoint_suspended: true.
+    // Inspect the persisted image: the first scene and its entity remain isolated in the archive.
     const movedHead = (await read(modified)).head;
     const htmlMoved = await (await fixture.get("/private-session?session_id=" + encodeURIComponent(modified.session_id) + "&branch_id=" + encodeURIComponent(modified.branch_id))).text();
-    assert.ok(htmlMoved.includes("suspended"));
+    assert.ok(htmlMoved.includes("preserved separately"));
     const dbCheck = new DatabaseSync(join(directory, "fixture.sqlite"), { readOnly: true });
     try {
       const row = dbCheck.prepare("SELECT c.body FROM heads h JOIN checkpoints c ON h.checkpoint = c.id WHERE h.branch = ?").get(branchKey({ owner_id: owner, ...movedHead })) as { body: string };
       const persisted = TurnImage.parse(JSON.parse(row.body));
-      assert.equal(persisted.generic_remix?.checkpoint_presentation?.name, "Whispering Atrium");
-      assert.equal(persisted.generic_remix?.checkpoint_suspended, true);
+      assert.equal(persisted.generic_remix?.checkpoint_presentation?.name, "Another room");
+      assert.equal(persisted.generic_remix?.suspended_checkpoints?.[0]?.presentation?.name, "Whispering Atrium");
+      assert.equal(persisted.generic_remix?.suspended_checkpoints?.[0]?.entities[0]?.id, "remix:checkpoint-item");
+      assert.equal(persisted.generic_remix?.suspended_checkpoints?.[0]?.facts[0]?.value, "Old room clue");
+      assert.notEqual(persisted.generic_remix?.facts[0]?.id, persisted.generic_remix?.suspended_checkpoints?.[0]?.facts[0]?.id);
     } finally {
       dbCheck.close();
     }
 
-    // Restart and restore the saved checkpoint. Its edit is active until the next native turn.
+    assert.equal((await fixture.post("/beta-version", { ...modified, version: "modified" })).status, 303);
+    const savedSecond = z.object({ status: z.literal("SAVED"), save_id: z.string() })
+      .parse(await fixture.call("save_session", { version, target: { ...(await read(modified)).head, request_id: "request:save-second-unverified" } })).save_id;
+    const afterSecondLook = receipt.parse(await fixture.call("play_adventure_turn", { version,
+      target: { ...(await read(modified)).head, request_id: "request:second-look" },
+      action: { kind: "play", input: { kind: "line", text: "look" } } }));
+    assert.equal(afterSecondLook.receipt.generic_remix?.scene_presentation, undefined);
+
+    // Restart, restore each saved checkpoint, and verify each edit is active only at its own checkpoint.
     await fixture.close();
     fixture = await openService();
     const afterRestart = await read(modified);
-    assert.equal((await fixture.post("/beta-load", { ...afterRestart.head, save_id: saved, request_id: "request:restore-unverified" })).status, 303);
+    assert.equal((await fixture.post("/beta-load", { ...afterRestart.head, save_id: savedSecond, request_id: "request:restore-second-unverified" })).status, 303);
+    assert.equal((await read(modified)).generic_remix?.scene_presentation?.name, "Another room");
+    assert.equal((await fixture.post("/beta-load", { ...(await read(modified)).head, save_id: saved, request_id: "request:restore-unverified" })).status, 303);
     assert.equal((await read(modified)).generic_remix?.scene_presentation?.name, "Whispering Atrium");
     const restoredLook = receipt.parse(await fixture.call("play_adventure_turn", {
       version,

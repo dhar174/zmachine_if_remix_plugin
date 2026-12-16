@@ -42,6 +42,7 @@ export const DurableReceipt = z.strictObject({
   generic_native_advance: z.literal("preserve-v1").optional(),
   generic_remix: z.strictObject({
     proposal: ProposalSchema,
+    semantics: z.literal("archive-v1").optional(),
     anchor: GenericRemixPlanningSnapshot.pick({
       location_scope: true, anchor_id: true, persists_on_revisit: true, native_room_name: true,
     }),

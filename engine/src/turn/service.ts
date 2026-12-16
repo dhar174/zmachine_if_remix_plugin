@@ -704,9 +704,7 @@ export class TurnService {
     const modifiedGeneric = Boolean(beta && access.branch_id === beta.modified && generic);
     const openingEditAvailable = Boolean(modifiedGeneric && editor && isGenericOpeningActive(image));
     const genericInfo = generic ? this.genericPlanning(access, image, modifiedGeneric) : undefined;
-    const checkpointEditBlocked = image.generic_remix?.checkpoint_suspended === true &&
-      genericInfo?.planning.anchor_id === "checkpoint";
-    const genericEditAvailable = Boolean(modifiedGeneric && editor && pending !== "halted" && !checkpointEditBlocked);
+    const genericEditAvailable = Boolean(modifiedGeneric && editor && pending !== "halted");
     const genericContext = generic ? projectGenericRemixContext(image, genericInfo?.inspection, editor) : undefined;
     const overlayActive = Boolean(image.generic_remix?.active_overlay_room);
     const canRemixNavigate = Boolean(modifiedGeneric && !draft && !editor &&
@@ -1288,10 +1286,6 @@ export class TurnService {
             canonicalDigest(genericRemixOp) !== canonicalDigest(envelope.input)) {
           return reject(failure("VALIDATION_FAILED", "A generic remix action must match its exact standalone input."));
         }
-        if (isGenericRemixEditorAction(genericRemixOp) && image.generic_remix?.checkpoint_suspended === true &&
-            this.genericPlanning(access, image, true).planning.anchor_id === "checkpoint") {
-          return reject(failure("CAPABILITY_MISSING", "A previous checkpoint edit is suspended. Editing another unverified scene is unavailable until its state can be preserved separately."));
-        }
         if (genericRemixOp.kind === "remix.navigate" && image.generic_remix?.checkpoint_suspended === true &&
             this.genericPlanning(access, image, true).planning.anchor_id === "checkpoint") {
           const target = image.generic_remix.entities.find((entity) => entity.id === genericRemixOp.target_id);
@@ -1571,7 +1565,8 @@ export class TurnService {
           { world_proposal: stage.proposal } : {}),
         ...(bridge ? { bridge } : {}),
         ...(isGenericNative(image.checkpoint) && plan.time === "native" ? { generic_native_advance: "preserve-v1" as const } : {}),
-        ...(genericRemixOp && work.genericRemixAnchor ? { generic_remix: { proposal: stage.proposal, anchor: work.genericRemixAnchor } } : {}),
+        ...(genericRemixOp && work.genericRemixAnchor ? { generic_remix: { proposal: stage.proposal, anchor: work.genericRemixAnchor,
+          semantics: "archive-v1" as const } } : {}),
         recovery: { retry: "same_request", checkpoint: candidate.checkpoint.checkpoint_id },
         receipt: {
           ...RequestIdentity.parse(JSON.parse(id) as unknown), version: "1.0.0", status: "COMMITTED",

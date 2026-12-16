@@ -224,6 +224,8 @@ export function persistedTransitionValid(previous: TurnImage | undefined, image:
         record.capability_ids.length !== 1 || record.capability_ids[0] !== genericRemixCapabilityFor(action) ||
         gr.proposal.request_id !== record.receipt.request_id || image.amendment !== null ||
         current.policy_revision !== 0 || current.clocks.native !== 0) return false;
+    if (!gr.semantics && (previous?.generic_remix?.suspended_checkpoints?.length ||
+        image.generic_remix?.suspended_checkpoints?.length)) return false;
     const editor = isGenericRemixEditorAction(action);
     const unresolvedInteraction = action.kind === "remix.navigate" && action.transition === "interact" &&
       record.receipt.in_fiction_result === "unresolved";
@@ -245,7 +247,8 @@ export function persistedTransitionValid(previous: TurnImage | undefined, image:
     } else if (current.revision !== 1 || action.kind === "remix.navigate") {
       return false;
     }
-    const replay = applyGenericRemixTransition(simulatedBefore, action, gr.anchor, canonicalDigest(gr.proposal));
+    const replay = applyGenericRemixTransition(simulatedBefore, action, gr.anchor, canonicalDigest(gr.proposal),
+      gr.semantics === "archive-v1" ? "archive-v1" : "legacy");
     if (!replay.ok) return false;
     if (unresolvedInteraction && !same(record.receipt.narration_facts, replay.value.facts)) return false;
     const expectedOverlay = (previous?.checkpoint.clocks.overlay ?? 0) + (replay.value.time === "overlay" ? 1 : 0);
@@ -263,6 +266,8 @@ export function persistedTransitionValid(previous: TurnImage | undefined, image:
   }
   if (isGenericNative(current)) {
     if (record.capability_ids.includes(openingPresentationCapability) || record.generic_remix !== undefined) return false;
+    if (!record.generic_native_advance && (previous?.generic_remix?.suspended_checkpoints?.length ||
+        image.generic_remix?.suspended_checkpoints?.length)) return false;
     const expectedPresentation = previous?.opening_presentation
       ? { ...previous.opening_presentation, active: false } : undefined;
     if (!same(image.opening_presentation ?? null, expectedPresentation ?? null)) return false;

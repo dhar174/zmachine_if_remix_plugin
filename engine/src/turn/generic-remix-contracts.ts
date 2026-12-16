@@ -29,6 +29,8 @@ const nameText = trimmed(256);
 const bodyText = trimmed(2048);
 const shortLabel = trimmed(128);
 const factField = z.string().regex(/^[A-Za-z0-9._:-]{1,128}$/u);
+const factActionField = z.string().max(128).regex(/^[a-z][a-z0-9_-]*:[A-Za-z0-9._:-]+$/u,
+  "A fact field must be a namespaced identifier, such as clue:door.");
 
 export const ScenePresentationEntry = z.strictObject({
   name: nameText.optional(),
@@ -84,6 +86,12 @@ export const GenericOverlayRoom = z.strictObject({
 });
 export type GenericOverlayRoom = z.infer<typeof GenericOverlayRoom>;
 
+const SuspendedCheckpoint = z.strictObject({
+  presentation: ScenePresentationEntry.optional(),
+  entities: z.array(GenericRemixEntity).max(256),
+  facts: z.array(GenericRemixFact).max(512),
+}).refine((entry) => entry.presentation !== undefined || entry.entities.length > 0 || entry.facts.length > 0);
+
 /**
  * Strictly additive Option B+ persistent state in `TurnImage.generic_remix`.
  * Future v2 optional fields (e.g. `native_entities`) can extend `GenericRemixState`
@@ -95,11 +103,14 @@ export const GenericRemixState = z.strictObject({
     .refine((rooms) => Object.keys(rooms).length <= 128, { message: "Exceeded edited room presentation limit." }),
   checkpoint_presentation: ScenePresentationEntry.optional(),
   checkpoint_suspended: z.literal(true).optional(),
+  suspended_checkpoints: z.array(SuspendedCheckpoint).max(128).optional(),
   dynamic_rooms: z.array(z.int().min(1).max(65535)).max(128),
   entities: z.array(GenericRemixEntity).max(256),
   facts: z.array(GenericRemixFact).max(512),
   active_overlay_room: GenericOverlayRoom.optional(),
-});
+}).refine((state) => state.entities.length + (state.suspended_checkpoints ?? []).reduce((sum, entry) => sum + entry.entities.length, 0) <= 256 &&
+  state.facts.length + (state.suspended_checkpoints ?? []).reduce((sum, entry) => sum + entry.facts.length, 0) <= 512,
+{ message: "Exceeded the total generic remix entity or fact limit." });
 export type GenericRemixState = z.infer<typeof GenericRemixState>;
 
 // --- Actions exposed to model and host ---
@@ -142,7 +153,7 @@ export const RemixFactAction = z.strictObject({
   kind: z.literal("remix.fact"),
   op: z.enum(["set", "remove"]),
   subject: z.union([z.literal("room"), RemixEntityId]).default("room"),
-  field: factField,
+  field: factActionField,
   value: bodyText.optional(),
   visibility: z.enum(["player", "owner"]).optional(),
 }).refine((value) => value.op === "remove" ? value.value === undefined && value.visibility === undefined : value.value !== undefined, {

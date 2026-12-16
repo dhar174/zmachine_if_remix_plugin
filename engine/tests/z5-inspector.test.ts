@@ -5,7 +5,7 @@ import test from "node:test";
 import { runGeneric } from "../src/native/generic.ts";
 import { decodeZString, detectDynamicRoomReuse, extractQuetzalUmem, extractStatusHeadline, indexZ5Story,
   inspectZ5Checkpoint } from "../src/turn/z5-inspector.ts";
-import { advanceGenericRemixOnNativePlay, applyScenePresentation,
+import { advanceGenericRemixOnNativePlay, applyGenericRemixTransition, applyScenePresentation,
   genericRemixNativeAdvanceConsistent, historicalGenericRemixNativeAdvanceConsistent,
   legacyGenericRemixNativeAdvanceConsistent } from "../src/turn/generic-remix.ts";
 import type { GenericRemixState } from "../src/turn/generic-remix-contracts.ts";
@@ -138,6 +138,43 @@ void test("Z5 inspector decodes two-room Inform 6 story, tracks revisits, and de
   const downgraded = inspectZ5Checkpoint(story, open.checkpoint, { dynamicRooms: [startRoomNum] });
   assert.ok(downgraded);
   assert.equal(downgraded.room.status, "unverified");
+});
+
+void test("suspended checkpoint edits archive their descendants without reviving them in a new checkpoint", () => {
+  const state: GenericRemixState = {
+    version: "1.0.0", rooms: {}, dynamic_rooms: [], checkpoint_suspended: true,
+    checkpoint_presentation: { name: "Old scene", updated_at_revision: 1 },
+    entities: [
+      { id: "remix:old-room", kind: "location", label: "Old room", description: "Old", anchor_id: "checkpoint", exit_label: "Old" },
+      { id: "remix:nested-item", kind: "item", label: "Nested", location_id: "remix:old-room" },
+      { id: "remix:carried", kind: "item", label: "Carried", location_id: "remix:player" },
+    ],
+    facts: [{ id: "fact:old", subject_id: "remix:nested-item", field: "clue", value: "Old clue", visibility: "player" }],
+  };
+  const source = { checkpoint: { story_sha256: "a".repeat(64), revision: 3, checkpoint_format: "format:ifvms-generic-v1",
+    native_state: { pending_input: { kind: "line" as const }, payload_sha256: "b".repeat(64) }, clocks: { policy: "native_running" as const } },
+    generic_remix: state };
+  const planning = { location_scope: "checkpoint" as const, anchor_id: "checkpoint" as const, persists_on_revisit: false };
+  const action = { kind: "presentation.scene" as const, name: "New scene" };
+  const archived = applyGenericRemixTransition(source, action, planning, "c".repeat(64));
+  assert.ok(archived.ok);
+  assert.equal(archived.value.nextState?.checkpoint_presentation?.name, "New scene");
+  assert.deepEqual(archived.value.nextState?.entities.map((entity) => entity.id), ["remix:carried"]);
+  assert.deepEqual(archived.value.nextState?.suspended_checkpoints?.[0]?.entities.map((entity) => entity.id), ["remix:old-room", "remix:nested-item"]);
+  assert.equal(archived.value.nextState?.suspended_checkpoints?.[0]?.facts[0]?.value, "Old clue");
+  const legacy = applyGenericRemixTransition(source, action, planning, "c".repeat(64), "legacy");
+  assert.ok(legacy.ok);
+  assert.equal(legacy.value.nextState?.suspended_checkpoints, undefined);
+  assert.equal(legacy.value.nextState?.entities.length, 3);
+  const duplicate = applyGenericRemixTransition(source, { kind: "remix.entity", op: "add", entity_kind: "item",
+    entity_id: "remix:nested-item", label: "Duplicate" }, planning, "d".repeat(64));
+  assert.ok(!duplicate.ok);
+  assert.equal(duplicate.error.status, "VALIDATION_FAILED");
+  const full = { ...source, generic_remix: { ...state, suspended_checkpoints: Array.from({ length: 128 }, () =>
+    ({ presentation: { name: "Archived", updated_at_revision: 1 }, entities: [], facts: [] })) } };
+  const overLimit = applyGenericRemixTransition(full, action, planning, "e".repeat(64));
+  assert.ok(!overLimit.ok);
+  assert.equal(overLimit.error.status, "ABORTED");
 });
 
 void test("Z5 inspector supports Inform 6.33 G00 + G03 layout and ZIL ROOMS containers including vehicles", () => {

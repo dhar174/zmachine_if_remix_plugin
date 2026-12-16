@@ -148,6 +148,9 @@ void test("opening presentation schemas enforce bounds, trimming, and backward-c
   assert.equal(RemixEntityAction.safeParse({ kind: "remix.entity", op: "add", entity_kind: "location", label: "Attic", description: "Dusty beams.", exit_label: "climb up" }).success, true);
   assert.equal(RemixEntityAction.safeParse({ kind: "remix.entity", op: "add", entity_kind: "location", label: "Attic" }).success, false);
   assert.equal(RemixFactAction.safeParse({ kind: "remix.fact", op: "set", field: "clue:door", value: "Requires silver key." }).success, true);
+  assert.equal(RemixFactAction.safeParse({ kind: "remix.fact", op: "set", field: "clue", value: "Requires silver key." }).success, false);
+  const factJsonSchema = z.toJSONSchema(RemixFactAction);
+  assert.ok((factJsonSchema.properties?.field as { pattern?: string }).pattern);
   assert.equal(RemixFactAction.safeParse({ kind: "remix.fact", op: "remove", field: "clue:door", value: "extra" }).success, false);
   assert.equal(RemixNavigateAction.safeParse({ kind: "remix.navigate", transition: "return" }).success, true);
   assert.equal(RemixNavigateAction.safeParse({ kind: "remix.navigate", transition: "enter" }).success, false);
