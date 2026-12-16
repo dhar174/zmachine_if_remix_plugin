@@ -12,7 +12,7 @@ import { fileURLToPath } from "node:url";
 import { getActiveResourcesInfo } from "node:process";
 import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
-import { setImmediate as nextTurn } from "node:timers/promises";
+import { setImmediate as nextTurn, setTimeout as delay } from "node:timers/promises";
 import { OwnerId } from "../src/contracts.ts";
 import { checkpointView, nativePayload, objects } from "../src/native/checkpoint.ts";
 import { createNativeFixtureExecutor, nativeWorkerOptions, openNativeFixture } from "../src/native/executor.ts";
@@ -114,6 +114,11 @@ void test("aborted native recreation leaves its image unchanged and a fresh recr
   await nextTurn();
   const activeProcesses = () => getActiveResourcesInfo().filter((type) => type === "ProcessWrap").length;
   const beforeProcesses = activeProcesses();
+  const assertProcessesReaped = async () => {
+    // The child close event can precede libuv's ProcessWrap release by more than one event-loop turn.
+    for (let attempt = 0; attempt < 100 && activeProcesses() > beforeProcesses; attempt++) await delay(20);
+    assert.ok(activeProcesses() <= beforeProcesses, "Native worker process resources were not released within two seconds.");
+  };
 
   const alreadyAborted = new AbortController();
   alreadyAborted.abort();
@@ -133,13 +138,11 @@ void test("aborted native recreation leaves its image unchanged and a fresh recr
   assert.equal(interrupted.error.status, "ABORTED");
   assert.equal(interrupted.error.retry, "same_request");
   assert.deepEqual(image, before);
-  await nextTurn();
-  assert.ok(activeProcesses() <= beforeProcesses);
+  await assertProcessesReaped();
 
   take(await executor.recreateNative(image, AbortSignal.timeout(5_000)));
   assert.deepEqual(image, before);
-  await nextTurn();
-  assert.ok(activeProcesses() <= beforeProcesses);
+  await assertProcessesReaped();
 });
 
 void test("native worker bounds diagnostics across chunks without exposing them", async (context) => {
