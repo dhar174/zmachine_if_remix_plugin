@@ -493,6 +493,44 @@ export function genericRemixNativeAdvanceConsistent(before: GenericRemixState | 
     canonicalJson(after.facts) === canonicalJson(before.facts);
 }
 
+/** Validate only the exact native-turn cleanup produced by the earlier generic-edit candidate. */
+export function legacyGenericRemixNativeAdvanceConsistent(before: GenericRemixState | undefined,
+  after: GenericRemixState | undefined): boolean {
+  if (before?.active_overlay_room || before?.checkpoint_suspended || after?.active_overlay_room ||
+      after?.checkpoint_presentation || after?.checkpoint_suspended) return false;
+  if (!before) return !after || (Object.keys(after.rooms).length === 0 && after.entities.length === 0 &&
+    after.facts.length === 0 && after.dynamic_rooms.length <= 1);
+  const removed = new Set<string>(["checkpoint"]);
+  let changed = true;
+  while (changed) {
+    changed = false;
+    for (const entity of before.entities) {
+      if (removed.has(entity.id)) continue;
+      const parent = entity.kind === "location" ? entity.anchor_id : entity.location_id;
+      if (removed.has(parent)) { removed.add(entity.id); changed = true; }
+    }
+  }
+  const entities = before.entities.filter((entity) => !removed.has(entity.id));
+  const entityIds = new Set(entities.map((entity) => entity.id));
+  const facts = before.facts.filter((fact) => fact.subject_id !== "checkpoint" &&
+    (!fact.subject_id.startsWith("remix:") || entityIds.has(fact.subject_id)));
+  if (!after) return Object.keys(before.rooms).length === 0 && before.dynamic_rooms.length === 0 &&
+    entities.length === 0 && facts.length === 0;
+  if (after.dynamic_rooms.length < before.dynamic_rooms.length ||
+      after.dynamic_rooms.length > before.dynamic_rooms.length + 1 ||
+      !before.dynamic_rooms.every((num) => after.dynamic_rooms.includes(num))) return false;
+  const added = new Set(after.dynamic_rooms.filter((num) => !before.dynamic_rooms.includes(num)));
+  const rooms = Object.fromEntries(Object.entries(before.rooms).filter(([id]) => ![...added].some((num) => id.endsWith(`:room:${num}`))));
+  return canonicalJson(after.rooms) === canonicalJson(rooms) && canonicalJson(after.entities) === canonicalJson(entities) &&
+    canonicalJson(after.facts) === canonicalJson(facts);
+}
+
+export function historicalGenericRemixNativeAdvanceConsistent(before: GenericRemixState | undefined,
+  after: GenericRemixState | undefined, marker?: "preserve-v1"): boolean {
+  return genericRemixNativeAdvanceConsistent(before, after) ||
+    (marker === undefined && legacyGenericRemixNativeAdvanceConsistent(before, after));
+}
+
 export function genericRemixImageValid(image: TurnImage): boolean {
   const remix = image.generic_remix;
   if (!remix) return true;

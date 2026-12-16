@@ -1562,6 +1562,7 @@ export class TurnService {
         ...(crossing || plan.world_mode && (candidate.checkpoint.bridge?.owner === "remix" || candidate.snapshot.world?.version === "2.0.0") ?
           { world_proposal: stage.proposal } : {}),
         ...(bridge ? { bridge } : {}),
+        ...(isGenericNative(image.checkpoint) && plan.time === "native" ? { generic_native_advance: "preserve-v1" as const } : {}),
         ...(genericRemixOp && work.genericRemixAnchor ? { generic_remix: { proposal: stage.proposal, anchor: work.genericRemixAnchor } } : {}),
         recovery: { retry: "same_request", checkpoint: candidate.checkpoint.checkpoint_id },
         receipt: {

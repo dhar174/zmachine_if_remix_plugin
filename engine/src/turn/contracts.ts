@@ -39,6 +39,7 @@ export const DurableReceipt = z.strictObject({
   capability_ids: z.array(z.string()),
   world_proposal: ProposalSchema.optional(),
   bridge: BridgeReceipt.optional(),
+  generic_native_advance: z.literal("preserve-v1").optional(),
   generic_remix: z.strictObject({
     proposal: ProposalSchema,
     anchor: GenericRemixPlanningSnapshot.pick({

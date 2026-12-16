@@ -18,7 +18,8 @@ import { isBridgeAction, pedestalRegion } from "../turn/bridge-contracts.ts";
 import { bridgeImageValid, bridgeReceipt, bridgeTransition, sameFrozenNative } from "../turn/extension-bridge.ts";
 import { OpeningPresentationEvent, openingPresentationCapability, openingPresentationFields } from "../turn/presentation-contracts.ts";
 import { GenericRemixEvent, GenericRemixPlanningSnapshot, isGenericRemixAction, isGenericRemixEditorAction } from "../turn/generic-remix-contracts.ts";
-import { applyGenericRemixTransition, genericRemixCapabilityFor, genericRemixNativeAdvanceConsistent } from "../turn/generic-remix.ts";
+import { applyGenericRemixTransition, genericRemixCapabilityFor,
+  historicalGenericRemixNativeAdvanceConsistent } from "../turn/generic-remix.ts";
 import { genericOpeningView } from "../turn/execution.ts";
 
 const same = (left: CanonicalValue, right: CanonicalValue) => canonicalJson(left) === canonicalJson(right);
@@ -193,6 +194,8 @@ export function persistedTransitionValid(previous: TurnImage | undefined, image:
   }
   if (!record) return !hasRelocationEvent(rows) && (!image.checkpoint.bridge || previous !== undefined && sameFrozenNative(previous, image) &&
     previous.checkpoint.clocks.overlay === image.checkpoint.clocks.overlay);
+  if (record.generic_native_advance && (!isGenericNative(current) || record.generic_remix ||
+      record.capability_ids.includes(openingPresentationCapability))) return false;
   if (isGenericNative(current) && rows.length === 1 && OpeningPresentationEvent.safeParse(rows[0]).success) {
     const event = OpeningPresentationEvent.parse(rows[0]);
     const presentation = image.opening_presentation;
@@ -263,7 +266,8 @@ export function persistedTransitionValid(previous: TurnImage | undefined, image:
     const expectedPresentation = previous?.opening_presentation
       ? { ...previous.opening_presentation, active: false } : undefined;
     if (!same(image.opening_presentation ?? null, expectedPresentation ?? null)) return false;
-    if (!genericRemixNativeAdvanceConsistent(previous?.generic_remix, image.generic_remix)) return false;
+    if (!historicalGenericRemixNativeAdvanceConsistent(previous?.generic_remix, image.generic_remix,
+      record.generic_native_advance)) return false;
   }
   if (!nativeReceiptMatches(previous, image, record, rows)) return false;
   const relocation = NativeRelocationEvent.safeParse(rows[0]);

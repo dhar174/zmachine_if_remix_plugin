@@ -6,7 +6,8 @@ import { runGeneric } from "../src/native/generic.ts";
 import { decodeZString, detectDynamicRoomReuse, extractQuetzalUmem, extractStatusHeadline, indexZ5Story,
   inspectZ5Checkpoint } from "../src/turn/z5-inspector.ts";
 import { advanceGenericRemixOnNativePlay, applyScenePresentation,
-  genericRemixNativeAdvanceConsistent } from "../src/turn/generic-remix.ts";
+  genericRemixNativeAdvanceConsistent, historicalGenericRemixNativeAdvanceConsistent,
+  legacyGenericRemixNativeAdvanceConsistent } from "../src/turn/generic-remix.ts";
 import type { GenericRemixState } from "../src/turn/generic-remix-contracts.ts";
 
 const twoRoomPath = new URL("../../tests/fixtures/zmachine/two-room/two-room.z5", import.meta.url);
@@ -286,4 +287,17 @@ void test("generic remix rejects notes-only overlay presentation edits and prese
   assert.equal(afterMove.rooms[roomId]?.name, "Original Room");
   assert.deepEqual(afterMove.entities.map((e) => e.id), ["remix:loc-ephemeral", "remix:item-carried"]);
   assert.equal(genericRemixNativeAdvanceConsistent(before, afterMove), true);
+
+  // Candidate 9f88b02 pruned checkpoint artifacts and newly reused room presentations on native Play.
+  const legacy = { ...before, checkpoint_presentation: undefined, dynamic_rooms: [1], rooms: {},
+    entities: [before.entities[1]!], facts: before.facts };
+  assert.equal(legacyGenericRemixNativeAdvanceConsistent(before, legacy), true);
+  assert.equal(genericRemixNativeAdvanceConsistent(before, legacy), false);
+  assert.equal(historicalGenericRemixNativeAdvanceConsistent(before, legacy), true);
+  assert.equal(historicalGenericRemixNativeAdvanceConsistent(before, legacy, "preserve-v1"), false);
+  assert.equal(legacyGenericRemixNativeAdvanceConsistent({ ...before, checkpoint_suspended: true }, legacy), false);
+  assert.equal(legacyGenericRemixNativeAdvanceConsistent(before, { ...legacy, facts: [] }), false);
+  const checkpointOnly: GenericRemixState = { version: "1.0.0", rooms: {}, dynamic_rooms: [], entities: [], facts: [],
+    checkpoint_presentation: { name: "Old checkpoint", updated_at_revision: 1 } };
+  assert.equal(legacyGenericRemixNativeAdvanceConsistent(checkpointOnly, undefined), true);
 });
