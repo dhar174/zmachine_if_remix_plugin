@@ -140,7 +140,7 @@ export function fixtureTools(service: TurnService, origin: string, browserAvaila
         return result.ok ? ok({ status: "CONTEXT" as const, context: result.value }) : result;
       }),
     get_turn_context: route(contextInput, view, scopes.read,
-      "Read the bounded active scene, generic room inspection, and witnessed context. Supply expected_head to require the exact revision, or purpose='native_vocabulary' to fetch the Z5 parser dictionary words.",
+      "Read the bounded active scene, generic room inspection, and witnessed context. Supply expected_head to require the exact revision. In Editor, purpose='native_vocabulary' exposes Z5 dictionary words that may contain spoilers. Withheld object lists mean visibility is unknown.",
       false, false, (who, args) => {
         const access = scoped(who, args);
         if (!args.source_ref) {

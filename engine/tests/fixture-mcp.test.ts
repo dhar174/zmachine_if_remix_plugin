@@ -4228,6 +4228,11 @@ void test("generic Z5 Edit Anywhere customizes mid-game rooms across revisits, a
     const modified = uploaded.modified;
     const orig0 = await read(original);
     assert.equal(orig0.native_inspection?.room.status, "verified");
+    assert.equal(orig0.native_inspection?.object_visibility, "withheld");
+    assert.deepEqual(orig0.native_inspection?.visible_objects, []);
+    assert.deepEqual(orig0.native_inspection?.inventory, []);
+    const playVocabulary = await read(original, { purpose: "native_vocabulary" });
+    assert.equal(playVocabulary.native_vocabulary, undefined);
     if (orig0.native_inspection?.room.status === "verified") {
       assert.equal(orig0.native_inspection.room.short_name, "Stone Courtyard");
     }
@@ -4400,11 +4405,12 @@ void test("generic Z5 Edit Anywhere preserves unverified or reused-room scene ed
     inspect(story, checkpoint) {
       const base = defaultNativeInspectionProvider.inspect(story, checkpoint);
       if (!base) return undefined;
+      const storyHash = createHash("sha256").update(story).digest("hex");
       return {
         ...base,
         room: { status: "unverified", reason: "Simulated dynamically reused room #78." },
-        visible_objects: [],
-        inventory: [],
+        visible_objects: [{ id: `native:${storyHash}:obj:1`, object_number: 1, name: "Hidden mechanism" }],
+        inventory: [{ id: `native:${storyHash}:obj:2`, object_number: 2, name: "Secret token" }],
       };
     },
     vocabulary: (story, sha) => defaultNativeInspectionProvider.vocabulary(story, sha),
@@ -4421,6 +4427,9 @@ void test("generic Z5 Edit Anywhere preserves unverified or reused-room scene ed
     assert.equal((await fixture.post("/beta-version", { ...uploaded.original, version: "edit" })).status, 303);
     const editCtx = await read(modified);
     assert.equal(editCtx.native_inspection?.room.status, "unverified");
+    assert.equal(editCtx.native_inspection?.object_visibility, "unverified");
+    assert.equal(editCtx.native_inspection?.visible_objects[0]?.name, "Hidden mechanism");
+    assert.equal(editCtx.native_inspection?.inventory[0]?.name, "Secret token");
     assert.ok(editCtx.operations.includes("presentation.scene"));
 
     const editReq = {
@@ -4436,6 +4445,10 @@ void test("generic Z5 Edit Anywhere preserves unverified or reused-room scene ed
     assert.equal(receipt.parse(await fixture.call("commit_turn", { ...editReq, candidate_id: stage.candidate_id, diff_digest: stage.diff_digest })).receipt.status, "COMMITTED");
 
     assert.equal((await fixture.post("/beta-version", { ...modified, version: "modified" })).status, 303);
+    const playCtx = await read(modified);
+    assert.equal(playCtx.native_inspection?.object_visibility, "withheld");
+    assert.deepEqual(playCtx.native_inspection?.visible_objects, []);
+    assert.deepEqual(playCtx.native_inspection?.inventory, []);
     const lookRes = receipt.parse(await fixture.call("play_adventure_turn", {
       version,
       target: { ...(await read(modified)).head, request_id: "request:unverified-look-1" },

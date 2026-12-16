@@ -709,7 +709,7 @@ export class TurnService {
     const overlayActive = Boolean(image.generic_remix?.active_overlay_room);
     const canRemixNavigate = Boolean(modifiedGeneric && !draft && !editor &&
       (overlayActive || (genericContext && (genericContext.room_entities.length > 0 || genericContext.remix_inventory.length > 0))));
-    const nativeVocabulary = generic && purpose === "native_vocabulary"
+    const nativeVocabulary = generic && editor && purpose === "native_vocabulary"
       ? (() => {
         const story = this.store.storyFor(access);
         return story ? [...this.inspector.vocabulary(story, checkpoint.story_sha256)] : [];
@@ -723,7 +723,11 @@ export class TurnService {
         return [observation.text, ...(observation.status ? [observation.status] : [])];
       })() } : {}),
       ...(openingPresentation ? { opening_presentation: openingPresentation } : {}),
-      ...(genericInfo?.inspection ? { native_inspection: genericInfo.inspection } : {}),
+      ...(genericInfo?.inspection ? { native_inspection: editor ? {
+        ...genericInfo.inspection, object_visibility: "unverified" as const,
+      } : {
+        ...genericInfo.inspection, object_visibility: "withheld" as const, visible_objects: [], inventory: [],
+      } } : {}),
       ...(nativeVocabulary !== undefined ? { native_vocabulary: nativeVocabulary } : {}),
       ...(genericContext ? { generic_remix: genericContext } : {}),
       head, state: draft ? "draft" : "active", mode: mode.value.mode, story_sha256: checkpoint.story_sha256,

@@ -58,6 +58,7 @@ export const GenericNativeInspection = z.strictObject({
   object_count: z.int().nonnegative(),
   vocabulary_count: z.int().nonnegative(),
   room: z.discriminatedUnion("status", [VerifiedGenericRoom, UnverifiedGenericRoom]),
+  object_visibility: z.enum(["unverified", "withheld"]).optional(),
   visible_objects: z.array(GenericObjectRef).max(32),
   inventory: z.array(GenericObjectRef).max(32),
 });
