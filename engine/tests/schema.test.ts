@@ -8,6 +8,8 @@ import {
 } from "../src/contracts.ts";
 import { candidate, checkpoint, envelope, manifest, proposal, receipt } from "./fixture.ts";
 import { OpeningPresentationAction, OpeningPresentationState } from "../src/turn/presentation-contracts.ts";
+import { GenericRemixState, RemixEntityAction, RemixFactAction, RemixNavigateAction,
+  ScenePresentationAction } from "../src/turn/generic-remix-contracts.ts";
 import { remixStateRef } from "../src/world/model.ts";
 
 const read = (name: string): unknown => JSON.parse(readFileSync(new URL(name, import.meta.url), "utf8"));
@@ -137,4 +139,19 @@ void test("opening presentation schemas enforce bounds, trimming, and backward-c
   const state = OpeningPresentationState.parse({ version: "1.0.0", active: true, name: maxName });
   assert.equal(remixStateRef([], undefined), "blob:" + canonicalDigest([]));
   assert.notEqual(remixStateRef([], undefined, state), remixStateRef([], undefined));
+
+  // Generic remix schemas enforce bounds, trimming, operation invariants, and backward-compatible digest.
+  assert.equal(ScenePresentationAction.safeParse({ kind: "presentation.scene", notes: "M".repeat(2048), name: maxName }).success, true);
+  assert.equal(ScenePresentationAction.safeParse({ kind: "presentation.scene", clear: true }).success, true);
+  assert.equal(ScenePresentationAction.safeParse({ kind: "presentation.scene" }).success, false);
+  assert.equal(ScenePresentationAction.safeParse({ kind: "presentation.scene", notes: " padded " }).success, false);
+  assert.equal(RemixEntityAction.safeParse({ kind: "remix.entity", op: "add", entity_kind: "location", label: "Attic", description: "Dusty beams.", exit_label: "climb up" }).success, true);
+  assert.equal(RemixEntityAction.safeParse({ kind: "remix.entity", op: "add", entity_kind: "location", label: "Attic" }).success, false);
+  assert.equal(RemixFactAction.safeParse({ kind: "remix.fact", op: "set", field: "clue:door", value: "Requires silver key." }).success, true);
+  assert.equal(RemixFactAction.safeParse({ kind: "remix.fact", op: "remove", field: "clue:door", value: "extra" }).success, false);
+  assert.equal(RemixNavigateAction.safeParse({ kind: "remix.navigate", transition: "return" }).success, true);
+  assert.equal(RemixNavigateAction.safeParse({ kind: "remix.navigate", transition: "enter" }).success, false);
+  const remixState = GenericRemixState.parse({ version: "1.0.0", rooms: {}, dynamic_rooms: [], entities: [], facts: [] });
+  assert.equal(remixStateRef([], undefined, state, undefined), remixStateRef([], undefined, state));
+  assert.notEqual(remixStateRef([], undefined, state, remixState), remixStateRef([], undefined, state));
 });

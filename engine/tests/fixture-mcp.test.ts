@@ -4016,7 +4016,7 @@ void test("generic Z5 Edit customizes opening scene, isolates Original, clears o
     }));
     assert.equal(opened.choice, "edit");
     const details0 = take(fixture.service.betaDetails({ owner_id: owner, ...opened.adventure }));
-    assert.equal(details0.edit_support, "generic_opening");
+    assert.equal(details0.edit_support, "generic_anywhere");
     assert.equal(details0.modified_playable, false);
     const modifiedRef = details0.modified;
     const originalRef = details0.original;
@@ -4035,7 +4035,7 @@ void test("generic Z5 Edit customizes opening scene, isolates Original, clears o
     const draftCtx = await read(modifiedRef);
     assert.equal(draftCtx.state, "draft");
     assert.equal(draftCtx.mode, "EDITOR");
-    assert.deepEqual(draftCtx.operations, ["presentation.opening"]);
+    assert.deepEqual(draftCtx.operations, ["presentation.opening", "presentation.scene", "remix.entity", "remix.fact"]);
     const origCtx0 = await read(originalRef);
     assert.equal(outcome.parse(await fixture.call("prepare_turn", {
       version, target: { ...origCtx0.head, request_id: "request:wrong-branch" },
@@ -4148,13 +4148,13 @@ void test("generic Z5 Edit customizes opening scene, isolates Original, clears o
     assert.equal((await fixture.post("/beta-load", { ...restoredOpening.head, save_id: saveLater, request_id: "request:load-later" })).status, 303);
     assert.equal((await read(modifiedRef)).opening_presentation, undefined);
 
-    // Reopening Edit on a second adventure after Original has already advanced still starts Modified at Original's rev-0 root.
+    // Opening Edit from a progressed Original explicitly uses origin="opening" to start at rev 0, while origin="current" starts here!
     const adv2 = take(await fixture.service.uploadBeta(owner, randomUUID(), "original", twoRoom));
     const orig2 = await read(adv2.original);
     await fixture.call("play_adventure_turn", { version, target: { ...orig2.head, request_id: "request:orig2-north" }, action: { kind: "play", input: { kind: "line", text: "north" } } });
     const orig2Advanced = await read(adv2.original);
     assert.equal(orig2Advanced.head.expected_revision, 1);
-    assert.equal((await fixture.post("/beta-version", { ...adv2.original, version: "edit" })).status, 303);
+    assert.equal((await fixture.post("/beta-version", { ...adv2.original, version: "edit", origin: "opening" })).status, 303);
     const mod2Draft = await read(adv2.modified);
     assert.equal(mod2Draft.head.expected_revision, 0);
     assert.match(mod2Draft.native_latest?.join("\n") ?? "", /Stone Courtyard/u);
@@ -4171,7 +4171,7 @@ void test("generic Z5 Edit customizes opening scene, isolates Original, clears o
     assert.equal((await fixture.post("/beta-load", { ...(await read(adv3.original)).head, save_id: preFeatureSave, request_id: "request:load-pre-feature" })).status, 303);
     assert.equal((await read(adv3.original)).opening_presentation, undefined);
     assert.equal((await fixture.post("/beta-version", { ...adv3.original, version: "edit" })).status, 303);
-    assert.deepEqual((await read(adv3.modified)).operations, ["presentation.opening"]);
+    assert.deepEqual((await read(adv3.modified)).operations, ["presentation.opening", "presentation.scene", "remix.entity", "remix.fact"]);
   } finally {
     await fixture.close();
   }
@@ -4194,6 +4194,189 @@ void test("generic Z5 Edit customizes opening scene, isolates Original, clears o
     assert.equal(take(fixture.service.betaDetails({ owner_id: owner, ...adv5.original })).edit_open, false);
   } finally {
     dbBreak.close();
+    await fixture.close();
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+void test("generic Z5 Edit Anywhere customizes mid-game rooms across revisits, anchors entities and overlay rooms, and restores cleanly", async () => {
+  const twoRoom = readFileSync(new URL("../../tests/fixtures/zmachine/two-room/two-room.z5", import.meta.url));
+  const directory = mkdtempSync(join(tmpdir(), "zirp-generic-anywhere-"));
+  const openService = () => harness(directory, true, undefined, "native-z5", Date.now, true, false, undefined, true);
+  let fixture = await openService();
+  const read = async (ref: { session_id: string; branch_id: string }, extra: Record<string, unknown> = {}) =>
+    context.parse(await fixture.call("get_turn_context", { version, ...ref, ...extra })).context;
+
+  async function editorTurn(ref: { session_id: string; branch_id: string }, action: Record<string, unknown>, request_id = "request:" + randomUUID()) {
+    const head = (await read(ref)).head;
+    const req = { version, target: { ...head, request_id }, action };
+    const stage = prepared.parse(await fixture.call("prepare_turn", req));
+    const commitArgs = { ...req, candidate_id: stage.candidate_id, diff_digest: stage.diff_digest };
+    assert.equal(outcome.parse(await fixture.call("commit_turn", commitArgs)).status, "NEEDS_APPROVAL");
+    const review = await fixture.get("/candidate?id=" + encodeURIComponent(stage.candidate_id));
+    assert.equal(review.status, 200);
+    assert.equal((await fixture.post("/approve", { candidate: stage.candidate_id, digest: stage.diff_digest })).status, 200);
+    return { req, stage, commitArgs, committed: receipt.parse(await fixture.call("commit_turn", commitArgs)).receipt, reviewHtml: await review.text() };
+  }
+
+  try {
+    // 1. Advance Play Original to Timber Study, then verify /private-session offers both Edit from here and Edit from opening.
+    const uploaded = take(await fixture.service.uploadBeta(owner, randomUUID(), "original", twoRoom));
+    const original = uploaded.original;
+    const modified = uploaded.modified;
+    const orig0 = await read(original);
+    assert.equal(orig0.native_inspection?.room.status, "verified");
+    if (orig0.native_inspection?.room.status === "verified") {
+      assert.equal(orig0.native_inspection.room.short_name, "Stone Courtyard");
+    }
+    await fixture.call("play_adventure_turn", { version, target: { ...orig0.head, request_id: "request:orig-north" },
+      action: { kind: "play", input: { kind: "line", text: "north" } } });
+    const origAtStudy = await read(original);
+    assert.equal(origAtStudy.native_inspection?.room.status, "verified");
+    if (origAtStudy.native_inspection?.room.status === "verified") {
+      assert.equal(origAtStudy.native_inspection.room.short_name, "Timber Study");
+    }
+
+    const origPageHtml = await (await fixture.get("/private-session?session_id=" + encodeURIComponent(original.session_id) + "&branch_id=" + encodeURIComponent(original.branch_id))).text();
+    assert.ok(origPageHtml.includes("Edit from here") && origPageHtml.includes("Edit from opening"));
+    assert.ok(!origPageHtml.includes('value="modified"'));
+
+    // Click Edit from here (default origin="current"): draft starts right inside Timber Study!
+    assert.equal((await fixture.post("/beta-version", { ...original, version: "edit", origin: "current" })).status, 303);
+    const modDraft = await read(modified);
+    assert.equal(modDraft.state, "draft");
+    assert.equal(modDraft.mode, "EDITOR");
+    assert.equal(modDraft.head.expected_revision, 0);
+    assert.equal(modDraft.native_inspection?.room.status, "verified");
+    if (modDraft.native_inspection?.room.status === "verified") {
+      assert.equal(modDraft.native_inspection.room.short_name, "Timber Study");
+    }
+    assert.equal(modDraft.generic_remix?.location_scope, "native_room");
+    assert.equal(modDraft.generic_remix?.persists_on_revisit, true);
+    assert.ok(!modDraft.operations.includes("presentation.opening"));
+    assert.ok(modDraft.operations.includes("presentation.scene"));
+    assert.ok(modDraft.operations.includes("remix.entity"));
+    assert.ok(modDraft.operations.includes("remix.fact"));
+    assert.equal(modDraft.native_vocabulary, undefined);
+
+    // On-demand vocabulary grounding returns decoded V5 dictionary words.
+    const vocabCtx = await read(modified, { purpose: "native_vocabulary" });
+    assert.ok(vocabCtx.native_vocabulary?.includes("north") && vocabCtx.native_vocabulary.includes("south"));
+
+    // 2. Edit Timber Study presentation (with XSS chars), add remix item, NPC, fact, and enterable overlay room!
+    const sceneEdit = await editorTurn(modified, {
+      kind: "presentation.scene", name: "Clockwork <script>Study</script>",
+      description: "Brass gears tick inside the oak bookshelves.", notes: "Player discovered secret study.",
+    });
+    assert.ok(sceneEdit.reviewHtml.toLowerCase().includes("persists on revisit") && sceneEdit.reviewHtml.includes("&lt;script&gt;Study&lt;/script&gt;"));
+    assert.ok(!sceneEdit.reviewHtml.includes("<script>Study</script>"));
+
+    await editorTurn(modified, { kind: "remix.entity", op: "add", entity_kind: "item", label: "Brass Compass", description: "Always points north." });
+    await editorTurn(modified, { kind: "remix.entity", op: "add", entity_kind: "character", label: "Archivist", description: "Studies clockwork blueprints." });
+    await editorTurn(modified, { kind: "remix.fact", op: "set", subject: "room", field: "clue:attic", value: "A pull-down ladder hides above.", visibility: "player" });
+    await editorTurn(modified, { kind: "remix.fact", op: "set", subject: "room", field: "secret:note", value: "Owner-only DM secret.", visibility: "owner" });
+    await editorTurn(modified, { kind: "remix.entity", op: "add", entity_kind: "location", label: "Secret Attic", description: "Dust motes drift over forgotten clockwork schematics.", exit_label: "climb ladder" });
+
+    const studyEditor = await read(modified);
+    assert.equal(studyEditor.state, "active");
+    const compassId = studyEditor.generic_remix?.room_entities.find((e) => e.kind === "item")?.id;
+    const archivistId = studyEditor.generic_remix?.room_entities.find((e) => e.kind === "character")?.id;
+    const atticId = studyEditor.generic_remix?.room_entities.find((e) => e.kind === "location")?.id;
+    assert.ok(compassId && archivistId && atticId);
+    assert.equal(studyEditor.generic_remix?.room_facts.length, 2); // Both player and owner facts visible in EDITOR mode!
+
+    // 3. Switch to Play Modified: verify owner-only fact is redacted, then enter Secret Attic, pause native VM, take item, interact, return!
+    assert.equal((await fixture.post("/beta-version", { ...modified, version: "modified" })).status, 303);
+    const studyPlay = await read(modified);
+    assert.equal(studyPlay.mode, "PLAY");
+    assert.equal(studyPlay.generic_remix?.room_facts.length, 1);
+    assert.equal(studyPlay.generic_remix?.room_facts[0]?.field, "clue:attic");
+    assert.ok(studyPlay.operations.includes("play") && studyPlay.operations.includes("remix.navigate"));
+
+    const studyHtml = await (await fixture.get("/private-session?session_id=" + encodeURIComponent(modified.session_id) + "&branch_id=" + encodeURIComponent(modified.branch_id))).text();
+    assert.ok(studyHtml.includes("Edit this scene") && studyHtml.includes("Clockwork &lt;script&gt;Study&lt;/script&gt;") && studyHtml.includes("Secret Attic"));
+
+    // Enter Secret Attic via play_adventure_turn (native VM pauses!)
+    await fixture.call("play_adventure_turn", { version, target: { ...studyPlay.head, request_id: "request:enter-attic" },
+      action: { kind: "remix.navigate", transition: "enter", target_id: atticId } });
+    const inAttic = await read(modified);
+    assert.equal(inAttic.generic_remix?.location_scope, "overlay_room");
+    assert.equal(inAttic.generic_remix?.active_overlay_room?.native_paused, true);
+    assert.ok(!inAttic.operations.includes("play") && inAttic.operations.includes("remix.navigate"));
+    // Native play is rejected while paused in overlay room!
+    assert.equal(outcome.parse(await fixture.call("play_adventure_turn", {
+      version, target: { ...inAttic.head, request_id: "request:blocked-native-play" },
+      action: { kind: "play", input: { kind: "line", text: "south" } },
+    })).status, "CAPABILITY_MISSING");
+
+    // Interact inside overlay room & save paused overlay state!
+    const interactRes = receipt.parse(await fixture.call("play_adventure_turn", { version, target: { ...inAttic.head, request_id: "request:attic-interact" },
+      action: { kind: "remix.navigate", transition: "interact", text: "Examined the gears." } }));
+    assert.equal(interactRes.receipt.status, "COMMITTED");
+    const saveInAttic = await saveCombined(fixture, (await read(modified)).head, "request:save-attic");
+
+    // Return to Timber Study, take Brass Compass into remix_inventory, then walk south to Stone Courtyard!
+    const returnRaw = await fixture.call("play_adventure_turn", { version, target: { ...(await read(modified)).head, request_id: "request:return-study" },
+      action: { kind: "remix.navigate", transition: "return" } });
+    const returnRes = receipt.safeParse(returnRaw);
+    assert.ok(returnRes.success, JSON.stringify(returnRaw));
+    assert.equal(returnRes.data.receipt.status, "COMMITTED");
+    const backStudy = await read(modified);
+    assert.equal(backStudy.generic_remix?.active_overlay_room, undefined);
+    assert.ok(backStudy.operations.includes("play"));
+    await fixture.call("play_adventure_turn", { version, target: { ...backStudy.head, request_id: "request:take-compass" },
+      action: { kind: "remix.navigate", transition: "take", target_id: compassId } });
+
+    const saveAtStudy = await saveCombined(fixture, (await read(modified)).head, "request:save-study");
+    await fixture.call("play_adventure_turn", { version, target: { ...(await read(modified)).head, request_id: "request:mod-south" },
+      action: { kind: "play", input: { kind: "line", text: "south" } } });
+    const atCourtyard = await read(modified);
+    assert.equal(atCourtyard.native_inspection?.room.status, "verified");
+    if (atCourtyard.native_inspection?.room.status === "verified") {
+      assert.equal(atCourtyard.native_inspection.room.short_name, "Stone Courtyard");
+    }
+    // Timber Study presentation & NPC/door do NOT appear in Stone Courtyard, while Brass Compass stays in remix_inventory!
+    assert.equal(atCourtyard.generic_remix?.scene_presentation, undefined);
+    assert.equal(atCourtyard.generic_remix?.room_entities.length, 0);
+    assert.deepEqual(atCourtyard.generic_remix?.remix_inventory.map((i) => i.id), [compassId]);
+
+    // 4. Revisit Timber Study: ALL Timber Study edits (presentation, NPC, facts, Secret Attic door) reappear automatically!
+    await fixture.call("play_adventure_turn", { version, target: { ...atCourtyard.head, request_id: "request:mod-north-back" },
+      action: { kind: "play", input: { kind: "line", text: "north" } } });
+    const revisitedStudy = await read(modified);
+    assert.equal(revisitedStudy.generic_remix?.scene_presentation?.name, "Clockwork <script>Study</script>");
+    assert.ok(revisitedStudy.generic_remix?.room_entities.some((e) => e.id === archivistId));
+    assert.ok(revisitedStudy.generic_remix?.room_entities.some((e) => e.id === atticId));
+    assert.equal(revisitedStudy.generic_remix?.room_facts.length, 1);
+
+    // 5. Switch to Edit mid-game, drop/update, switch back to Play, restart coordinator, and restore both saves cleanly!
+    assert.equal((await fixture.post("/beta-version", { ...modified, version: "edit" })).status, 303);
+    await editorTurn(modified, { kind: "presentation.scene", name: "Clockwork Library" });
+    assert.equal((await fixture.post("/beta-version", { ...modified, version: "modified" })).status, 303);
+
+    await fixture.close();
+    fixture = await openService();
+    const afterRestart = await read(modified);
+    assert.equal(afterRestart.generic_remix?.scene_presentation?.name, "Clockwork Library");
+
+    // Restore paused Attic save and verify overlay room + paused VM come back together!
+    assert.equal((await fixture.post("/beta-load", { ...afterRestart.head, save_id: saveInAttic, request_id: "request:load-attic" })).status, 303);
+    const restoredAttic = await read(modified);
+    assert.equal(restoredAttic.generic_remix?.location_scope, "overlay_room");
+    assert.equal(restoredAttic.generic_remix?.active_overlay_room?.room_id, atticId);
+    assert.ok(!restoredAttic.operations.includes("play"));
+
+    // Restore Timber Study save and confirm we can still step south immediately.
+    assert.equal((await fixture.post("/beta-load", { ...restoredAttic.head, save_id: saveAtStudy, request_id: "request:load-study" })).status, 303);
+    const restoredStudy = await read(modified);
+    assert.equal(restoredStudy.generic_remix?.scene_presentation?.name, "Clockwork <script>Study</script>");
+    assert.deepEqual(restoredStudy.generic_remix?.remix_inventory.map((i) => i.id), [compassId]);
+    assert.equal(outcome.parse(await fixture.call("play_adventure_turn", {
+      version, target: { ...restoredStudy.head, request_id: "request:after-restore-south" },
+      action: { kind: "play", input: { kind: "line", text: "south" } },
+    })).status, "COMMITTED");
+    assert.deepEqual(await read(original), origAtStudy);
+  } finally {
     await fixture.close();
     rmSync(directory, { recursive: true, force: true });
   }

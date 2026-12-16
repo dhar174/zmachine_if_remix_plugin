@@ -6,6 +6,7 @@ import type { Authority } from "./authority.ts";
 import { storyUploadBytes } from "../native/checkpoint.ts";
 import { capture, digest, opaque, requestId, sessionRef, subset, target } from "../fixture/session-contracts.ts";
 import type { TurnService } from "../turn/service.ts";
+import { GenericRemixDiffPreview } from "../turn/generic-remix-contracts.ts";
 import { restoreId, saveId } from "../fixture/recovery-contracts.ts";
 import { portableBytes, uploadPurpose } from "../fixture/portable-session.ts";
 
@@ -99,10 +100,11 @@ export function browserControl(authority: Pick<Authority, "display" | "confirm" 
         const access = { ...scope.data, owner_id: session.owner };
         const beta = fixture.betaDetails(access);
         if (beta.ok) {
-          const { modified, modified_playable, edit_open, edit_support, context, saves } = beta.value;
+          const { modified, modified_playable, modified_exists, original_progressed, opening_editable,
+            edit_open, edit_support, context, saves } = beta.value;
           const fields = hidden("session_id", scope.data.session_id) + hidden("branch_id", scope.data.branch_id);
-          const choose = (version: string, label: string) => `<form method="post" action="/beta-version">
-            ${csrfField}${fields}${hidden("version", version)}<button>${label}</button></form>`;
+          const choose = (version: string, label: string, extraFields = "") => `<form method="post" action="/beta-version">
+            ${csrfField}${fields}${hidden("version", version)}${extraFields}<button>${label}</button></form>`;
           const current = context?.head;
           const editingVersion = scope.data.branch_id === modified.branch_id;
           const opened = !editingVersion ? "Original" : context?.state === "active" ? "Modified" : "Edit draft";
@@ -116,10 +118,14 @@ export function browserControl(authority: Pick<Authority, "display" | "confirm" 
             ? `<p><a href="/fixture-control?session_id=${encodeURIComponent(current.session_id)}&amp;branch_id=${encodeURIComponent(current.branch_id)}&amp;request_id=request:${randomUUID()}">Open existing Editor controls</a></p>` : "";
           const editNotice = edit_support === "verified"
             ? "Verified fixture adapter available. Its starting scene is separate from Original progress."
-            : edit_support === "generic_opening"
-              ? context?.operations.includes("presentation.opening")
-                ? "Generic opening presentation editing is active. Ask your AI client to propose a new opening name or description, then approve the exact change in your browser."
-                : "This branch has moved beyond the opening. Generic opening presentation editing is available only at the opening prompt."
+            : edit_support === "generic_anywhere"
+              ? context?.pending_input === "halted"
+                ? "This adventure has halted and cannot stage further remix edits."
+                : context?.generic_remix?.location_scope === "native_room"
+                  ? `Generic Z5 Edit mode is active for verified native room ${escaped(context.native_inspection?.room.status === "verified" ? context.native_inspection.room.short_name : context.generic_remix.anchor_id)} (edits persist on revisit). Ask your AI client to propose scene text, items, NPCs, facts, or added rooms, then approve the exact change in your browser.`
+                  : context?.generic_remix?.location_scope === "overlay_room"
+                    ? `Generic Z5 Edit mode is active inside overlay room ${escaped(context.generic_remix.active_overlay_room?.label ?? context.generic_remix.anchor_id)}.`
+                    : "Generic Z5 Edit mode is active at this checkpoint (unverified room: scene edits apply at this checkpoint and clear on the next native turn unless anchored in a verified room)."
               : edit_support === "unsupported" ? "Draft saved. Native editing is unsupported for this story and build."
                 : "Native edit support has not yet been verified.";
           const openingSection = context?.opening_presentation
@@ -128,14 +134,61 @@ export function browserControl(authority: Pick<Authority, "display" | "confirm" 
             }${
               context.opening_presentation.description !== undefined ? `<dt>Opening description</dt><dd><pre>${escaped(context.opening_presentation.description)}</pre></dd>` : ""
             }</dl></section>` : "";
-          page(opened, choose("original", "Play Original") + choose("edit", edit_open ? "Reopen Edit" : "Edit") +
+          const remix = context?.generic_remix;
+          const scopeBadge = remix
+            ? remix.location_scope === "native_room" && context.native_inspection?.room.status === "verified"
+              ? `Persists on revisit: Room #${context.native_inspection.room.object_number} (${escaped(context.native_inspection.room.short_name || remix.anchor_id)})`
+              : remix.location_scope === "overlay_room"
+                ? `Added remix room (${escaped(remix.active_overlay_room?.label ?? remix.anchor_id)})`
+                : "Current checkpoint only (not persisted across revisits)"
+            : "";
+          const remixSection = remix && (remix.scene_presentation || remix.active_overlay_room ||
+              remix.room_entities.length > 0 || remix.remix_inventory.length > 0 || remix.room_facts.length > 0)
+            ? `<section><h2>Remix scene</h2><p><strong>Scope:</strong> ${scopeBadge}</p>${
+              remix.active_overlay_room
+                ? `<p><em>Native VM paused (${escaped(remix.active_overlay_room.native_anchor_id)}). Use your AI client to return when ready.</em></p>`
+                : ""
+            }${
+              remix.scene_presentation ? `<dl>${
+                remix.scene_presentation.name !== undefined ? `<dt>Scene name</dt><dd>${escaped(remix.scene_presentation.name)}</dd>` : ""
+              }${
+                remix.scene_presentation.description !== undefined ? `<dt>Scene description</dt><dd><pre>${escaped(remix.scene_presentation.description)}</pre></dd>` : ""
+              }${
+                remix.scene_presentation.notes !== undefined ? `<dt>Remix notes</dt><dd><pre>${escaped(remix.scene_presentation.notes)}</pre></dd>` : ""
+              }</dl>` : ""
+            }${
+              remix.room_entities.length > 0 ? `<h3>Remix elements here</h3><ul>${
+                remix.room_entities.map((e) => `<li><strong>${escaped(e.kind)}:</strong> ${escaped(e.label)}${e.exit_label ? ` (exit: ${escaped(e.exit_label)})` : ""}${e.description ? ` — ${escaped(e.description)}` : ""}</li>`).join("")
+              }</ul>` : ""
+            }${
+              remix.remix_inventory.length > 0 ? `<h3>Remix inventory</h3><ul>${
+                remix.remix_inventory.map((i) => `<li>${escaped(i.label)}${i.description ? ` — ${escaped(i.description)}` : ""}</li>`).join("")
+              }</ul>` : ""
+            }${
+              remix.room_facts.length > 0 ? `<h3>Remix facts</h3><ul>${
+                remix.room_facts.map((f) => `<li>${escaped(f.field)}: ${escaped(f.value)}</li>`).join("")
+              }</ul>` : ""
+            }</section>` : "";
+          const insp = context?.native_inspection;
+          const inspectionSection = insp
+            ? `<details><summary>Native inspection (${escaped(insp.compiler)}${insp.compiler_version ? " " + escaped(insp.compiler_version) : ""}, ${insp.object_count} objects, ${insp.vocabulary_count} dict words)</summary><p>Room status: ${
+              insp.room.status === "verified"
+                ? `verified #${insp.room.object_number} (${escaped(insp.room.short_name)})`
+                : `unverified (${escaped(insp.room.reason)})`
+            }</p></details>` : "";
+          const editButtons = !modified_exists && original_progressed && edit_support === "generic_anywhere"
+            ? choose("edit", "Edit from here", hidden("origin", "current")) +
+              (opening_editable ? choose("edit", "Edit from opening", hidden("origin", "opening")) : "")
+            : choose("edit", editingVersion && context?.state === "active" && context?.mode === "PLAY" ? "Edit this scene" : edit_open ? "Reopen Edit" : "Edit");
+          page(opened, choose("original", "Play Original") + editButtons +
             (modified_playable ? choose("modified", "Play Modified") : "") +
             (editingVersion && context?.mode !== "PLAY" ? `<p>${editNotice}</p>` : "") + controls +
             (current ? `<p>To continue in a new chat, use this version’s session and branch.</p>
               <dl><dt>Session</dt><dd>${escaped(current.session_id)}</dd><dt>Branch</dt><dd>${escaped(current.branch_id)}</dd></dl>` : "") +
             (context?.restored_from ? `<p>Continued from saved revision ${context.restored_from.expected_revision}.</p>` : "") +
-            openingSection +
+            openingSection + remixSection +
             (context?.native_latest ? `<details><summary>Latest story output</summary><pre>${escaped(context.native_latest.join("\n"))}</pre></details>` : "") +
+            inspectionSection +
             (restore ? `<h2>Saves for this version</h2><ul>${restore}</ul>` : "") +
             `<form method="post" action="/private-delete">${csrfField}${fields}
             <label><input type="checkbox" name="confirmed" value="yes" required> Delete this adventure, both versions, and their saves</label>
@@ -292,10 +345,11 @@ export function browserControl(authority: Pick<Authority, "display" | "confirm" 
         if (!id.success) return reply(404, { error: "UNAVAILABLE" });
         const display = authority.display(session.owner, id.data);
         if (!display.ok) return result(display);
+        const decodedDiff = JSON.parse(display.value.diff) as unknown;
         const openingDiff = z.object({ opening_presentation: z.object({
           prior: z.object({ name: z.string().optional(), description: z.string().optional() }).nullable(),
           proposed: z.object({ name: z.string().optional(), description: z.string().optional() }),
-        }).optional() }).safeParse(JSON.parse(display.value.diff) as unknown);
+        }).optional() }).safeParse(decodedDiff);
         const openingSummary = openingDiff.success && openingDiff.data.opening_presentation ? (() => {
           const { prior, proposed } = openingDiff.data.opening_presentation;
           const renderSide = (title: string, side: { name?: string | undefined; description?: string | undefined } | null) =>
@@ -306,7 +360,19 @@ export function browserControl(authority: Pick<Authority, "display" | "confirm" 
             }</dl>`);
           return `<section><h2>Opening presentation change</h2>${renderSide("Prior presentation", prior)}${renderSide("Proposed presentation", proposed)}</section>`;
         })() : "";
-        page("Review Editor change", `${openingSummary}<pre>${escaped(display.value.diff)}</pre><form method="post" action="/approve">${hidden("candidate", id.data)}${hidden("digest", display.value.digest)}${csrfField}<button>Approve this exact change</button></form>`);
+        const genericDiff = z.object({ generic_remix: GenericRemixDiffPreview.optional() }).safeParse(decodedDiff);
+        const genericSummary = genericDiff.success && genericDiff.data.generic_remix ? (() => {
+          const g = genericDiff.data.generic_remix;
+          const scopeDesc = g.location_scope === "native_room"
+            ? `Verified native room${g.native_room_name ? `: ${escaped(g.native_room_name)}` : ""} (${escaped(g.anchor_id)}, persists on revisit)`
+            : g.location_scope === "overlay_room"
+              ? `Overlay room (${escaped(g.anchor_id)})`
+              : "Current checkpoint only (clears on next native move)";
+          return `<section><h2>Generic remix change (${escaped(g.action_kind)})</h2><p><strong>Target:</strong> ${scopeDesc}</p>` +
+            `<h3>Prior</h3><pre>${escaped(JSON.stringify(g.prior, null, 2))}</pre>` +
+            `<h3>Proposed</h3><pre>${escaped(JSON.stringify(g.proposed, null, 2))}</pre></section>`;
+        })() : "";
+        page("Review Editor change", `${openingSummary}${genericSummary}<pre>${escaped(display.value.diff)}</pre><form method="post" action="/approve">${hidden("candidate", id.data)}${hidden("digest", display.value.digest)}${csrfField}<button>Approve this exact change</button></form>`);
         return;
       }
       if (request.method !== "POST") return reply(404, { error: "UNAVAILABLE" });
@@ -350,10 +416,13 @@ export function browserControl(authority: Pick<Authority, "display" | "confirm" 
         return reply(403, { error: "CONTROL_CSRF" });
       }
       if (fixture?.privateZ5Beta && url.pathname === "/beta-version") {
-        const parsed = sessionRef.extend({ version: z.enum(["original", "edit", "modified"]) }).safeParse(data);
+        const parsed = sessionRef.extend({
+          version: z.enum(["original", "edit", "modified"]),
+          origin: z.enum(["current", "opening"]).default("current"),
+        }).safeParse(data);
         if (!parsed.success) return reply(400, { error: "INVALID_CONTROL" });
-        const { version, ...reference } = parsed.data;
-        const chosen = await fixture.chooseBetaVersion({ ...reference, owner_id: session.owner }, version);
+        const { version, origin: chosenOrigin, ...reference } = parsed.data;
+        const chosen = await fixture.chooseBetaVersion({ ...reference, owner_id: session.owner }, version, chosenOrigin);
         if (!chosen.ok) return result(chosen);
         return redirectAdventure(parsed.data.version === "original" ? chosen.value.original : chosen.value.modified);
       }

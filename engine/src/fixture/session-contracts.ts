@@ -7,6 +7,9 @@ import { Offer, OfferAccept, RuleDefinition, RuleStep } from "../world/rule-cont
 import { BridgeAction, BridgeReceipt, BridgeScene, pedestalAnchor } from "../turn/bridge-contracts.ts";
 import { ContextRetrieval, GroundedClaim, maxGroundedClaims, ReadExplanation } from "./read-contracts.ts";
 import { OpeningPresentationAction, OpeningPresentationContext } from "../turn/presentation-contracts.ts";
+import { GenericRemixContext, RemixEntityAction, RemixFactAction, RemixNavigateAction,
+  ScenePresentationAction, isGenericRemixEditorAction } from "../turn/generic-remix-contracts.ts";
+import { GenericNativeInspection } from "../turn/z5-inspector.ts";
 
 const version = z.literal("1.0.0");
 export const opaque = (prefix: string) => z.string().regex(new RegExp("^" + prefix + ":[0-9a-f-]{36}$", "u"));
@@ -38,18 +41,19 @@ const generate = z.strictObject({ kind: z.literal("overlay.generate"), entity: z
 ]) });
 const inventory = z.strictObject({ kind: z.literal("overlay.inventory"), operation: z.enum(["take", "drop", "grant"]), item_id: overlayId });
 export const requestAction = z.discriminatedUnion("kind", [
-  play, directive, speech, install, generate, inventory, OfferAccept, NativeRelocation, ...BridgeAction.options, OpeningPresentationAction,
+  play, directive, speech, install, generate, inventory, OfferAccept, NativeRelocation, ...BridgeAction.options,
+  OpeningPresentationAction, ScenePresentationAction, RemixEntityAction, RemixFactAction, RemixNavigateAction,
 ]);
-export const adventurePlayAction = play;
+export const adventurePlayAction = z.discriminatedUnion("kind", [play, RemixNavigateAction]);
 export const preparedAction = z.discriminatedUnion("kind", [
   play, directive.extend({ interpretation: ModelInterpretation }), speech, install, generate, inventory, OfferAccept, NativeRelocation, ...BridgeAction.options,
-  OpeningPresentationAction,
+  OpeningPresentationAction, ScenePresentationAction, RemixEntityAction, RemixFactAction, RemixNavigateAction,
   z.strictObject({ kind: z.literal("mixed") }),
 ]);
 export type OverlayAction = z.infer<typeof generate> | z.infer<typeof inventory>;
 export function isEditorAction(action: z.infer<typeof requestAction> | { kind: "mixed" }): boolean {
   return action.kind === "directive" || action.kind === "bridge.author" || action.kind === "native.relocate" ||
-    action.kind === "presentation.opening" ||
+    action.kind === "presentation.opening" || isGenericRemixEditorAction(action) ||
     action.kind === "rule.install" && action.mode === "EDITOR" ||
     action.kind === "overlay.inventory" && action.operation === "grant";
 }
@@ -76,7 +80,8 @@ export const fixtureContext = z.strictObject({
   story_sha256: digest, pending_input: z.enum(["line", "character", "halted"]).nullable(),
   operations: z.array(z.enum(["initial_directive", "play", "editor_assignment", "policy_amendment", "inspect",
     "overlay.speech", "overlay.generate", "overlay.inventory", "rule.install", "offer.accept",
-    "bridge.author", "bridge.generate", "bridge.enter", "bridge.return", "native.inspect", "native.relocate", "presentation.opening"])),
+    "bridge.author", "bridge.generate", "bridge.enter", "bridge.return", "native.inspect", "native.relocate",
+    "presentation.opening", "presentation.scene", "remix.entity", "remix.fact", "remix.navigate"])),
   extension_anchor: z.literal(pedestalAnchor).optional(),
   bridge: BridgeScene.optional(),
   pending_offers: z.array(Offer.omit({ consumed_by: true })).max(32).optional(),
@@ -89,6 +94,9 @@ export const fixtureContext = z.strictObject({
   adventure: z.strictObject({ version: z.enum(["original", "modified"]), generic: z.boolean() }).optional(),
   native_latest: z.array(z.string()).max(2).optional(),
   opening_presentation: OpeningPresentationContext.optional(),
+  native_inspection: GenericNativeInspection.optional(),
+  native_vocabulary: z.array(z.string()).max(4096).optional(),
+  generic_remix: GenericRemixContext.optional(),
 });
 export const compilerView = z.strictObject({
   source_ref: opaque("source"), source_id: z.string(), text: z.string(),
@@ -113,4 +121,5 @@ export const receiptView = z.strictObject({
   behavior_steps: z.array(RuleStep).max(32).optional(),
   bridge: BridgeReceipt.optional(),
   opening_presentation: OpeningPresentationContext.optional(),
+  generic_remix: GenericRemixContext.optional(),
 });

@@ -17,6 +17,8 @@ import { runWorldPlan, WorldOperationError } from "./operations.ts";
 import { isBridgeAction, pedestalRegion } from "../turn/bridge-contracts.ts";
 import { bridgeImageValid, bridgeReceipt, bridgeTransition, sameFrozenNative } from "../turn/extension-bridge.ts";
 import { OpeningPresentationEvent, openingPresentationCapability, openingPresentationFields } from "../turn/presentation-contracts.ts";
+import { GenericRemixEvent, GenericRemixPlanningSnapshot, isGenericRemixAction, isGenericRemixEditorAction } from "../turn/generic-remix-contracts.ts";
+import { applyGenericRemixTransition, genericRemixCapabilityFor, genericRemixNativeAdvanceConsistent } from "../turn/generic-remix.ts";
 import { genericOpeningView } from "../turn/execution.ts";
 
 const same = (left: CanonicalValue, right: CanonicalValue) => canonicalJson(left) === canonicalJson(right);
@@ -41,8 +43,14 @@ export function receiptWorldTurn(record: DurableReceipt | null | undefined, dura
   }
 }
 
+type GenericRemixTurn = {
+  proposal: ResolverProposal;
+  anchor: Pick<GenericRemixPlanningSnapshot, "location_scope" | "anchor_id" | "persists_on_revisit" | "native_room_name">;
+};
+
 export function worldTransitionValid(previous: TurnImage | undefined, image: TurnImage,
-  rows: readonly Json[], request: DurableReceipt["receipt"]["request_id"] | undefined, turn?: WorldTurn, budget?: TurnBudget): boolean {
+  rows: readonly Json[], request: DurableReceipt["receipt"]["request_id"] | undefined, turn?: WorldTurn, budget?: TurnBudget,
+  genericRemix?: GenericRemixTurn): boolean {
   const world = image.snapshot.world;
   const prior = previous?.snapshot.world;
   const nextBridge = image.checkpoint.bridge;
@@ -50,6 +58,7 @@ export function worldTransitionValid(previous: TurnImage | undefined, image: Tur
   const operations = turn?.proposal.operations;
   const action = operations?.[0];
   if (image.snapshot.extension_anchor || !bridgeImageValid(image)) return false;
+  if (genericRemix && genericRemix.proposal.operations.length !== 1) return false;
   if (action && isBridgeAction(action)) {
     if (!previous || !turn || !nextBridge || !world || operations?.length !== 1 || !request ||
         turn.proposal.amendment || image.amendment || (budget && budget.remaining() <= 0)) return false;
@@ -173,12 +182,14 @@ export function persistedTransitionValid(previous: TurnImage | undefined, image:
   if (prior && (isNativeStory(prior.story_sha256) || isNativeStory(current.story_sha256) || isGenericNative(prior) || isGenericNative(current)) &&
       (prior.story_sha256 !== current.story_sha256 || prior.runtime_build !== current.runtime_build ||
         prior.adapter_build !== current.adapter_build || prior.checkpoint_format !== current.checkpoint_format)) return false;
-  if (!worldTransitionValid(previous, image, rows, record?.receipt.request_id, receiptWorldTurn(record, durableDigest))) return false;
+  if (!worldTransitionValid(previous, image, rows, record?.receipt.request_id, receiptWorldTurn(record, durableDigest), undefined,
+      record?.generic_remix)) return false;
   if (!record && previous && isGenericNative(current)) {
     return rows.length === 0 && same(previous.native, image.native) && same(previous.checkpoint.clocks, current.clocks) &&
       prior?.policy_ref === current.policy_ref && same(previous.checkpoint.native_state, current.native_state) &&
       prior?.remix_state_ref === current.remix_state_ref &&
-      same(previous.opening_presentation ?? null, image.opening_presentation ?? null);
+      same(previous.opening_presentation ?? null, image.opening_presentation ?? null) &&
+      same(previous.generic_remix ?? null, image.generic_remix ?? null);
   }
   if (!record) return !hasRelocationEvent(rows) && (!image.checkpoint.bridge || previous !== undefined && sameFrozenNative(previous, image) &&
     previous.checkpoint.clocks.overlay === image.checkpoint.clocks.overlay);
@@ -188,24 +199,68 @@ export function persistedTransitionValid(previous: TurnImage | undefined, image:
     if (!presentation?.active || !genericOpeningView(image) ||
         !same(openingPresentationFields(presentation), openingPresentationFields(event)) ||
         record.capability_ids.length !== 1 || record.capability_ids[0] !== openingPresentationCapability ||
-        record.rule_ids.length > 0 || record.bridge || record.world_proposal ||
+        record.rule_ids.length > 0 || record.bridge || record.world_proposal || record.generic_remix ||
         record.receipt.visibility !== "owner" || record.receipt.in_fiction_result !== "success" ||
         record.receipt.time_cost !== 0 || record.receipt.native_output.length > 0 ||
         record.receipt.narration_facts.length > 0 || image.amendment !== null ||
         current.policy_revision !== 0 || current.clocks.native !== 0 || current.clocks.overlay !== 0 ||
         current.clocks.policy !== "native_running") return false;
-    if (!previous) return current.revision === 1;
+    if (!previous) return current.revision === 1 && image.generic_remix === undefined;
     return isGenericNative(previous.checkpoint) && previous.opening_presentation?.active === true &&
       current.revision === previous.checkpoint.revision + 1 &&
       same(previous.native, image.native) && same(previous.checkpoint.native_state, current.native_state) &&
       same(previous.checkpoint.clocks, current.clocks) && previous.checkpoint.policy_ref === current.policy_ref &&
+      same(previous.generic_remix ?? null, image.generic_remix ?? null) &&
       !same(previous.opening_presentation, presentation);
   }
+  if (isGenericNative(current) && rows.length === 1 && GenericRemixEvent.safeParse(rows[0]).success) {
+    const gr = record.generic_remix;
+    const action = gr?.proposal.operations[0];
+    if (!gr || gr.proposal.operations.length !== 1 || !action || !isGenericRemixAction(action) ||
+        record.bridge || record.world_proposal || record.rule_ids.length > 0 ||
+        record.capability_ids.length !== 1 || record.capability_ids[0] !== genericRemixCapabilityFor(action) ||
+        gr.proposal.request_id !== record.receipt.request_id || image.amendment !== null ||
+        current.policy_revision !== 0 || current.clocks.native !== 0) return false;
+    const editor = isGenericRemixEditorAction(action);
+    if (record.receipt.visibility !== (editor ? "owner" : "player") || gr.proposal.mode !== (editor ? "EDITOR" : "PLAY") ||
+        record.receipt.in_fiction_result !== "success" || record.receipt.native_output.length > 0) return false;
+    const simulatedBefore = previous ?? {
+      checkpoint: {
+        story_sha256: current.story_sha256,
+        revision: 0,
+        checkpoint_format: current.checkpoint_format,
+        native_state: current.native_state,
+        clocks: { policy: "native_running" as const },
+      },
+    };
+    if (previous) {
+      if (!isGenericNative(previous.checkpoint) || current.revision !== previous.checkpoint.revision + 1 ||
+          !same(previous.native, image.native) || !same(previous.checkpoint.native_state, current.native_state) ||
+          previous.checkpoint.policy_ref !== current.policy_ref) return false;
+    } else if (current.revision !== 1 || action.kind === "remix.navigate") {
+      return false;
+    }
+    const replay = applyGenericRemixTransition(simulatedBefore, action, gr.anchor, canonicalDigest(gr.proposal));
+    if (!replay.ok) return false;
+    const expectedOverlay = (previous?.checkpoint.clocks.overlay ?? 0) + (replay.value.time === "overlay" ? 1 : 0);
+    const expectedPresentation = replay.value.time === "overlay" && previous?.opening_presentation
+      ? { ...previous.opening_presentation, active: false } : previous?.opening_presentation;
+    const nextPolicy = action.kind === "remix.navigate" && (action.transition === "enter" || action.transition === "move")
+      ? "native_paused" : action.kind === "remix.navigate" && action.transition === "return"
+        ? "native_running" : simulatedBefore.checkpoint.clocks.policy;
+    return rows[0] !== undefined && same(rows[0], JSON.parse(JSON.stringify(replay.value.event)) as Json) &&
+      same(image.generic_remix ?? null, replay.value.nextState ?? null) &&
+      same(image.opening_presentation ?? null, expectedPresentation ?? null) &&
+      current.clocks.overlay === expectedOverlay &&
+      current.clocks.policy === nextPolicy &&
+      record.receipt.time_cost === (replay.value.time === "overlay" ? 1 : 0);
+  }
   if (isGenericNative(current)) {
-    if (record.capability_ids.includes(openingPresentationCapability)) return false;
+    if (record.capability_ids.includes(openingPresentationCapability) || record.generic_remix !== undefined) return false;
     const expectedPresentation = previous?.opening_presentation
       ? { ...previous.opening_presentation, active: false } : undefined;
     if (!same(image.opening_presentation ?? null, expectedPresentation ?? null)) return false;
+    if (!genericRemixNativeAdvanceConsistent(previous?.generic_remix, image.generic_remix)) return false;
   }
   if (!nativeReceiptMatches(previous, image, record, rows)) return false;
   const relocation = NativeRelocationEvent.safeParse(rows[0]);

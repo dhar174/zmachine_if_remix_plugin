@@ -18,6 +18,9 @@ import { isGenericNative, genericView } from "../native/generic.ts";
 import { nativePayload } from "../native/checkpoint.ts";
 import { mergeOpeningPresentation, openingPresentationCapability } from "./presentation-contracts.ts";
 import type { OpeningPresentationState } from "./presentation-contracts.ts";
+import { GenericRemixPlanningSnapshot, GenericRemixState, isGenericRemixAction, isGenericRemixEditorAction } from "./generic-remix-contracts.ts";
+import { applyGenericRemixTransition, genericRemixCapabilityFor, genericRemixImageValid,
+  genericRemixNativeAdvanceConsistent } from "./generic-remix.ts";
 
 export function supported(plan: EffectPlan): boolean {
   const { operations } = plan;
@@ -33,6 +36,11 @@ export function supported(plan: EffectPlan): boolean {
   if (first?.operation.kind === "presentation.opening") {
     return operations.length === 1 && plan.route === "remix" && plan.time === "none" &&
       !plan.world_mode && !plan.amendment && first.capability_ids.includes(openingPresentationCapability);
+  }
+  if (first && isGenericRemixAction(first.operation)) {
+    const expectedTime = first.operation.kind === "remix.navigate" && first.operation.transition === "interact" ? "overlay" : "none";
+    return operations.length === 1 && plan.route === "remix" && plan.time === expectedTime &&
+      !plan.world_mode && !plan.amendment && first.capability_ids.includes(genericRemixCapabilityFor(first.operation));
   }
   if (plan.world_mode) return plan.route === "remix" && operations.length <= limits.operations;
   return operations.length <= limits.operations && operations.every(({ operation, effects }) => {
@@ -79,6 +87,25 @@ export function executeOpeningPresentation(before: TurnImage, plan: EffectPlan, 
     effects: first.effects, time_cost: 0, outcome: "success", output: [], facts: [], opening_presentation: next,
     events: [{ kind: "presentation.opening", ...(next.name !== undefined ? { name: next.name } : {}),
       ...(next.description !== undefined ? { description: next.description } : {}) }] });
+}
+
+export function executeGenericRemix(before: TurnImage, plan: EffectPlan, proposal: ResolverProposal,
+  anchor: Pick<GenericRemixPlanningSnapshot, "location_scope" | "anchor_id" | "persists_on_revisit" | "native_room_name">): Result<Execution> {
+  const first = plan.operations[0];
+  const action = first?.operation;
+  if (!first || !action || !isGenericRemixAction(action) || !supported(plan) ||
+      plan.proposal_digest !== canonicalDigest(proposal) || canonicalJson(plan.head) !== canonicalJson(before.snapshot.head) ||
+      proposal.operations.length !== 1 || canonicalJson(proposal.operations[0]!) !== canonicalJson(action) ||
+      proposal.mode !== (isGenericRemixEditorAction(action) ? "EDITOR" : "PLAY")) return invalidEffect();
+  const next = applyGenericRemixTransition(before, action, anchor, plan.proposal_digest);
+  if (!next.ok) return next;
+  return ok({
+    native: before.native, pending: before.checkpoint.native_state.pending_input, entities: before.snapshot.entities,
+    effects: first.effects, time_cost: next.value.time_cost, outcome: next.value.outcome,
+    output: next.value.output, facts: next.value.facts,
+    ...(next.value.nextState ? { generic_remix: next.value.nextState } : {}),
+    events: [z.json().parse(JSON.parse(JSON.stringify(next.value.event)))],
+  });
 }
 const fits = (value: string, max: number) => Buffer.byteLength(value) <= max;
 const presentValue = (surface: ResolverSnapshot["entities"][number]["surfaces"][number], value: Json) =>
@@ -139,16 +166,27 @@ export function executeBridge(before: TurnImage, plan: EffectPlan, proposal: Res
 }
 
 export function buildImage(before: TurnImage, execution: Execution, plan: EffectPlan, executor: TurnExecutor,
-  budget?: TurnBudget, proposal?: ResolverProposal): Result<TurnImage> {
+  budget?: TurnBudget, proposal?: ResolverProposal,
+  genericRemixAnchor?: Pick<GenericRemixPlanningSnapshot, "location_scope" | "anchor_id" | "persists_on_revisit" | "native_room_name">): Result<TurnImage> {
   const first = plan.operations[0]?.operation;
   const crossing = first !== undefined && isBridgeAction(first);
   const opening = first?.kind === "presentation.opening";
+  const genericRemixOp = first !== undefined && isGenericRemixAction(first);
+  const runNative = plan.time === "native" || first?.kind === "native.relocate";
   if (opening) {
     if (!proposal) return invalidEffect();
     const verified = executeOpeningPresentation(before, plan, proposal);
     if (!verified.ok) return verified;
     if (canonicalJson(z.json().parse(execution)) !== canonicalJson(z.json().parse(verified.value))) return invalidEffect();
   } else if (execution.opening_presentation !== undefined) return invalidEffect();
+  if (genericRemixOp) {
+    if (!proposal || !genericRemixAnchor) return invalidEffect();
+    const verified = executeGenericRemix(before, plan, proposal, genericRemixAnchor);
+    if (!verified.ok) return verified;
+    if (canonicalJson(z.json().parse(execution)) !== canonicalJson(z.json().parse(verified.value))) return invalidEffect();
+  } else if (execution.generic_remix !== undefined && !(runNative && isGenericNative(before.checkpoint))) {
+    return invalidEffect();
+  }
   if (crossing) {
     if (!proposal) return invalidEffect();
     const verified = executeBridge(before, plan, proposal);
@@ -160,7 +198,9 @@ export function buildImage(before: TurnImage, execution: Execution, plan: Effect
     if (!verified.ok) return verified;
     if (canonicalDigest(z.json().parse(execution)) !== canonicalDigest(z.json().parse(verified.value))) return invalidEffect();
   } else if (execution.world !== undefined) return invalidEffect();
-  const runNative = plan.time === "native" || first?.kind === "native.relocate";
+  if (runNative && isGenericNative(before.checkpoint)) {
+    if (!genericRemixNativeAdvanceConsistent(before.generic_remix, execution.generic_remix)) return invalidEffect();
+  }
   if (!Number.isSafeInteger(execution.time_cost) || execution.time_cost < 0 ||
       (plan.time !== "native" && execution.time_cost !== 0) || execution.events.length > limits.events ||
       !fits(JSON.stringify([execution.output, execution.facts]), limits.output_bytes)) {
@@ -225,22 +265,31 @@ export function buildImage(before: TurnImage, execution: Execution, plan: Effect
   const nativeDigest = canonicalDigest(execution.native);
   const world = execution.world ?? before.snapshot.world;
   const openingPresentation: OpeningPresentationState | undefined = opening ? execution.opening_presentation
-    : runNative && before.opening_presentation ? { ...before.opening_presentation, active: false } : before.opening_presentation;
+    : (runNative || plan.time === "overlay") && before.opening_presentation
+      ? { ...before.opening_presentation, active: false } : before.opening_presentation;
+  const genericRemix: GenericRemixState | undefined = genericRemixOp || (runNative && isGenericNative(before.checkpoint))
+    ? execution.generic_remix : before.generic_remix;
+  const remixPolicyClock = genericRemixOp && first?.kind === "remix.navigate"
+    ? (first.transition === "enter" || first.transition === "move" ? "native_paused"
+      : first.transition === "return" ? "native_running" : before.checkpoint.clocks.policy)
+    : undefined;
   const bridge = execution.bridge ?? before.checkpoint.bridge;
   const regions = execution.bridge && !before.checkpoint.bridge && !before.snapshot.regions.includes(pedestalRegion)
     ? [...before.snapshot.regions, pedestalRegion] : before.snapshot.regions;
   const checkpoint = CombinedCheckpoint.parse({
     ...before.checkpoint, revision, policy_revision: rules.policy.revision, checkpoint_id: "checkpoint:" + randomUUID(),
     native_state: { pending_input: execution.pending, payload_ref: "blob:" + nativeDigest, payload_sha256: nativeDigest },
-    remix_state_ref: remixStateRef(execution.entities, world, openingPresentation),
+    remix_state_ref: remixStateRef(execution.entities, world, openingPresentation, genericRemix),
     policy_ref: "blob:" + canonicalDigest(rules), history_ref: "history:" + randomUUID(),
     ...(bridge ? { bridge } : {}),
     clocks: { ...before.checkpoint.clocks, native: before.checkpoint.clocks.native + (runNative ? execution.time_cost : 0),
       overlay: before.checkpoint.clocks.overlay + (plan.time === "overlay" ? 1 : 0),
-      policy: bridge ? bridge.owner === "remix" ? "native_paused" : "native_running" : before.checkpoint.clocks.policy },
+      policy: bridge ? bridge.owner === "remix" ? "native_paused" : "native_running"
+        : remixPolicyClock ?? before.checkpoint.clocks.policy },
   });
   const candidate = TurnImage.parse({ checkpoint, native: execution.native, amendment: plan.amendment?.compiled ?? null,
     ...(openingPresentation ? { opening_presentation: openingPresentation } : {}),
+    ...(genericRemix ? { generic_remix: genericRemix } : {}),
     snapshot: { ...before.snapshot, ...rules, head, regions, entities: execution.entities, native: null, guard_evidence: [],
       ...(world ? { world } : {}),
       clock: { overlay_turn: checkpoint.clocks.overlay, native_running: checkpoint.clocks.policy === "native_running" },
@@ -249,7 +298,8 @@ export function buildImage(before: TurnImage, execution: Execution, plan: Effect
   const valid = validateImage(candidate, executor);
   const worldTurn = proposal && (crossing || plan.world_mode && (bridge?.owner === "remix" || world?.version === "2.0.0")) ?
     { proposal, mode: proposal.mode, durableDigest: plan.proposal_digest } : undefined;
-  if (valid.ok && !worldTransitionValid(before, candidate, execution.events, plan.request_id, worldTurn, budget)) return invalidEffect();
+  if (valid.ok && !worldTransitionValid(before, candidate, execution.events, plan.request_id, worldTurn, budget,
+      genericRemixOp && proposal && genericRemixAnchor ? { proposal, anchor: genericRemixAnchor } : undefined)) return invalidEffect();
   return valid.ok ? ok(candidate) : valid;
 }
 
@@ -258,7 +308,8 @@ function openingPresentationValid(image: TurnImage): boolean {
   if (!presentation) return true;
   const { checkpoint, snapshot } = image;
   if (!isGenericNative(checkpoint) || snapshot.entities.length > 0 || snapshot.world !== undefined ||
-      checkpoint.bridge !== undefined || checkpoint.clocks.native !== 0 || checkpoint.clocks.overlay !== 0) {
+      checkpoint.bridge !== undefined || checkpoint.clocks.native !== 0 ||
+      (presentation.active && checkpoint.clocks.overlay !== 0)) {
     return false;
   }
   return !presentation.active || Boolean(genericOpeningView(image));
@@ -274,13 +325,15 @@ export function validateImage(image: TurnImage, executor: TurnExecutor): Result<
       checkpoint.policy_revision !== snapshot.policy.revision || checkpoint.owner_id !== snapshot.head.owner_id ||
       checkpoint.session_id !== snapshot.head.session_id || checkpoint.branch_id !== snapshot.head.branch_id ||
       checkpoint.generation_id !== snapshot.head.generation_id || checkpoint.native_state.payload_sha256 !== digest ||
-      checkpoint.native_state.payload_ref !== "blob:" + digest || checkpoint.remix_state_ref !== remixStateRef(snapshot.entities, snapshot.world, image.opening_presentation) ||
+      checkpoint.native_state.payload_ref !== "blob:" + digest ||
+      checkpoint.remix_state_ref !== remixStateRef(snapshot.entities, snapshot.world, image.opening_presentation, image.generic_remix) ||
       (snapshot.world && !validWorld(snapshot.world, checkpoint.revision, snapshot.regions, snapshot.entities.map(({ id }) => id))) ||
       checkpoint.policy_ref !== "blob:" + canonicalDigest(rules) ||
       snapshot.clock.overlay_turn !== checkpoint.clocks.overlay ||
       snapshot.clock.native_running !== (checkpoint.clocks.policy === "native_running") ||
       snapshot.editor_authority || snapshot.compiler_context || snapshot.native || snapshot.guard_evidence.length ||
-      snapshot.opening_presentation || !openingPresentationValid(image) ||
+      snapshot.opening_presentation || snapshot.generic_remix !== undefined ||
+      !openingPresentationValid(image) || !genericRemixImageValid(image) ||
       snapshot.extension_anchor || !bridgeImageValid(image)) return invalidEffect();
   return executor.verifyRestore(structuredClone(image));
 }

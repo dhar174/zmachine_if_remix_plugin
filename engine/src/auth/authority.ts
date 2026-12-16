@@ -6,6 +6,9 @@ import type { AuthorizationPort, Failure, Result, TrustedApproval, TrustedContex
 import { previewPolicy, resolvePolicy } from "../policy/policy-resolver.ts";
 import type { TurnBudget } from "../turn/limits.ts";
 import { mergeOpeningPresentation, openingPresentationFields } from "../turn/presentation-contracts.ts";
+import { isGenericRemixEditorAction } from "../turn/generic-remix-contracts.ts";
+import type { GenericRemixDiffPreview } from "../turn/generic-remix-contracts.ts";
+import { applyGenericRemixTransition } from "../turn/generic-remix.ts";
 import { ResolverProposal, ResolverSnapshot } from "../policy/resolver-contracts.ts";
 
 type Head = z.infer<typeof HeadExpectation>;
@@ -22,7 +25,8 @@ type Lease = Bound & { remaining: number; fields: Endpoint[] };
 type Candidate = Bound & {
   handle: Handle;
   diff: { handle: Handle; preview: Preview; before: { entity_id: string; field: string; fact: z.infer<typeof ResolverSnapshot>["entities"][number]["surfaces"][number]["fact"] | null }[];
-    opening_presentation?: { prior: { name?: string; description?: string } | null; proposed: { name?: string; description?: string } } };
+    opening_presentation?: { prior: { name?: string; description?: string } | null; proposed: { name?: string; description?: string } };
+    generic_remix?: GenericRemixDiffPreview };
   diffDigest: string;
   leaseTarget: Endpoint | null;
   oneTurn: boolean;
@@ -71,6 +75,23 @@ function displayDiff(snapshot: ResolverSnapshot, handle: Handle, preview: Previe
     if (merged) {
       return { handle, preview, before, opening_presentation: {
         prior: current ? openingPresentationFields(current) : null, proposed: openingPresentationFields(merged) } };
+    }
+  }
+  if (opening && isGenericRemixEditorAction(opening) && snapshot.generic_remix?.eligible) {
+    const head = snapshot.head;
+    const simulatedBefore = {
+      checkpoint: {
+        story_sha256: snapshot.story_sha256,
+        revision: head.expected_revision,
+        checkpoint_format: "format:ifvms-generic-v1",
+        native_state: { pending_input: { kind: "line" as const }, payload_sha256: "0".repeat(64) },
+        clocks: { policy: snapshot.clock.native_running ? "native_running" as const : "native_paused" as const },
+      },
+      ...(snapshot.generic_remix.state ? { generic_remix: snapshot.generic_remix.state } : {}),
+    };
+    const transition = applyGenericRemixTransition(simulatedBefore, opening, snapshot.generic_remix, handle.proposal_digest);
+    if (transition.ok && transition.value.preview) {
+      return { handle, preview, before, generic_remix: transition.value.preview };
     }
   }
   return { handle, preview, before };

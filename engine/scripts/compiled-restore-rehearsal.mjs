@@ -363,7 +363,7 @@ export async function runCompiledRestore(stage, scratch, afterReady = () => {}, 
       const draftCtx = await read(modifiedRef);
       assert.equal(draftCtx.state, "draft");
       assert.equal(draftCtx.mode, "EDITOR");
-      assert.deepEqual(draftCtx.operations, ["presentation.opening"]);
+      assert.deepEqual(draftCtx.operations, ["presentation.opening", "presentation.scene", "remix.entity", "remix.fact"]);
       const readBranchImage = (adventure) => {
         const db = new DatabaseSync(database, { readOnly: true });
         try {
@@ -421,10 +421,44 @@ export async function runCompiledRestore(stage, scratch, afterReady = () => {}, 
       assert.deepEqual(restored.opening_presentation, { owner: "remix", active: true, name: "Twilight Courtyard", description: "Lanterns glow softly over damp flagstones." });
       const restImg = readBranchImage(modifiedAdventure);
       assert.deepEqual(restImg.native, origImg.native);
+      let midGameRevisit = "skipped";
+      if (betaEdit.returnCommand) {
+        assert.equal((await call("play_adventure_turn", {
+          version, target: { ...restored.head, request_id: "request:" + randomUUID() },
+          action: { kind: "play", input: { kind: "line", text: betaEdit.moveCommand } },
+        })).status, "COMMITTED");
+        const movedCtx = await read(modifiedRef);
+        assert.equal(movedCtx.native_inspection?.room.status, "verified");
+        assert.equal((await post("/beta-version", { csrf, ...modifiedAdventure, version: "edit" }, sessionCookie)).status, 303);
+        const editAnywhereCtx = await read(modifiedRef);
+        assert.ok(editAnywhereCtx.operations.includes("presentation.scene") && editAnywhereCtx.operations.includes("remix.entity"));
+        const sceneReq = {
+          version, target: { ...editAnywhereCtx.head, request_id: "request:" + randomUUID() },
+          action: { kind: "presentation.scene", name: "Rehearsal Annex", description: "Quiet stone alcove with fresh parchment." },
+        };
+        const sceneStage = await call("prepare_turn", sceneReq);
+        assert.equal(sceneStage.status, "PREPARED");
+        assert.equal((await (await post("/approve", { csrf, candidate: sceneStage.candidate_id, digest: sceneStage.diff_digest }, sessionCookie)).json()).approved, true);
+        assert.equal((await call("commit_turn", { ...sceneReq, candidate_id: sceneStage.candidate_id, diff_digest: sceneStage.diff_digest })).status, "COMMITTED");
+        assert.equal((await post("/beta-version", { csrf, ...modifiedAdventure, version: "modified" }, sessionCookie)).status, 303);
+        assert.equal((await call("play_adventure_turn", {
+          version, target: { ...(await read(modifiedRef)).head, request_id: "request:" + randomUUID() },
+          action: { kind: "play", input: { kind: "line", text: betaEdit.returnCommand } },
+        })).status, "COMMITTED");
+        assert.equal((await read(modifiedRef)).generic_remix?.scene_presentation, undefined);
+        assert.equal((await call("play_adventure_turn", {
+          version, target: { ...(await read(modifiedRef)).head, request_id: "request:" + randomUUID() },
+          action: { kind: "play", input: { kind: "line", text: betaEdit.moveCommand } },
+        })).status, "COMMITTED");
+        const revisited = await read(modifiedRef);
+        assert.equal(revisited.generic_remix?.scene_presentation?.name, "Rehearsal Annex");
+        assert.equal(revisited.generic_remix?.persists_on_revisit, true);
+        midGameRevisit = "passed";
+      }
       assert.equal(stderr.trim(), "");
       return { story_sha256: digest, picker_upload: "passed", generic_edit_opening: "passed",
         play_modified: "passed", native_turn_clears_opening: "passed", restart_and_restore_opening: "passed",
-        supervision: readSupervisionEvidence(database) };
+        mid_game_edit_and_revisit: midGameRevisit, supervision: readSupervisionEvidence(database) };
     }
     if (betaStory) {
       const digest = createHash("sha256").update(betaStory).digest("hex");

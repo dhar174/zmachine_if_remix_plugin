@@ -5,7 +5,13 @@ description: Preview and apply an explicitly requested fixture assignment or a s
 
 Read the [v1 fixture contract](references/fixture-mcp.v1.md).
 
-When context advertises `presentation.opening` on a generic Modified branch in Editor mode, compose the owner's requested trimmed `name` (up to 256 characters), `description` (up to 2,048 characters), or both (omitting a field preserves its current value; reject no-ops). Stage `{ "kind": "presentation.opening", ... }` with `prepare_turn`, direct the owner to `approval_url` to review the prior and exact proposed text and approve the digest, commit with `commit_turn` using the exact original arguments, and call `get_turn_context` after commit to refresh the active head and presentation. Once committed, the owner can switch to **Play Modified** on their adventure page or propose another opening revision while still at the opening prompt.
+When context advertises generic Z5 Editor actions on a Modified branch in Editor mode, match the owner's request to the advertised operations:
+- `presentation.scene` (any room or turn): propose `{ "kind": "presentation.scene", "name"?: "...", "description"?: "...", "notes"?: "...", "clear"?: true }` (trimmed; 256/2,048/2,048 char limits). When `native_inspection.room.status === "verified"`, edits persist automatically across revisits to that room; when `unverified`, they apply only at the current checkpoint.
+- `remix.entity` (any room or turn): add, update, or remove a remix `item`, `character`, or enterable `location` (with `exit_label` and `description`) anchored to the current native room, overlay room, `player` inventory, or checkpoint.
+- `remix.fact`: set or remove a `player` or `owner` fact on `"room"` or an accessible `remix:...` entity ID.
+- `presentation.opening` (at an active rev-0 opening): propose `{ "kind": "presentation.opening", ... }` for the opening scene name/description.
+
+For every advertised Editor action, stage it through `prepare_turn`, direct the owner to `approval_url` to inspect the prior/proposed diff and approve the exact digest, commit with `commit_turn` using the exact original arguments, and call `get_turn_context` to refresh context (`generic_remix` / `opening_presentation` / `native_inspection`). Once published, the owner can toggle **Play Modified** and **Edit this scene** on their adventure page at any room. To ground edits in the game's recognized parser words, call `get_turn_context` with `purpose: "native_vocabulary"`.
 
 When the fixture advertises `rule.install`, use the typed rule form for explicitly requested behavior authoring. Enter Editor through authenticated browser control, then direct the owner to the candidate approval page to review the definition and approve its exact digest.
 

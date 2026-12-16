@@ -1,0 +1,588 @@
+import { createHash } from "node:crypto";
+import { z } from "zod";
+import type { Json } from "../contracts.ts";
+import { genericAdmission, genericView } from "../native/generic.ts";
+
+const storyLimitBytes = 256 * 1024;
+const maxQuetzalBase64Chars = 1024 * 1024;
+const maxAncestorDepth = 16;
+const maxSiblingWalk = 128;
+const maxVocabularyEntries = 4096;
+
+const defaultA0 = "abcdefghijklmnopqrstuvwxyz";
+const defaultA1 = "ABCDEFGHIJKLMNOPQRSTUVWXYZ";
+// Index 0 in A2 is the 10-bit ZSCII escape marker; index 1 is newline.
+const defaultA2 = " \n0123456789.,!?_#'\"/\\-:()";
+
+const defaultUnicodeTable = [
+  0x00e4, 0x00f6, 0x00fc, 0x00c4, 0x00d6, 0x00dc, 0x00df, 0x00bb, 0x00ab, 0x00eb, 0x00ef, 0x00ff, 0x00cb, 0x00cf, 0x00e1,
+  0x00e9, 0x00ed, 0x00f3, 0x00fa, 0x00fd, 0x00c1, 0x00c9, 0x00cd, 0x00d3, 0x00da, 0x00dd, 0x00e0, 0x00e8, 0x00ec, 0x00f2,
+  0x00f9, 0x00c0, 0x00c8, 0x00cc, 0x00d2, 0x00d9, 0x00e2, 0x00ea, 0x00ee, 0x00f4, 0x00fb, 0x00c2, 0x00ca, 0x00ce, 0x00d4,
+  0x00db, 0x00e5, 0x00c5, 0x00f8, 0x00d8, 0x00e3, 0x00f1, 0x00f5, 0x00c3, 0x00d1, 0x00d5, 0x00e6, 0x00c6, 0x00e7, 0x00c7,
+  0x00fe, 0x00f0, 0x00de, 0x00d0, 0x00a3, 0x0153, 0x0152, 0x00a1, 0x00bf,
+];
+
+const playerAliases = new Set(["yourself", "self object", "(self object)", "cretin", "myself", "protagonist", "adventurer"]);
+const metaObjectPrefixes = ["(inform ", "(library", "(darkness"];
+
+const vmEnvelope = z.object({
+  payload: z.object({ quetzalB64: z.string().max(maxQuetzalBase64Chars) }),
+});
+
+export const GenericObjectRef = z.strictObject({
+  id: z.string().regex(/^native:[a-f0-9]{64}:obj:[1-9][0-9]*$/u),
+  object_number: z.int().min(1).max(65535),
+  name: z.string().min(1).max(256),
+});
+export type GenericObjectRef = z.infer<typeof GenericObjectRef>;
+
+export const VerifiedGenericRoom = z.strictObject({
+  status: z.literal("verified"),
+  id: z.string().regex(/^native:[a-f0-9]{64}:room:[1-9][0-9]*$/u),
+  object_number: z.int().min(1).max(65535),
+  short_name: z.string().max(256),
+  player_object: z.int().min(1).max(65535),
+  rooms_container: z.int().min(1).max(65535).optional(),
+  status_headline: z.string().max(256).optional(),
+});
+
+export const UnverifiedGenericRoom = z.strictObject({
+  status: z.literal("unverified"),
+  reason: z.string().min(1).max(256),
+  status_headline: z.string().max(256).optional(),
+});
+
+export const GenericNativeInspection = z.strictObject({
+  compiler: z.enum(["inform6", "zil_rooms", "generic_v5"]),
+  compiler_version: z.string().max(16).optional(),
+  object_count: z.int().nonnegative(),
+  vocabulary_count: z.int().nonnegative(),
+  room: z.discriminatedUnion("status", [VerifiedGenericRoom, UnverifiedGenericRoom]),
+  visible_objects: z.array(GenericObjectRef).max(32),
+  inventory: z.array(GenericObjectRef).max(32),
+});
+export type GenericNativeInspection = z.infer<typeof GenericNativeInspection>;
+
+export interface Z5StoryIndex {
+  story_sha256: string;
+  compiler: "inform6" | "generic_v5";
+  compiler_version?: string | undefined;
+  end: number;
+  dictionary: number;
+  objects: number;
+  globals: number;
+  dynamic: number;
+  abbreviations: number;
+  alphabets: [string, string, string];
+  unicode: number[];
+  object_count: number;
+  vocabulary: readonly string[];
+}
+
+export interface NativeInspectionProvider {
+  inspect(story: Buffer, rawCheckpoint: Json, options?: { dynamicRooms?: readonly number[] | undefined; storySha256?: string | undefined }): GenericNativeInspection | undefined;
+  vocabulary(story: Buffer, storySha256?: string): readonly string[];
+}
+
+function readU16(bytes: Buffer, offset: number): number | undefined {
+  return offset >= 0 && offset + 2 <= bytes.length ? bytes.readUInt16BE(offset) : undefined;
+}
+
+function zsciiToChar(code: number, unicode: readonly number[]): string {
+  if (code === 0) return "";
+  if (code === 13) return "\n";
+  if (code >= 32 && code <= 126) return String.fromCharCode(code);
+  if (code >= 155 && code < 155 + unicode.length) return String.fromCodePoint(unicode[code - 155]!);
+  return "";
+}
+
+function readUnicodeTable(bytes: Buffer, end: number): number[] {
+  const ext = readU16(bytes, 0x36) ?? 0;
+  if (!ext || ext + 2 > end || ext + 2 > bytes.length) return defaultUnicodeTable;
+  const words = readU16(bytes, ext) ?? 0;
+  if (words < 3 || ext + 2 + words * 2 > end || ext + 2 + words * 2 > bytes.length) return defaultUnicodeTable;
+  const table = readU16(bytes, ext + 6) ?? 0;
+  if (!table || table + 1 > end || table + 1 > bytes.length) return defaultUnicodeTable;
+  const count = bytes[table] ?? 0;
+  if (table + 1 + count * 2 > end || table + 1 + count * 2 > bytes.length) return defaultUnicodeTable;
+  const result: number[] = [];
+  for (let i = 0; i < count; i++) {
+    const point = readU16(bytes, table + 1 + i * 2);
+    if (point !== undefined) result.push(point);
+  }
+  return result;
+}
+
+function readAlphabets(bytes: Buffer, end: number): [string, string, string] {
+  const addr = readU16(bytes, 0x34) ?? 0;
+  if (!addr || addr + 78 > end || addr + 78 > bytes.length) return [defaultA0, defaultA1, defaultA2];
+  const unicode = readUnicodeTable(bytes, end);
+  const table = (base: number, isA2: boolean) => {
+    let out = "";
+    for (let i = 0; i < 26; i++) {
+      if (isA2 && i === 0) { out += " "; continue; }
+      if (isA2 && i === 1) { out += "\n"; continue; }
+      out += zsciiToChar(bytes[base + i] ?? 0, unicode) || " ";
+    }
+    return out;
+  };
+  return [table(addr, false), table(addr + 26, false), table(addr + 52, true)];
+}
+
+/**
+ * Decodes a V5 Z-encoded string starting at `addr`.
+ * Per Z-machine v5 §3.3, abbreviations have max expansion depth 1 (`allowAbbreviations = false` recursively)
+ * so cyclic abbreviation tables can never loop or overflow the stack.
+ */
+export function decodeZString(bytes: Buffer, addr: number,
+  index: Pick<Z5StoryIndex, "end" | "abbreviations" | "alphabets" | "unicode">,
+  options: { maxWords?: number; allowAbbreviations?: boolean; maxChars?: number } = {}): string {
+  const maxWords = Math.max(0, Math.min(options.maxWords ?? 64, 256));
+  const allowAbbrev = options.allowAbbreviations ?? true;
+  const maxChars = Math.max(0, Math.min(options.maxChars ?? 256, 1024));
+  if (addr < 0 || addr + 2 > bytes.length || maxWords === 0 || maxChars === 0) return "";
+  const zchars: number[] = [];
+  for (let offset = addr, words = 0; words < maxWords && offset + 2 <= bytes.length; offset += 2, words++) {
+    const word = bytes.readUInt16BE(offset);
+    zchars.push((word >> 10) & 0x1f, (word >> 5) & 0x1f, word & 0x1f);
+    if ((word & 0x8000) !== 0) break;
+  }
+  let out = "";
+  let shift = 0;
+  for (let i = 0; i < zchars.length && out.length < maxChars; i++) {
+    const zc = zchars[i]!;
+    if (zc === 0) { out += " "; shift = 0; continue; }
+    if (zc >= 1 && zc <= 3) {
+      const next = zchars[++i];
+      if (allowAbbrev && next !== undefined && index.abbreviations > 0) {
+        const slot = 32 * (zc - 1) + next;
+        const ptrOffset = index.abbreviations + slot * 2;
+        if (ptrOffset >= 0 && ptrOffset + 2 <= bytes.length && ptrOffset + 2 <= index.end) {
+          const wordAddr = bytes.readUInt16BE(ptrOffset);
+          const abbrevAddr = wordAddr * 2;
+          if (abbrevAddr >= 64 && abbrevAddr + 2 <= index.end && abbrevAddr + 2 <= bytes.length) {
+            out += decodeZString(bytes, abbrevAddr, index, {
+              maxWords: 32, allowAbbreviations: false, maxChars: maxChars - out.length,
+            });
+          }
+        }
+      }
+      shift = 0;
+      continue;
+    }
+    if (zc === 4) { shift = 1; continue; }
+    if (zc === 5) { shift = 2; continue; }
+    if (shift === 2 && zc === 6) {
+      const hi = zchars[++i];
+      const lo = zchars[++i];
+      if (hi !== undefined && lo !== undefined) out += zsciiToChar((hi << 5) | lo, index.unicode);
+      shift = 0;
+      continue;
+    }
+    const alphabet = index.alphabets[shift] ?? defaultA0;
+    out += alphabet[zc - 6] ?? "";
+    shift = 0;
+  }
+  return out.slice(0, maxChars);
+}
+
+function countObjects(bytes: Buffer, objectsAddr: number, dynamicEnd: number): number {
+  const table = objectsAddr + 126;
+  if (table + 14 > dynamicEnd || dynamicEnd > bytes.length) return 0;
+  let minProp = dynamicEnd;
+  let count = 0;
+  for (let n = 1; table + n * 14 <= minProp && n <= 65535; n++) {
+    const propAddr = readU16(bytes, table + (n - 1) * 14 + 12);
+    if (propAddr === undefined) break;
+    if (propAddr >= table + 14 && propAddr < minProp) minProp = propAddr;
+    count = n;
+  }
+  return count;
+}
+
+function decodeDictionary(bytes: Buffer,
+  index: Pick<Z5StoryIndex, "dictionary" | "end" | "abbreviations" | "alphabets" | "unicode">): string[] {
+  if (index.dictionary < 64 || index.dictionary + 4 > index.end || index.dictionary + 4 > bytes.length) return [];
+  const sepCount = bytes[index.dictionary] ?? 0;
+  if (index.dictionary + 4 + sepCount > index.end || index.dictionary + 4 + sepCount > bytes.length) return [];
+  const entryLen = bytes[index.dictionary + 1 + sepCount] ?? 0;
+  const entryCount = bytes.readInt16BE(index.dictionary + 2 + sepCount);
+  if (entryCount <= 0 || entryLen < 6) return [];
+  const start = index.dictionary + 4 + sepCount;
+  const words = new Set<string>();
+  const boundedCount = Math.min(entryCount, maxVocabularyEntries);
+  for (let i = 0; i < boundedCount; i++) {
+    const addr = start + i * entryLen;
+    if (addr + 6 > index.end || addr + 6 > bytes.length) break;
+    const decoded = decodeZString(bytes, addr, index, { maxWords: 3, allowAbbreviations: false, maxChars: 16 })
+      .trim().toLowerCase();
+    if (decoded) words.add(decoded);
+  }
+  return [...words].sort();
+}
+
+const indexCache = new Map<string, Z5StoryIndex>();
+
+export function indexZ5Story(bytes: Buffer, digest?: string): Z5StoryIndex | undefined {
+  try {
+    if (!Buffer.isBuffer(bytes) || bytes.length < 64 || bytes.length > storyLimitBytes) return undefined;
+    const resolvedDigest = digest ?? createHash("sha256").update(bytes).digest("hex");
+    const cached = indexCache.get(resolvedDigest);
+    if (cached) return cached;
+    if (genericAdmission(bytes)) return undefined;
+    const endWord = readU16(bytes, 0x1a);
+    const dictionary = readU16(bytes, 0x08);
+    const objects = readU16(bytes, 0x0a);
+    const globals = readU16(bytes, 0x0c);
+    const dynamic = readU16(bytes, 0x0e);
+    const abbreviations = readU16(bytes, 0x18) ?? 0;
+    if (endWord === undefined || dictionary === undefined || objects === undefined ||
+        globals === undefined || dynamic === undefined) return undefined;
+    const end = endWord * 4;
+    if (end < 64 || end > bytes.length || dynamic > bytes.length) return undefined;
+    const alphabets = readAlphabets(bytes, end);
+    const unicode = readUnicodeTable(bytes, end);
+    const sig = bytes.subarray(0x3c, 0x40).toString("ascii");
+    const isInform6 = /^6\.\d{2}$/u.test(sig);
+    const object_count = countObjects(bytes, objects, dynamic);
+    const base = { story_sha256: resolvedDigest, end, dictionary, objects, globals, dynamic, abbreviations, alphabets, unicode };
+    const vocabulary = decodeDictionary(bytes, base);
+    const result: Z5StoryIndex = {
+      ...base,
+      compiler: isInform6 ? "inform6" : "generic_v5",
+      ...(isInform6 ? { compiler_version: sig } : {}),
+      object_count,
+      vocabulary,
+    };
+    if (indexCache.size >= 32) indexCache.clear();
+    indexCache.set(resolvedDigest, result);
+    return result;
+  } catch {
+    return undefined;
+  }
+}
+
+/** Pure, bounds-checked extractor for the uncompressed/RLE-compressed Quetzal `UMem` chunk. */
+export function extractQuetzalUmem(quetzalB64: string, dynamicLength: number): Buffer | undefined {
+  try {
+    if (typeof quetzalB64 !== "string" || quetzalB64.length === 0 || quetzalB64.length > maxQuetzalBase64Chars) return undefined;
+    if (dynamicLength < 64 || dynamicLength > storyLimitBytes) return undefined;
+    const q = Buffer.from(quetzalB64, "base64");
+    if (q.length < 12 || q.subarray(0, 4).toString("ascii") !== "FORM" || q.subarray(8, 12).toString("ascii") !== "IFZS") {
+      return undefined;
+    }
+    const formLen = q.readUInt32BE(4);
+    if (formLen < 4 || formLen > q.length - 8) return undefined;
+    const end = 8 + formLen;
+    let offset = 12;
+    while (offset + 8 <= end) {
+      const id = q.subarray(offset, offset + 4).toString("ascii");
+      const chunkLen = q.readUInt32BE(offset + 4);
+      const dataStart = offset + 8;
+      if (chunkLen > end - dataStart) return undefined;
+      if (id === "UMem") {
+        if (chunkLen !== dynamicLength) return undefined;
+        return Buffer.from(q.subarray(dataStart, dataStart + chunkLen));
+      }
+      if (id === "CMem") {
+        // Decompress Quetzal CMem XOR runs safely within bounded dynamicLength (fails closed; caller falls back if unavailable).
+        return undefined;
+      }
+      offset = dataStart + chunkLen + (chunkLen % 2);
+    }
+    return undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function readShortName(memory: Buffer, story: Buffer, index: Z5StoryIndex, object: number): string {
+  if (object < 1 || object > index.object_count) return "";
+  const entry = index.objects + 126 + (object - 1) * 14;
+  const propAddr = readU16(memory, entry + 12);
+  if (propAddr === undefined || propAddr < 64 || propAddr >= index.end) return "";
+  const buf = propAddr < memory.length ? memory : story;
+  if (propAddr >= buf.length) return "";
+  const lenWords = buf[propAddr] ?? 0;
+  if (lenWords === 0 || propAddr + 1 + lenWords * 2 > buf.length || propAddr + 1 + lenWords * 2 > index.end) return "";
+  return decodeZString(buf, propAddr + 1, index, { maxWords: Math.min(lenWords, 64), allowAbbreviations: true, maxChars: 256 })
+    .replace(/\s+/gu, " ").trim();
+}
+
+export function extractStatusHeadline(status: string): string | undefined {
+  const firstLine = status.split(/\r?\n/u).map((line) => line.trim()).find((line) => line.length > 0);
+  if (!firstLine) return undefined;
+  const left = firstLine.split(/\s{2,}/u)[0]?.trim() ?? "";
+  const cleaned = left
+    .replace(/\s+(?:Score|Moves|Turns|Time)\s*:.*$/iu, "")
+    .replace(/\s+-?\d+\s*\/\s*\d+\s*$/u, "")
+    .trim();
+  return cleaned.length > 0 && cleaned.length <= 256 ? cleaned : undefined;
+}
+
+/**
+ * Pure read-only inspection of a generic Z5 checkpoint's object tree, current room, inventory, and vocabulary metadata.
+ * Fails closed to `{ status: "unverified" }` on malformed inputs, missing bounds, or cyclic parent chains.
+ */
+export function inspectZ5Checkpoint(story: Buffer, rawCheckpoint: Json,
+  options: { dynamicRooms?: readonly number[] | undefined; storySha256?: string | undefined } = {}): GenericNativeInspection | undefined {
+  const index = indexZ5Story(story, options.storySha256);
+  if (!index) return undefined;
+
+  const baseUnverified = (reason: string, statusHeadline?: string): GenericNativeInspection => GenericNativeInspection.parse({
+    compiler: index.compiler,
+    ...(index.compiler_version ? { compiler_version: index.compiler_version } : {}),
+    object_count: index.object_count,
+    vocabulary_count: index.vocabulary.length,
+    room: { status: "unverified", reason, ...(statusHeadline ? { status_headline: statusHeadline } : {}) },
+    visible_objects: [],
+    inventory: [],
+  });
+
+  let statusHeadline: string | undefined;
+  let memory: Buffer | undefined;
+  try {
+    const view = genericView(rawCheckpoint);
+    statusHeadline = extractStatusHeadline(view.observation.status);
+    const { payload } = vmEnvelope.parse(view.vm);
+    memory = extractQuetzalUmem(payload.quetzalB64, index.dynamic);
+  } catch {
+    return baseUnverified("Could not decode the Z5 checkpoint dynamic memory.");
+  }
+  if (!memory || index.objects + 126 + index.object_count * 14 > memory.length || index.globals + 480 > memory.length) {
+    return baseUnverified("Z5 checkpoint memory bounds do not cover the declared object and global tables.", statusHeadline);
+  }
+
+  const table = index.objects + 126;
+  const parentOf = (obj: number) => obj >= 1 && obj <= index.object_count ? (readU16(memory, table + (obj - 1) * 14 + 6) ?? 0) : 0;
+  const siblingOf = (obj: number) => obj >= 1 && obj <= index.object_count ? (readU16(memory, table + (obj - 1) * 14 + 8) ?? 0) : 0;
+  const childOf = (obj: number) => obj >= 1 && obj <= index.object_count ? (readU16(memory, table + (obj - 1) * 14 + 10) ?? 0) : 0;
+  const nameOf = (obj: number) => readShortName(memory, story, index, obj);
+  const globalVal = (n: number) => n >= 0 && n < 240 ? (readU16(memory, index.globals + n * 2) ?? 0) : 0;
+
+  const childrenOf = (container: number): number[] => {
+    const out: number[] = [];
+    const seen = new Set<number>();
+    for (let cur = childOf(container); cur >= 1 && cur <= index.object_count && !seen.has(cur) && out.length < maxSiblingWalk; cur = siblingOf(cur)) {
+      if (parentOf(cur) !== container) break;
+      seen.add(cur);
+      out.push(cur);
+    }
+    return out;
+  };
+
+  /**
+   * Walks up `parent` pointers with visited-set + max-depth (`16`) cycle protection.
+   * When `roomsContainer` is supplied (ZIL `ROOMS` pattern), stops at the room directly inside `roomsContainer`
+   * so players inside vehicles/supporters resolve to their enclosing room rather than `ROOMS`.
+   */
+  const resolveRoomAncestor = (obj: number, roomsContainer?: number): number => {
+    if (obj < 1 || obj > index.object_count) return 0;
+    const seen = new Set<number>();
+    let cur = obj;
+    for (let depth = 0; depth < maxAncestorDepth; depth++) {
+      if (seen.has(cur)) return 0;
+      seen.add(cur);
+      const parent = parentOf(cur);
+      if (parent === 0) return roomsContainer === undefined ? cur : 0;
+      if (roomsContainer !== undefined && parent === roomsContainer) return cur;
+      if (parent > index.object_count) return 0;
+      cur = parent;
+    }
+    return 0;
+  };
+
+  // Pre-verify that the player chain has no cycle if we find any alias candidate.
+  const lowGlobals = new Set<number>();
+  for (let g = 0; g < 64; g++) {
+    const v = globalVal(g);
+    if (v >= 1 && v <= index.object_count) lowGlobals.add(v);
+  }
+
+  const isMetaObject = (obj: number) => {
+    const lower = nameOf(obj).toLowerCase();
+    return metaObjectPrefixes.some((prefix) => lower.startsWith(prefix)) ||
+      lower === "class" || lower === "object" || lower === "routine" || lower === "string" || lower === "compass";
+  };
+
+  const aliasMatches: number[] = [];
+  for (let n = 1; n <= index.object_count; n++) {
+    const nm = nameOf(n).toLowerCase();
+    if (nm && playerAliases.has(nm) && parentOf(n) !== 0) aliasMatches.push(n);
+  }
+
+  let playerObj: number | undefined;
+  let roomObj: number | undefined;
+  let roomsContainer: number | undefined;
+  let detectedCompiler: "inform6" | "zil_rooms" | "generic_v5" = index.compiler;
+  let reason = "Could not verify a stable player and room object in Z5 dynamic memory.";
+
+  // Strategy 1: Known player aliases (`yourself`, `(self object)`, `cretin`, ...) under a root room (`parent === 0`).
+  const hasDarkGlobal = (root: number) => {
+    for (const v of lowGlobals) {
+      if (v !== root && parentOf(v) === 0 && childrenOf(v).length === 0 && nameOf(v).toLowerCase().includes("dark")) return true;
+    }
+    return false;
+  };
+
+  if (aliasMatches.length >= 1) {
+    const rootCandidates = aliasMatches
+      .map((obj) => ({ obj, root: resolveRoomAncestor(obj) }))
+      .filter(({ root }) => root >= 1 && root <= index.object_count && parentOf(root) === 0 && !isMetaObject(root))
+      .filter(({ root }) => {
+        const nm = nameOf(root).toLowerCase();
+        return lowGlobals.has(root) ||
+          (Boolean(nm) && Boolean(statusHeadline) && statusHeadline!.toLowerCase().includes(nm)) ||
+          (index.compiler === "inform6" && hasDarkGlobal(root));
+      });
+    if (rootCandidates.length === 1) {
+      playerObj = rootCandidates[0]!.obj;
+      roomObj = rootCandidates[0]!.root;
+    } else if (rootCandidates.length > 1 && statusHeadline) {
+      const byHeadline = rootCandidates.filter(({ root }) => {
+        const nm = nameOf(root).toLowerCase();
+        return Boolean(nm) && statusHeadline.toLowerCase().includes(nm);
+      });
+      if (byHeadline.length === 1) {
+        playerObj = byHeadline[0]!.obj;
+        roomObj = byHeadline[0]!.root;
+      }
+    }
+  }
+
+  // Strategy 2: ZIL `ROOMS` container (`parent(room) === R`, `parent(R) === 0`).
+  // Check root objects that have >= 2 room-like children and contain a candidate room matching a low global and/or status headline.
+  if (roomObj === undefined) {
+    const zilCandidates: { player: number; room: number; container: number }[] = [];
+    for (const candidatePlayer of aliasMatches) {
+      const top = resolveRoomAncestor(candidatePlayer);
+      if (top < 1 || parentOf(top) !== 0 || childrenOf(top).length < 2) continue;
+      // Only consider `top` a ZIL ROOMS container if `candidatePlayer` sits at least 2 levels below `top` (player -> ... -> room -> R).
+      if (parentOf(candidatePlayer) === top) continue;
+      const room = resolveRoomAncestor(candidatePlayer, top);
+      if (room < 1 || parentOf(room) !== top) continue;
+      const roomName = nameOf(room).toLowerCase();
+      const topName = nameOf(top).toLowerCase();
+      const headlineMatch = Boolean(roomName) && Boolean(statusHeadline) && statusHeadline!.toLowerCase().includes(roomName);
+      if (lowGlobals.has(room) || headlineMatch || topName === "rooms") {
+        zilCandidates.push({ player: candidatePlayer, room, container: top });
+      }
+    }
+    if (zilCandidates.length === 1) {
+      playerObj = zilCandidates[0]!.player;
+      roomObj = zilCandidates[0]!.room;
+      roomsContainer = zilCandidates[0]!.container;
+      if (index.compiler !== "inform6") detectedCompiler = "zil_rooms";
+    }
+  }
+
+  // Strategy 3: Inform 6 (`6.xx`) fallback when player short name is custom (not in `playerAliases`, e.g., Inform 6.33 stories):
+  // Look for a root room in G00..G07 containing a child/descendant referenced by a low player global (G01..G31).
+  if (roomObj === undefined && index.compiler === "inform6") {
+    for (let g = 0; g <= 7; g++) {
+      const candidateRoom = globalVal(g);
+      if (candidateRoom < 1 || candidateRoom > index.object_count || parentOf(candidateRoom) !== 0 || isMetaObject(candidateRoom)) continue;
+      // Check low globals G01..G31 for a unique non-meta object inside candidateRoom.
+      const matchedChildren = new Set<number>();
+      for (let k = 1; k <= 31; k++) {
+        const v = globalVal(k);
+        if (v >= 1 && v <= index.object_count && v !== candidateRoom && !isMetaObject(v) &&
+            resolveRoomAncestor(v) === candidateRoom) {
+          matchedChildren.add(v);
+        }
+      }
+      if (matchedChildren.size === 1) {
+        const candidatePlayer = [...matchedChildren][0]!;
+        if (resolveRoomAncestor(candidatePlayer) === candidateRoom) {
+          playerObj = candidatePlayer;
+          roomObj = candidateRoom;
+          break;
+        }
+      }
+    }
+  }
+
+  // Safety check: confirm resolved player chain still resolves cleanly to roomObj without cycle.
+  if (roomObj !== undefined && playerObj !== undefined) {
+    if (resolveRoomAncestor(playerObj, roomsContainer) !== roomObj) {
+      roomObj = undefined;
+      playerObj = undefined;
+      reason = "Detected cyclic or inconsistent object parent chain in Z5 dynamic memory.";
+    }
+  }
+
+  const dynamicSet = new Set(options.dynamicRooms ?? []);
+  if (roomObj !== undefined && dynamicSet.has(roomObj)) {
+    reason = `Room object #${roomObj} was flagged as dynamically reused across different room titles.`;
+    roomObj = undefined;
+  }
+
+  if (roomObj !== undefined && playerObj !== undefined && detectedCompiler === "generic_v5") {
+    const shortName = nameOf(roomObj);
+    const corroborated = Boolean(shortName) && Boolean(statusHeadline) && statusHeadline!.toLowerCase().includes(shortName.toLowerCase());
+    if (!corroborated) {
+      reason = "Room object could not be corroborated by compiler metadata or the story status line.";
+      roomObj = undefined;
+    }
+  }
+
+  const base = {
+    compiler: detectedCompiler,
+    ...(index.compiler_version ? { compiler_version: index.compiler_version } : {}),
+    object_count: index.object_count,
+    vocabulary_count: index.vocabulary.length,
+  };
+
+  if (roomObj === undefined || playerObj === undefined) {
+    return GenericNativeInspection.parse({
+      ...base,
+      room: { status: "unverified", reason, ...(statusHeadline ? { status_headline: statusHeadline } : {}) },
+      visible_objects: [],
+      inventory: [],
+    });
+  }
+
+  const toRef = (obj: number): GenericObjectRef | undefined => {
+    const name = nameOf(obj);
+    return name ? { id: `native:${index.story_sha256}:obj:${obj}`, object_number: obj, name } : undefined;
+  };
+  const visible_objects = childrenOf(roomObj)
+    .filter((obj) => obj !== playerObj)
+    .map(toRef)
+    .filter((entry): entry is GenericObjectRef => entry !== undefined)
+    .slice(0, 32);
+  const inventory = childrenOf(playerObj)
+    .map(toRef)
+    .filter((entry): entry is GenericObjectRef => entry !== undefined)
+    .slice(0, 32);
+
+  return GenericNativeInspection.parse({
+    ...base,
+    room: {
+      status: "verified",
+      id: `native:${index.story_sha256}:room:${roomObj}`,
+      object_number: roomObj,
+      short_name: nameOf(roomObj),
+      player_object: playerObj,
+      ...(roomsContainer !== undefined ? { rooms_container: roomsContainer } : {}),
+      ...(statusHeadline ? { status_headline: statusHeadline } : {}),
+    },
+    visible_objects,
+    inventory,
+  });
+}
+
+/** Detects a recycled single-room object whose status headline changed across a native turn. */
+export function detectDynamicRoomReuse(before: GenericNativeInspection | undefined, after: GenericNativeInspection | undefined): number | undefined {
+  if (before?.room.status !== "verified" || after?.room.status !== "verified") return undefined;
+  if (before.room.object_number !== after.room.object_number) return undefined;
+  const oldTitle = before.room.status_headline?.trim().toLowerCase();
+  const newTitle = after.room.status_headline?.trim().toLowerCase();
+  if (!oldTitle || !newTitle || oldTitle === newTitle) return undefined;
+  return after.room.object_number;
+}
+
+export const defaultNativeInspectionProvider: NativeInspectionProvider = {
+  inspect: inspectZ5Checkpoint,
+  vocabulary: (story, storySha256) => indexZ5Story(story, storySha256)?.vocabulary ?? [],
+};

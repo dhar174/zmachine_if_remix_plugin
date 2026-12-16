@@ -12,7 +12,7 @@ import { pedestalOperation, pedestalPolicy } from "../fixture/pedestal-actions.t
 import type { ContextMemory, FactSelection, inspectionQuery, NarrationCheck, NativeInspection } from "../fixture/read-contracts.ts";
 import { OfferAccept } from "../world/rule-contracts.ts";
 import { offerEligible } from "../world/rule-state.ts";
-import { activeFact } from "../world/model.ts";
+import { activeFact, remixStateRef } from "../world/model.ts";
 import { heidiStory, isNativeStory, nativePayload, nativeStory, validateStoryBytes } from "../native/checkpoint.ts";
 import { createNativeFixtureExecutor, nativeContext, openNativeFixture } from "../native/executor.ts";
 import { inspectFixtureObjects, lookupFixtureCapability } from "../native/inspector.ts";
@@ -32,8 +32,14 @@ import { DurableReceipt, TurnImage, conflict, failure, invalid, limits, ok, stal
 import type { Access, FaultPoint, Stage, TurnExecutor } from "./contracts.ts";
 import { turnBudget } from "./limits.ts";
 import type { TurnBudget } from "./limits.ts";
-import { buildImage, executeBridge, executeOpeningPresentation, executeWorld, genericOpeningView, isGenericOpeningActive, jsonEvent, supported, validateImage } from "./execution.ts";
+import { buildImage, executeBridge, executeGenericRemix, executeOpeningPresentation, executeWorld, genericOpeningView, isGenericOpeningActive, jsonEvent, supported, validateImage } from "./execution.ts";
 import { OpeningPresentationAction, mergeOpeningPresentation, openingPresentationCapability, openingPresentationContext, openingPresentationEffects } from "./presentation-contracts.ts";
+import { GenericRemixPlanningSnapshot, RemixEntityAction, RemixFactAction, RemixNavigateAction, ScenePresentationAction,
+  isGenericRemixAction, isGenericRemixEditorAction } from "./generic-remix-contracts.ts";
+import { advanceGenericRemixOnNativePlay, applyGenericRemixTransition, genericRemixEffects,
+  projectGenericRemixContext, resolveCurrentAnchor } from "./generic-remix.ts";
+import { defaultNativeInspectionProvider } from "./z5-inspector.ts";
+import type { GenericNativeInspection, NativeInspectionProvider } from "./z5-inspector.ts";
 import { NativeRelocation, NativeRelocationEvent, relocationCapability } from "../native/relocation-contract.ts";
 import { brassKeyRelocation, observeRelocation, relocationCoverage, relocationDeclaredEffects, nativeInventoryPlanningEntities } from "../native/relocation.ts";
 import { BridgeAction, isBridgeAction, pedestalAnchor, pedestalCapability } from "./bridge-contracts.ts";
@@ -47,11 +53,13 @@ import { decodePortable, encodePortable, relocatePortable } from "../fixture/por
 import type { UploadPurpose } from "../fixture/portable-session.ts";
 
 const TurnEnvelope = CoreTurnEnvelope.extend({
-  input: z.union([CoreTurnEnvelope.shape.input, OfferAccept, BridgeAction, NativeRelocation, OpeningPresentationAction]),
+  input: z.union([CoreTurnEnvelope.shape.input, OfferAccept, BridgeAction, NativeRelocation, OpeningPresentationAction,
+    ScenePresentationAction, RemixEntityAction, RemixFactAction, RemixNavigateAction]),
   fixture_action_digest: z.string().regex(/^[0-9a-f]{64}$/u).optional(),
 });
 type TurnEnvelope = z.infer<typeof TurnEnvelope>;
-type FixtureRead = { expected_head?: z.infer<typeof publicHead> | undefined; focus_entity_id?: string | undefined };
+type FixtureRead = { expected_head?: z.infer<typeof publicHead> | undefined; focus_entity_id?: string | undefined;
+  purpose?: "default" | "native_vocabulary" | undefined };
 type InspectionQuery = z.infer<typeof inspectionQuery>;
 type FixtureInspection = { context: z.infer<typeof fixtureContext>; receipts: z.infer<typeof receiptView>[];
   receipt_on_active_lineage?: boolean; fact?: z.infer<typeof FactSelection>; rule?: z.infer<typeof fixtureContext>["rules"][number];
@@ -68,7 +76,12 @@ type Head = ReturnType<typeof expected>;
 type Prepared = { kind: "prepared"; handle: CandidateHandle; diff: string; diff_digest: string };
 type Preparation = Prepared | { kind: "committed"; record: DurableReceipt } |
   { kind: "inspection"; facts: readonly string[]; time_cost: 0 };
-type Work = { image: TurnImage; stage: Stage; plan: EffectPlan; claim: string; draft: boolean; permit: Permit | undefined };
+type GenericRemixAnchor = Pick<GenericRemixPlanningSnapshot, "location_scope" | "anchor_id" | "persists_on_revisit" | "native_room_name">;
+type Work = { image: TurnImage; stage: Stage; plan: EffectPlan; claim: string; draft: boolean; permit: Permit | undefined;
+  genericRemixAnchor?: GenericRemixAnchor | undefined; storyBytes?: Buffer | undefined };
+const isGenericDraftEditorProposal = (image: TurnImage, proposal: ResolverProposal) =>
+  isGenericNative(image.checkpoint) && !proposal.amendment && proposal.operations.length === 1 &&
+  (proposal.operations[0]?.kind === "presentation.opening" || isGenericRemixEditorAction(proposal.operations[0]!));
 type Commit = Result<DurableReceipt>;
 type BrowserOperations = Pick<Authority, "display" | "confirm" | "control" | "issueLease" | "revokeCandidate" | "revokeLease">;
 
@@ -127,10 +140,11 @@ export class TurnService {
   private readonly clock: () => number;
   private readonly monotonicClock: (() => number) | undefined;
   private readonly fault: (point: FaultPoint) => void;
+  private readonly inspector: NativeInspectionProvider;
   constructor(storage: string | TurnStore, executor: TurnExecutor,
     clock: () => number = Date.now, fault: (point: FaultPoint) => void = () => {},
     fixtureProfile: FixtureProfile = "synthetic", privateFiles?: { key: Buffer; heidiTrial?: boolean; privateZ5Beta?: boolean },
-    monotonicClock?: () => number) {
+    monotonicClock?: () => number, inspector: NativeInspectionProvider = defaultNativeInspectionProvider) {
     if (privateFiles && (fixtureProfile !== "native-z5" || privateFiles.key.length !== 32)) {
       throw new Error("Private transfers require the native profile and a 32-byte key.");
     }
@@ -142,6 +156,7 @@ export class TurnService {
     this.clock = clock;
     this.monotonicClock = monotonicClock;
     this.fault = fault;
+    this.inspector = inspector;
     this.store = typeof storage === "string" ? new SQLiteTurns(storage) : storage;
     this.executor = this.privateStories ? createNativeFixtureExecutor((scope) => this.store.storyFor(scope)) : executor;
     this.authority = new Authority(clock, this.store.authority);
@@ -274,6 +289,37 @@ export class TurnService {
     return this.privateZ5Beta && this.atomic(() => this.store.betaAdventure(scope) ? ok(true) : invalid()).ok;
   }
 
+  private inspectGeneric(access: Access, image: TurnImage): GenericNativeInspection | undefined {
+    if (!isGenericNative(image.checkpoint)) return undefined;
+    const story = this.store.storyFor(access);
+    if (!story || createHash("sha256").update(story).digest("hex") !== image.checkpoint.story_sha256) return undefined;
+    try {
+      return this.inspector.inspect(story, nativePayload.parse(image.native).checkpoint, {
+        dynamicRooms: image.generic_remix?.dynamic_rooms,
+        storySha256: image.checkpoint.story_sha256,
+      });
+    } catch { return undefined; }
+  }
+
+  private genericPlanning(access: Access, image: TurnImage, modifiedBranch = false): {
+    planning: GenericRemixPlanningSnapshot; inspection: GenericNativeInspection | undefined;
+  } {
+    const inspection = this.inspectGeneric(access, image);
+    const resolved = resolveCurrentAnchor(image.generic_remix, inspection);
+    const eligible = modifiedBranch && image.checkpoint.native_state.pending_input.kind !== "halted";
+    return {
+      inspection,
+      planning: {
+        eligible,
+        location_scope: resolved.scope,
+        anchor_id: resolved.anchor_id,
+        persists_on_revisit: resolved.persists_on_revisit,
+        ...(resolved.native_room_name ? { native_room_name: resolved.native_room_name } : {}),
+        ...(image.generic_remix ? { state: image.generic_remix } : {}),
+      },
+    };
+  }
+
   private genericOpeningRoot(original: Access): TurnImage | undefined {
     const root = this.store.initialRoot(original);
     if (!root || root.opening_presentation !== undefined || !genericOpeningView(root)) return undefined;
@@ -281,6 +327,19 @@ export class TurnService {
     if (!story || createHash("sha256").update(story).digest("hex") !== root.checkpoint.story_sha256) return undefined;
     if (!validateImage(root, this.executor).ok || !this.store.checkpointHistoryValid(root)) return undefined;
     return root;
+  }
+
+  private genericSourceCheckpoint(original: Access, origin: "current" | "opening"): TurnImage | undefined {
+    if (origin === "opening") return this.genericOpeningRoot(original);
+    const head = this.store.head(original);
+    if (!head || !isGenericNative(head.checkpoint)) return undefined;
+    try {
+      if (genericView(nativePayload.parse(head.native).checkpoint).pending.kind === "halted") return undefined;
+    } catch { return undefined; }
+    const story = this.store.storyFor(original);
+    if (!story || createHash("sha256").update(story).digest("hex") !== head.checkpoint.story_sha256) return undefined;
+    if (!validateImage(head, this.executor).ok || !this.store.checkpointHistoryValid(head)) return undefined;
+    return head;
   }
 
   betaDetails(scope: Access) {
@@ -291,18 +350,23 @@ export class TurnService {
       const modified = { ...scope, branch_id: beta.modified };
       const active = this.store.head(modified);
       const draft = this.store.draft(modified);
+      const originalHead = this.store.head(original);
       const context = this.readFixture(scope);
       const story = this.store.storyFor(original);
       const existing = active ?? draft;
       const edit_support = existing
-        ? (isGenericNative(existing.checkpoint) ? "generic_opening" as const : "verified" as const)
+        ? (isGenericNative(existing.checkpoint) ? "generic_anywhere" as const : "verified" as const)
         : story && createHash("sha256").update(story).digest("hex") === nativeStory
           ? "not_yet_verified" as const
-          : this.genericOpeningRoot(original) ? "generic_opening" as const : "unsupported" as const;
+          : this.genericSourceCheckpoint(original, "current") || this.genericSourceCheckpoint(original, "opening")
+            ? "generic_anywhere" as const : "unsupported" as const;
       return ok({
         original: sessionRef.parse({ session_id: scope.session_id, branch_id: beta.original }),
         modified: sessionRef.parse({ session_id: scope.session_id, branch_id: beta.modified }),
         modified_playable: Boolean(active),
+        modified_exists: Boolean(existing),
+        original_progressed: Boolean(originalHead && originalHead.checkpoint.revision > 0),
+        opening_editable: Boolean(this.genericOpeningRoot(original)),
         edit_open: beta.edit_open === 1,
         edit_support,
         context: context.ok ? context.value : null,
@@ -311,7 +375,7 @@ export class TurnService {
     });
   }
 
-  async chooseBetaVersion(scope: Access, version: "original" | "edit" | "modified") {
+  async chooseBetaVersion(scope: Access, version: "original" | "edit" | "modified", origin: "current" | "opening" = "current") {
     const start = this.atomic(() => {
       const beta = this.privateZ5Beta && this.store.betaAdventure(scope);
       if (!beta) return invalid();
@@ -339,15 +403,25 @@ export class TurnService {
             branch = TurnImage.parse({ ...candidate, checkpoint: { ...candidate.checkpoint, session_id: head.session_id, branch_id: head.branch_id },
               snapshot: { ...candidate.snapshot, head } });
           } else {
-            const originalRoot = this.genericOpeningRoot({ owner_id: scope.owner_id, session_id: scope.session_id, branch_id: beta.original });
-            if (!originalRoot) return failure("CAPABILITY_MISSING", "This adventure's opening is unavailable for editing.");
+            const sourceImage = this.genericSourceCheckpoint(
+              { owner_id: scope.owner_id, session_id: scope.session_id, branch_id: beta.original }, origin);
+            if (!sourceImage) return failure("CAPABILITY_MISSING", "This adventure's scene is unavailable for editing.");
             const generation_id = "generation:" + randomUUID();
-            const head = HeadExpectation.parse({ ...originalRoot.snapshot.head, branch_id: selected.branch_id, generation_id });
+            const zero = sourceImage.snapshot.head.expected_revision === 0 ? sourceImage.snapshot.head.expected_revision :
+              HeadExpectation.shape.expected_revision.parse(0);
+            const head = HeadExpectation.parse({
+              ...sourceImage.snapshot.head, branch_id: selected.branch_id, generation_id,
+              expected_revision: zero, expected_policy_revision: zero,
+            });
             branch = TurnImage.parse({
-              ...originalRoot,
-              checkpoint: { ...originalRoot.checkpoint, branch_id: selected.branch_id, generation_id,
-                checkpoint_id: "checkpoint:" + randomUUID(), history_ref: "history:" + randomUUID() },
-              snapshot: { ...originalRoot.snapshot, head },
+              checkpoint: { ...sourceImage.checkpoint, branch_id: selected.branch_id, generation_id,
+                revision: zero, policy_revision: zero,
+                checkpoint_id: "checkpoint:" + randomUUID(), history_ref: "history:" + randomUUID(),
+                remix_state_ref: remixStateRef(sourceImage.snapshot.entities, sourceImage.snapshot.world),
+                clocks: { native: 0, overlay: 0, policy: "native_running" } },
+              snapshot: { ...sourceImage.snapshot, head, clock: { overlay_turn: 0, native_running: true } },
+              native: sourceImage.native,
+              amendment: null,
             });
           }
           const valid = validateImage(branch, this.executor);
@@ -562,7 +636,8 @@ export class TurnService {
     return { native, sources };
   }
 
-  private projectFixture(access: Access, options: FixtureRead, requestId?: string, purpose?: InspectionQuery["kind"]) {
+  private projectFixture(access: Access, options: FixtureRead, requestId?: string,
+    purpose?: InspectionQuery["kind"] | "native_vocabulary") {
     const base = this.fixtureBase(access);
     if (!base) return invalid();
     const { image, draft } = base;
@@ -626,7 +701,19 @@ export class TurnService {
         .map(({ id, giver, recipient, item }) => ({ id, giver, recipient, item })),
     } : {};
     const restored_from = draft ? undefined : this.store.restoreOrigin(image.snapshot.head);
-    const openingEditAvailable = Boolean(beta && access.branch_id === beta.modified && editor && isGenericOpeningActive(image));
+    const modifiedGeneric = Boolean(beta && access.branch_id === beta.modified && generic);
+    const openingEditAvailable = Boolean(modifiedGeneric && editor && isGenericOpeningActive(image));
+    const genericEditAvailable = Boolean(modifiedGeneric && editor && pending !== "halted");
+    const genericInfo = generic ? this.genericPlanning(access, image, modifiedGeneric) : undefined;
+    const genericContext = generic ? projectGenericRemixContext(image, genericInfo?.inspection, editor) : undefined;
+    const overlayActive = Boolean(image.generic_remix?.active_overlay_room);
+    const canRemixNavigate = Boolean(modifiedGeneric && !draft && !editor &&
+      (overlayActive || (genericContext && (genericContext.room_entities.length > 0 || genericContext.remix_inventory.length > 0))));
+    const nativeVocabulary = generic && purpose === "native_vocabulary"
+      ? (() => {
+        const story = this.store.storyFor(access);
+        return story ? [...this.inspector.vocabulary(story, checkpoint.story_sha256)] : [];
+      })() : undefined;
     const openingPresentation = openingPresentationContext(image.opening_presentation);
     const context = fixtureContext.parse({
       ...(restored_from ? { restored_from } : {}),
@@ -636,11 +723,16 @@ export class TurnService {
         return [observation.text, ...(observation.status ? [observation.status] : [])];
       })() } : {}),
       ...(openingPresentation ? { opening_presentation: openingPresentation } : {}),
+      ...(genericInfo?.inspection ? { native_inspection: genericInfo.inspection } : {}),
+      ...(nativeVocabulary !== undefined ? { native_vocabulary: nativeVocabulary } : {}),
+      ...(genericContext ? { generic_remix: genericContext } : {}),
       head, state: draft ? "draft" : "active", mode: mode.value.mode, story_sha256: checkpoint.story_sha256,
       pending_input: pending,
       operations: generic ? [
         ...(openingEditAvailable ? ["presentation.opening" as const] : []),
-        ...(!draft && !editor && pending !== "halted" ? ["play" as const] : []),
+        ...(genericEditAvailable ? ["presentation.scene" as const, "remix.entity" as const, "remix.fact" as const] : []),
+        ...(!draft && !editor && !overlayActive && pending !== "halted" ? ["play" as const] : []),
+        ...(canRemixNavigate ? ["remix.navigate" as const] : []),
       ] : draft ? ["initial_directive"] : [
         ...(!inside ? ["play"] : []), "editor_assignment", "policy_amendment", "inspect",
         ...(inspectionAvailable ? ["native.inspect"] : []),
@@ -662,7 +754,7 @@ export class TurnService {
 
   readFixture(access: Access, requestId?: string, options: FixtureRead = {}): Result<z.infer<typeof fixtureContext>> {
     return this.atomic(() => {
-      const projected = this.projectFixture(access, options, requestId);
+      const projected = this.projectFixture(access, options, requestId, options.purpose === "native_vocabulary" ? "native_vocabulary" : undefined);
       return projected.ok ? ok(projected.value.context) : projected;
     });
   }
@@ -737,7 +829,7 @@ export class TurnService {
   private fixtureEnvelope(access: Access, request: z.infer<typeof target>, action: z.infer<typeof requestAction>) {
     const editor = isEditorAction(action);
     const input = action.kind === "play" ? action.input : action.kind === "offer.accept" || action.kind === "native.relocate" ||
-      action.kind === "presentation.opening" || isBridgeAction(action) ? action : { kind: "line",
+      action.kind === "presentation.opening" || isGenericRemixAction(action) || isBridgeAction(action) ? action : { kind: "line",
       text: action.kind === "directive" ? action.source_ref : action.kind === "overlay.speech" ? action.text :
         action.kind + ":" + canonicalDigest(action) };
     const fixtureAction = action.kind === "play" || action.kind === "directive" ? {} :
@@ -815,13 +907,41 @@ export class TurnService {
         return this.prepareTurn(access, envelope, { ...expected(envelope), version: "1.0.0", request_id: envelope.request_id,
           mode: "EDITOR", operations: [action], declared_effects: openingPresentationEffects(action), amendment: null });
       }
+      if (isGenericRemixAction(action)) {
+        if (prior?.receipt) return ok({ kind: "committed", record: prior.receipt });
+        const beta = this.store.betaAdventure(access);
+        if (!generic || beta?.modified !== access.branch_id) {
+          return failure("CAPABILITY_MISSING", "Switch to Modified to edit or explore remix scenes.");
+        }
+        const authoring = isGenericRemixEditorAction(action);
+        if (base.draft && !authoring) {
+          return failure("NEEDS_APPROVAL", "Commit an initial Editor change before Play in Modified.");
+        }
+        if (authoring && !browserAvailable) return failure("NEEDS_APPROVAL", "Authenticated browser control is unavailable.");
+        if (canonicalDigest(base.image.snapshot.head) !== canonicalDigest(expected(envelope))) return stale();
+        const { planning } = this.genericPlanning(access, base.image, true);
+        if (!planning.eligible) {
+          return failure("CAPABILITY_MISSING", "Generic remix actions are unavailable at a halted checkpoint.");
+        }
+        const check = applyGenericRemixTransition(base.image, action, planning, canonicalDigest({
+          ...expected(envelope), version: "1.0.0", request_id: envelope.request_id,
+          mode: authoring ? "EDITOR" : "PLAY", operations: [action],
+          declared_effects: genericRemixEffects(action, planning.anchor_id), amendment: null,
+        }));
+        if (!check.ok) return check;
+        return this.prepareTurn(access, envelope, { ...expected(envelope), version: "1.0.0", request_id: envelope.request_id,
+          mode: authoring ? "EDITOR" : "PLAY", operations: [action],
+          declared_effects: genericRemixEffects(action, planning.anchor_id), amendment: null });
+      }
       if (generic && action.kind !== "play") return failure("CAPABILITY_MISSING", "Edit a separate version to request an edit.");
       if (action.kind === "play") {
         if (prior?.receipt) return ok({ kind: "committed", record: prior.receipt });
         if (base.draft) return failure("NEEDS_APPROVAL", "Approve the initial directive before Play.");
         const input = action.input;
         if (canonicalDigest(base.image.snapshot.head) !== canonicalDigest(expected(envelope))) return stale();
-        if (base.image.checkpoint.bridge?.owner === "remix") return nativePaused(input.kind);
+        if (base.image.checkpoint.bridge?.owner === "remix" || base.image.generic_remix?.active_overlay_room) {
+          return nativePaused(input.kind);
+        }
         const native = generic || isNativeStory(base.image.checkpoint.story_sha256);
         const capability = native ? nativeInputCapability(input.kind) : fixtureCapability;
         const pending = base.image.checkpoint.native_state.pending_input.kind;
@@ -1048,6 +1168,11 @@ export class TurnService {
       ...(record.bridge ? { bridge: record.bridge } : {}),
       ...(record.capability_ids.includes(openingPresentationCapability) && validTransition.image.opening_presentation?.active
         ? { opening_presentation: openingPresentationContext(validTransition.image.opening_presentation) } : {}),
+      ...(record.generic_remix ? (() => {
+        const genericCtx = projectGenericRemixContext(validTransition.image,
+          this.inspectGeneric(record.receipt, validTransition.image), editor);
+        return genericCtx ? { generic_remix: genericCtx } : {};
+      })() : {}),
       ...(steps && steps.length > 0 ? { behavior_steps: steps } : {}) });
   }
 
@@ -1056,9 +1181,9 @@ export class TurnService {
     return this.atomic(() => this.authority.lookupApproval(access.owner_id, head, candidate));
   }
 
-  private snapshot(image: TurnImage, proposal: ResolverProposal, compiler: Stage["compiler"]): Result<ResolverSnapshot> {
+  private snapshot(access: Access, image: TurnImage, proposal: ResolverProposal, compiler: Stage["compiler"]): Result<ResolverSnapshot> {
     const checkpoint = image.checkpoint;
-    if (checkpoint.bridge?.owner === "remix") {
+    if (checkpoint.bridge?.owner === "remix" || image.generic_remix?.active_overlay_room) {
       const native = proposal.operations.find(({ kind }) => kind === "native.line" || kind === "native.character");
       if (native) return nativePaused(native.kind === "native.line" ? "line" : "character");
     }
@@ -1075,12 +1200,16 @@ export class TurnService {
         native.value.manifest.capabilities.flatMap(({ effects }) => effects)) : ok(image.snapshot.entities);
     if (!entities.ok) return entities;
     const extension = checkpoint.bridge || proposal.operations.some(isBridgeAction) ? bridgeContext(image) : undefined;
-    const beta = this.store.betaAdventure(image.snapshot.head);
+    const beta = this.store.betaAdventure(access);
     const openingEligible = Boolean(beta && image.checkpoint.branch_id === beta.modified && isGenericOpeningActive(image));
+    const genericRemix = isGenericNative(checkpoint)
+      ? this.genericPlanning(access, image, Boolean(beta && image.checkpoint.branch_id === beta.modified)).planning
+      : undefined;
     return ok({ ...image.snapshot, entities: entities.value, native: native.value, compiler_context: compiler,
       ...(extension ? { extension_anchor: extension } : {}),
       ...(openingEligible ? { opening_presentation: { eligible: true,
-        ...(image.opening_presentation ? { current: image.opening_presentation } : {}) } } : {}) });
+        ...(image.opening_presentation ? { current: image.opening_presentation } : {}) } } : {}),
+      ...(genericRemix ? { generic_remix: genericRemix } : {}) });
   }
 
   private explainRejection(result: Extract<Resolution, { ok: false }> | Extract<Result<never>, { ok: false }>,
@@ -1125,8 +1254,7 @@ export class TurnService {
       };
       if (!parsed.success || !compiler.success) return reject(invalid());
       const proposal = parsed.data;
-      const openingDraft = isGenericNative(image.checkpoint) && !proposal.amendment &&
-        proposal.operations.length === 1 && proposal.operations[0]?.kind === "presentation.opening";
+      const openingDraft = isGenericDraftEditorProposal(image, proposal);
       if (!live && (envelope.intent !== "editor" || proposal.mode !== "EDITOR" ||
           (!openingDraft && (!proposal.amendment?.selection || !compiler.data?.sources.every(({ origin }) => origin === "initial"))))) {
         return reject(failure("NEEDS_APPROVAL", "The fixture draft requires an approved initial directive."));
@@ -1139,6 +1267,15 @@ export class TurnService {
             proposal.operations.length !== 1 || proposal.amendment || proposal.mode !== "EDITOR" ||
             envelope.intent !== "editor" || canonicalDigest(openingEdit) !== canonicalDigest(envelope.input)) {
           return reject(failure("VALIDATION_FAILED", "An opening presentation edit must match its exact standalone Editor input."));
+        }
+      }
+      const genericRemixOp = proposal.operations.find((op) => isGenericRemixAction(op));
+      if (genericRemixOp || isGenericRemixAction(envelope.input)) {
+        const expectedMode = genericRemixOp && isGenericRemixEditorAction(genericRemixOp) ? "EDITOR" : "PLAY";
+        if (!genericRemixOp || !isGenericRemixAction(envelope.input) || proposal.operations.length !== 1 ||
+            proposal.amendment || proposal.mode !== expectedMode || envelope.intent !== expectedMode.toLowerCase() ||
+            canonicalDigest(genericRemixOp) !== canonicalDigest(envelope.input)) {
+          return reject(failure("VALIDATION_FAILED", "A generic remix action must match its exact standalone input."));
         }
       }
       const bridgeAction = proposal.operations.find(isBridgeAction);
@@ -1193,7 +1330,7 @@ export class TurnService {
         this.store.cancel(id, "expired");
         return expiredEditor();
       }
-      const snapshot = this.snapshot(image, proposal, compiler.data);
+      const snapshot = this.snapshot(access, image, proposal, compiler.data);
       if (!snapshot.ok) return reject(snapshot);
       const audience = this.authority.context(owner, wanted, envelope.request_id);
       const editorAudience = audience.ok && audience.value.mode === "EDITOR";
@@ -1243,7 +1380,7 @@ export class TurnService {
     if (Date.parse(stage.handle.expires_at) <= this.clock()) {
       return stage.editor ? expiredEditor() : restagePlay();
     }
-    const snapshot = this.snapshot(image, proposal, stage.compiler);
+    const snapshot = this.snapshot(access, image, proposal, stage.compiler);
     if (!snapshot.ok) return snapshot;
     const owner = access.owner_id;
     const audience = this.authority.context(owner, image.snapshot.head, proposal.request_id);
@@ -1295,8 +1432,7 @@ export class TurnService {
       if (!stage || stage.handle.candidate_id !== candidateId || request?.claim ||
           request?.proposal !== stage.handle.proposal_digest || stage.handle.request_id !== envelope.request_id) return invalid();
       if (exact && stage.diff_digest !== exact.diff) return invalid();
-      if (!live && !stage.proposal.amendment?.selection && !(isGenericNative(image.checkpoint) &&
-          stage.proposal.operations.length === 1 && stage.proposal.operations[0]?.kind === "presentation.opening")) return invalid();
+      if (!live && !stage.proposal.amendment?.selection && !isGenericDraftEditorProposal(image, stage.proposal)) return invalid();
       if (stage.editor && Date.parse(stage.handle.expires_at) <= this.clock()) {
         this.authority.finish(wanted, envelope.request_id);
         this.store.cancel(id, "expired");
@@ -1313,7 +1449,16 @@ export class TurnService {
       if (!plan.ok) return plan;
       const claim = randomUUID();
       this.store.claim(id, claim);
-      return ok({ image, stage, plan: plan.value, claim, draft: !live, permit: selectedPermit });
+      const firstOp = plan.value.operations[0]?.operation;
+      const beta = isGenericNative(image.checkpoint) ? this.store.betaAdventure(access) : undefined;
+      const genericRemixAnchor = firstOp && isGenericRemixAction(firstOp)
+        ? (() => {
+          const { location_scope, anchor_id, persists_on_revisit, native_room_name } =
+            this.genericPlanning(access, image, Boolean(beta && image.checkpoint.branch_id === beta.modified)).planning;
+          return { location_scope, anchor_id, persists_on_revisit, ...(native_room_name ? { native_room_name } : {}) };
+        })() : undefined;
+      const storyBytes = isGenericNative(image.checkpoint) && plan.value.time === "native" ? this.store.storyFor(access) : undefined;
+      return ok({ image, stage, plan: plan.value, claim, draft: !live, permit: selectedPermit, genericRemixAnchor, storyBytes });
     });
     if (!result.ok) return Promise.resolve(result);
     if ("receipt" in result.value) return Promise.resolve(ok(result.value));
@@ -1361,10 +1506,15 @@ export class TurnService {
       const operation = plan.operations[0]?.operation;
       const crossing = operation && isBridgeAction(operation) ? operation : undefined;
       const openingEdit = operation?.kind === "presentation.opening" ? operation : undefined;
+      const genericRemixOp = operation && isGenericRemixAction(operation) ? operation : undefined;
       const executionClaim = { identity: { owner_id: envelope.owner_id, session_id: envelope.session_id, branch_id: envelope.branch_id,
         generation_id: envelope.generation_id, request_id: envelope.request_id }, claim, candidate_id: stage.handle.candidate_id };
       const isolated = async () => {
         if (openingEdit) return executeOpeningPresentation(image, plan, stage.proposal);
+        if (genericRemixOp) {
+          if (!work.genericRemixAnchor) return invalid();
+          return executeGenericRemix(image, plan, stage.proposal, work.genericRemixAnchor);
+        }
         if (!crossing) return plan.world_mode ? executeWorld(image, plan, budget) :
           this.executor.execute(structuredClone(image), structuredClone(plan), limits, abort.signal, executionClaim);
         const candidate = executeBridge(image, plan, stage.proposal);
@@ -1376,7 +1526,17 @@ export class TurnService {
       const executed = await Promise.race([isolated(), interrupted]);
       if (expired()) return timedOut();
       if (!executed.ok) return executed;
-      const next = buildImage(image, executed.value, plan, this.executor, budget, stage.proposal);
+      if (isGenericNative(image.checkpoint) && plan.time === "native" && work.storyBytes) {
+        const beforeInsp = this.inspector.inspect(work.storyBytes, nativePayload.parse(image.native).checkpoint, {
+          dynamicRooms: image.generic_remix?.dynamic_rooms, storySha256: image.checkpoint.story_sha256,
+        });
+        const afterInsp = this.inspector.inspect(work.storyBytes, nativePayload.parse(executed.value.native).checkpoint, {
+          dynamicRooms: image.generic_remix?.dynamic_rooms, storySha256: image.checkpoint.story_sha256,
+        });
+        const advanced = advanceGenericRemixOnNativePlay(image.generic_remix, beforeInsp, afterInsp);
+        if (advanced) executed.value.generic_remix = advanced;
+      }
+      const next = buildImage(image, executed.value, plan, this.executor, budget, stage.proposal, work.genericRemixAnchor);
       if (expired()) return timedOut();
       if (!next.ok) return next;
       const candidate = next.value;
@@ -1387,6 +1547,7 @@ export class TurnService {
         ...(crossing || plan.world_mode && (candidate.checkpoint.bridge?.owner === "remix" || candidate.snapshot.world?.version === "2.0.0") ?
           { world_proposal: stage.proposal } : {}),
         ...(bridge ? { bridge } : {}),
+        ...(genericRemixOp && work.genericRemixAnchor ? { generic_remix: { proposal: stage.proposal, anchor: work.genericRemixAnchor } } : {}),
         recovery: { retry: "same_request", checkpoint: candidate.checkpoint.checkpoint_id },
         receipt: {
           ...RequestIdentity.parse(JSON.parse(id) as unknown), version: "1.0.0", status: "COMMITTED",
