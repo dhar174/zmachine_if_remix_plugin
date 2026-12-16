@@ -553,6 +553,8 @@ export function genericRemixNativeAdvanceConsistent(before: GenericRemixState | 
   if (!after) return false;
   if (before.last_verified_room && !after.last_verified_room) return false;
   if (before.provisional_room && !after.provisional_room && !after.last_verified_room) return false;
+  if (after.provisional_room && after.provisional_room !== before.provisional_room &&
+      (before.provisional_room || !nativeAnchors(before).has(after.provisional_room))) return false;
   if (after.dynamic_rooms.length < before.dynamic_rooms.length ||
       after.dynamic_rooms.length > before.dynamic_rooms.length + 1 ||
       !before.dynamic_rooms.every((num) => after.dynamic_rooms.includes(num))) return false;

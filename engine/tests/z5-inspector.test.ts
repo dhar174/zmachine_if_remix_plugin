@@ -355,6 +355,10 @@ void test("generic remix rejects notes-only overlay presentation edits and prese
   assert.equal(resolveCurrentAnchor(provisional, changedHeadline, verifiedAfter.room.id).anchor_id, roomId);
   assert.equal(historicalGenericRemixNativeAdvanceConsistent(legacyRooms, provisional, "preserve-v2"), true);
   assert.equal(historicalGenericRemixNativeAdvanceConsistent(legacyRooms, provisional, "preserve-v1"), false);
+  assert.equal(historicalGenericRemixNativeAdvanceConsistent(legacyRooms,
+    { ...provisional!, provisional_room: `native:${"a".repeat(64)}:room:3` }, "preserve-v2"), false);
+  assert.equal(historicalGenericRemixNativeAdvanceConsistent(provisional,
+    { ...provisional!, provisional_room: verifiedAfter.room.id }, "preserve-v2"), false);
   const laterVerified = advanceGenericRemixOnNativePlay(provisional, changedHeadline, verifiedAfter);
   assert.equal(resolveCurrentAnchor(laterVerified, verifiedAfter).anchor_id, roomId);
   const confirmedOther = { ...verifiedAfter, room: { ...verifiedAfter.room, id: `native:${"a".repeat(64)}:room:3`, object_number: 3 } };
