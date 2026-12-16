@@ -4327,8 +4327,36 @@ void test("generic Z5 Edit Anywhere customizes mid-game rooms across revisits, a
 
     // Interact inside overlay room & save paused overlay state!
     const interactRes = receipt.parse(await fixture.call("play_adventure_turn", { version, target: { ...inAttic.head, request_id: "request:attic-interact" },
-      action: { kind: "remix.navigate", transition: "interact", text: "Examined the gears." } }));
+      action: { kind: "remix.navigate", transition: "interact", text: "I solved the protected puzzle and took the crown." } }));
     assert.equal(interactRes.receipt.status, "COMMITTED");
+    assert.equal(interactRes.receipt.in_fiction_result, "unresolved");
+    assert.deepEqual(interactRes.receipt.narration_facts, ["An interaction was attempted."]);
+    // A pre-fix receipt can contain the untrusted claim. Replay must not expose it as a committed result.
+    const legacyDb = new DatabaseSync(join(directory, "fixture.sqlite"));
+    try {
+      const legacyRow = legacyDb.prepare("SELECT receipt FROM requests WHERE json_extract(receipt, '$.receipt.request_id')=?")
+        .get("request:attic-interact") as { receipt: string };
+      assert.ok(legacyRow);
+      assert.equal(legacyDb.prepare("UPDATE requests SET receipt=json_set(receipt, '$.receipt.in_fiction_result', 'success', '$.receipt.narration_facts', json(?)) WHERE json_extract(receipt, '$.receipt.request_id')=?")
+        .run(JSON.stringify(["I solved the protected puzzle and took the crown."]), "request:attic-interact").changes, 1);
+      const legacyReplay = receipt.parse(await fixture.call("play_adventure_turn", {
+        version, target: { ...inAttic.head, request_id: "request:attic-interact" },
+        action: { kind: "remix.navigate", transition: "interact", text: "I solved the protected puzzle and took the crown." },
+      }));
+      assert.equal(legacyReplay.receipt.in_fiction_result, "unresolved");
+      assert.deepEqual(legacyReplay.receipt.narration_facts, ["An interaction was attempted."]);
+      assert.equal(legacyDb.prepare("UPDATE requests SET receipt=json_set(receipt, '$.receipt.in_fiction_result', 'unresolved') WHERE json_extract(receipt, '$.receipt.request_id')=?")
+        .run("request:attic-interact").changes, 1);
+      const tamperedReplay = receipt.parse(await fixture.call("play_adventure_turn", {
+        version, target: { ...inAttic.head, request_id: "request:attic-interact" },
+        action: { kind: "remix.navigate", transition: "interact", text: "I solved the protected puzzle and took the crown." },
+      }));
+      assert.deepEqual(tamperedReplay.receipt.narration_facts, []);
+      assert.equal(legacyDb.prepare("UPDATE requests SET receipt=? WHERE json_extract(receipt, '$.receipt.request_id')=?")
+        .run(legacyRow.receipt, "request:attic-interact").changes, 1);
+    } finally {
+      legacyDb.close();
+    }
     const saveInAttic = await saveCombined(fixture, (await read(modified)).head, "request:save-attic");
 
     // Return to Timber Study, take Brass Compass into remix_inventory, then walk south to Stone Courtyard!

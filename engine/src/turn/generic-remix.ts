@@ -430,7 +430,8 @@ export function applyGenericRemixTransition(before: GenericTransitionSource, act
     event: { kind: "remix.navigate", transition: "interact", anchor_id, ...(target ? { target_id: target.id } : {}) } satisfies GenericRemixEvent,
     preview: undefined,
     time: "overlay" as const, time_cost: 0, output: [] as string[],
-    facts: [action.text ? action.text : `Interacted with ${target!.label}.`], outcome: "success" as const,
+    facts: [target ? `Attempted interaction with ${target.label}.` : "An interaction was attempted."],
+    outcome: "unresolved" as const,
     policyClock: before.checkpoint.clocks.policy,
   });
 }

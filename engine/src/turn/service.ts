@@ -1132,8 +1132,11 @@ export class TurnService {
       version, session_id, branch_id, generation_id, request_id, status, revision, policy_revision,
       native_output, event_ids, narration_facts, time_cost, in_fiction_result, warnings,
     } = record.receipt;
+    const interaction = record.generic_remix?.proposal.operations[0];
+    const legacyInteraction = interaction?.kind === "remix.navigate" && interaction.transition === "interact" &&
+      in_fiction_result === "success";
     const base = { version, session_id, branch_id, generation_id, request_id, status, revision, policy_revision,
-      time_cost, in_fiction_result };
+      time_cost, in_fiction_result: legacyInteraction ? "unresolved" as const : in_fiction_result };
     const live = explicitEditor === undefined ? this.fixtureBase(record.receipt) : undefined;
     const mode = live && this.authority.context(record.receipt.owner_id, live.image.snapshot.head);
     const editor = explicitEditor ?? (mode?.ok === true && mode.value.mode === "EDITOR");
@@ -1142,11 +1145,11 @@ export class TurnService {
       (!transition.previous || validateImage(transition.previous, this.executor).ok) ? transition : undefined;
     const concealed = record.receipt.visibility === "owner" && !editor;
     if (!validTransition || concealed) {
-      return receiptView.parse({ ...base, in_fiction_result: validTransition ? in_fiction_result : "unresolved",
+      return receiptView.parse({ ...base, in_fiction_result: validTransition ? base.in_fiction_result : "unresolved",
         native_output: [], event_ids: concealed ? [] : event_ids, narration_facts: [], warnings: [], rule_ids: [], capability_ids: [] });
     }
     let facts = narration_facts;
-    const grounded = record.receipt.visibility === "player" && in_fiction_result !== "unresolved" ? groundedReceipt(record, validTransition) : undefined;
+    const grounded = record.receipt.visibility === "player" && base.in_fiction_result !== "unresolved" ? groundedReceipt(record, validTransition) : undefined;
     if (record.receipt.visibility === "player" && narration_facts.length > 0) {
       if (validTransition.worldChanged) {
         facts = grounded?.notes ?? [];
@@ -1155,6 +1158,7 @@ export class TurnService {
         facts = narration_facts.filter((note) => !note.trimStart().startsWith("{"));
       }
     }
+    if (legacyInteraction) facts = ["An interaction was attempted."];
     const steps = editor && validTransition.image.snapshot.world?.events
       .flatMap((event) => event.kind === "rule.effect" && event.revision === revision ? [event.step] : []);
     const relocation = editor && validTransition.previous && record.capability_ids.includes(relocationCapability)

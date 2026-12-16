@@ -222,8 +222,10 @@ export function persistedTransitionValid(previous: TurnImage | undefined, image:
         gr.proposal.request_id !== record.receipt.request_id || image.amendment !== null ||
         current.policy_revision !== 0 || current.clocks.native !== 0) return false;
     const editor = isGenericRemixEditorAction(action);
+    const unresolvedInteraction = action.kind === "remix.navigate" && action.transition === "interact" &&
+      record.receipt.in_fiction_result === "unresolved";
     if (record.receipt.visibility !== (editor ? "owner" : "player") || gr.proposal.mode !== (editor ? "EDITOR" : "PLAY") ||
-        record.receipt.in_fiction_result !== "success" || record.receipt.native_output.length > 0) return false;
+        (record.receipt.in_fiction_result !== "success" && !unresolvedInteraction) || record.receipt.native_output.length > 0) return false;
     const simulatedBefore = previous ?? {
       checkpoint: {
         story_sha256: current.story_sha256,
@@ -242,6 +244,7 @@ export function persistedTransitionValid(previous: TurnImage | undefined, image:
     }
     const replay = applyGenericRemixTransition(simulatedBefore, action, gr.anchor, canonicalDigest(gr.proposal));
     if (!replay.ok) return false;
+    if (unresolvedInteraction && !same(record.receipt.narration_facts, replay.value.facts)) return false;
     const expectedOverlay = (previous?.checkpoint.clocks.overlay ?? 0) + (replay.value.time === "overlay" ? 1 : 0);
     const expectedPresentation = replay.value.time === "overlay" && previous?.opening_presentation
       ? { ...previous.opening_presentation, active: false } : previous?.opening_presentation;
