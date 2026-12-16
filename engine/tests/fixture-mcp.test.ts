@@ -4471,6 +4471,16 @@ void test("generic Z5 Edit Anywhere suspends unverified scene edits on native tu
     const stage = stageParsed.data;
     assert.equal((await fixture.post("/approve", { candidate: stage.candidate_id, digest: stage.diff_digest })).status, 200);
     assert.equal(receipt.parse(await fixture.call("commit_turn", { ...editReq, candidate_id: stage.candidate_id, diff_digest: stage.diff_digest })).receipt.status, "COMMITTED");
+    const itemReq = { version, target: { ...(await read(modified)).head, request_id: "request:checkpoint-item" },
+      action: { kind: "remix.entity", op: "add", entity_id: "remix:checkpoint-item", entity_kind: "item", label: "Checkpoint item" } };
+    const itemStage = prepared.parse(await fixture.call("prepare_turn", itemReq));
+    assert.equal((await fixture.post("/approve", { candidate: itemStage.candidate_id, digest: itemStage.diff_digest })).status, 200);
+    assert.equal(receipt.parse(await fixture.call("commit_turn", { ...itemReq, candidate_id: itemStage.candidate_id, diff_digest: itemStage.diff_digest })).receipt.status, "COMMITTED");
+    const carriedReq = { version, target: { ...(await read(modified)).head, request_id: "request:carried-item" },
+      action: { kind: "remix.entity", op: "add", entity_id: "remix:carried-item", entity_kind: "item", label: "Carried item", holder: "player" } };
+    const carriedStage = prepared.parse(await fixture.call("prepare_turn", carriedReq));
+    assert.equal((await fixture.post("/approve", { candidate: carriedStage.candidate_id, digest: carriedStage.diff_digest })).status, 200);
+    assert.equal(receipt.parse(await fixture.call("commit_turn", { ...carriedReq, candidate_id: carriedStage.candidate_id, diff_digest: carriedStage.diff_digest })).receipt.status, "COMMITTED");
 
     assert.equal((await fixture.post("/beta-version", { ...modified, version: "modified" })).status, 303);
     const playCtx = await read(modified);
@@ -4498,6 +4508,13 @@ void test("generic Z5 Edit Anywhere suspends unverified scene edits on native tu
     }));
     assert.equal(moveRes.receipt.generic_remix?.scene_presentation, undefined);
     assert.ok(moveRes.receipt.generic_remix?.limitation?.includes("suspended"));
+    const suspendedHead = (await read(modified)).head;
+    for (const transition of ["take", "interact", "drop"] as const) {
+      const staleEntity = outcome.parse(await fixture.call("play_adventure_turn", { version,
+        target: { ...suspendedHead, request_id: `request:suspended-${transition}` },
+        action: { kind: "remix.navigate", transition, target_id: transition === "drop" ? "remix:carried-item" : "remix:checkpoint-item" } }));
+      assert.equal(staleEntity.status, "CAPABILITY_MISSING");
+    }
     assert.equal((await fixture.post("/beta-version", { ...modified, version: "edit" })).status, 303);
     const blockedEdit = await read(modified);
     assert.ok(!blockedEdit.operations.includes("presentation.scene"));

@@ -1292,6 +1292,14 @@ export class TurnService {
             this.genericPlanning(access, image, true).planning.anchor_id === "checkpoint") {
           return reject(failure("CAPABILITY_MISSING", "A previous checkpoint edit is suspended. Editing another unverified scene is unavailable until its state can be preserved separately."));
         }
+        if (genericRemixOp.kind === "remix.navigate" && image.generic_remix?.checkpoint_suspended === true &&
+            this.genericPlanning(access, image, true).planning.anchor_id === "checkpoint") {
+          const target = image.generic_remix.entities.find((entity) => entity.id === genericRemixOp.target_id);
+          if (genericRemixOp.transition === "take" || genericRemixOp.transition === "drop" ||
+              (genericRemixOp.transition === "interact" && target && target.kind !== "location" && target.location_id === "checkpoint")) {
+            return reject(failure("CAPABILITY_MISSING", "The earlier checkpoint's entities are suspended and cannot be accessed from this scene."));
+          }
+        }
       }
       const bridgeAction = proposal.operations.find(isBridgeAction);
       if (bridgeAction || isBridgeAction(envelope.input)) {
