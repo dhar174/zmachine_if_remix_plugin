@@ -289,26 +289,32 @@ export class TurnService {
     return this.privateZ5Beta && this.atomic(() => this.store.betaAdventure(scope) ? ok(true) : invalid()).ok;
   }
 
-  private inspectGeneric(access: Access, image: TurnImage): GenericNativeInspection | undefined {
-    if (!isGenericNative(image.checkpoint)) return undefined;
+  private inspectGeneric(access: Access, image: TurnImage): {
+    inspection: GenericNativeInspection | undefined; legacyCandidate?: string | undefined;
+  } {
+    if (!isGenericNative(image.checkpoint)) return { inspection: undefined };
     const story = this.store.storyFor(access);
-    if (!story || createHash("sha256").update(story).digest("hex") !== image.checkpoint.story_sha256) return undefined;
+    if (!story || createHash("sha256").update(story).digest("hex") !== image.checkpoint.story_sha256) return { inspection: undefined };
     try {
-      return qualifyGenericRoomInspection(this.inspector.inspect(story, nativePayload.parse(image.native).checkpoint, {
+      const raw = this.inspector.inspect(story, nativePayload.parse(image.native).checkpoint, {
         dynamicRooms: image.generic_remix?.dynamic_rooms,
         storySha256: image.checkpoint.story_sha256,
-      }), image.checkpoint);
-    } catch { return undefined; }
+      });
+      const inspection = qualifyGenericRoomInspection(raw, image.checkpoint);
+      return { inspection, ...(raw?.room.status === "verified" && inspection?.room.status !== "verified"
+        ? { legacyCandidate: raw.room.id } : {}) };
+    } catch { return { inspection: undefined }; }
   }
 
   private genericPlanning(access: Access, image: TurnImage, modifiedBranch = false): {
-    planning: GenericRemixPlanningSnapshot; inspection: GenericNativeInspection | undefined;
+    planning: GenericRemixPlanningSnapshot; inspection: GenericNativeInspection | undefined; legacyCandidate?: string | undefined;
   } {
-    const inspection = this.inspectGeneric(access, image);
-    const resolved = resolveCurrentAnchor(image.generic_remix, inspection);
+    const { inspection, legacyCandidate } = this.inspectGeneric(access, image);
+    const resolved = resolveCurrentAnchor(image.generic_remix, inspection, legacyCandidate);
     const eligible = modifiedBranch && image.checkpoint.native_state.pending_input.kind !== "halted";
     return {
       inspection,
+      ...(legacyCandidate ? { legacyCandidate } : {}),
       planning: {
         eligible,
         location_scope: resolved.scope,
@@ -705,7 +711,7 @@ export class TurnService {
     const openingEditAvailable = Boolean(modifiedGeneric && editor && isGenericOpeningActive(image));
     const genericInfo = generic ? this.genericPlanning(access, image, modifiedGeneric) : undefined;
     const genericEditAvailable = Boolean(modifiedGeneric && editor && pending !== "halted");
-    const genericContext = generic ? projectGenericRemixContext(image, genericInfo?.inspection, editor) : undefined;
+    const genericContext = generic ? projectGenericRemixContext(image, genericInfo?.inspection, editor, genericInfo?.legacyCandidate) : undefined;
     const overlayActive = Boolean(image.generic_remix?.active_overlay_room);
     const canRemixNavigate = Boolean(modifiedGeneric && !draft && !editor &&
       (overlayActive || (genericContext && (genericContext.room_entities.length > 0 || genericContext.remix_inventory.length > 0))));
@@ -1178,8 +1184,8 @@ export class TurnService {
         ? { opening_presentation: openingPresentationContext(validTransition.image.opening_presentation) } : {}),
       ...(record.generic_remix || isGenericNative(validTransition.image.checkpoint) &&
           this.store.betaAdventure(record.receipt)?.modified === validTransition.image.checkpoint.branch_id ? (() => {
-        const genericCtx = projectGenericRemixContext(validTransition.image,
-          this.inspectGeneric(record.receipt, validTransition.image), editor);
+        const { inspection, legacyCandidate } = this.inspectGeneric(record.receipt, validTransition.image);
+        const genericCtx = projectGenericRemixContext(validTransition.image, inspection, editor, legacyCandidate);
         return genericCtx ? { generic_remix: genericCtx } : {};
       })() : {}),
       ...(steps && steps.length > 0 ? { behavior_steps: steps } : {}) });
@@ -1545,13 +1551,16 @@ export class TurnService {
       if (!executed.ok) return executed;
       if (isGenericNative(image.checkpoint) && plan.time === "native" && work.storyBytes) {
         if (createHash("sha256").update(work.storyBytes).digest("hex") !== image.checkpoint.story_sha256) return invalid();
-        const beforeInsp = qualifyGenericRoomInspection(this.inspector.inspect(work.storyBytes, nativePayload.parse(image.native).checkpoint, {
+        const beforeRaw = this.inspector.inspect(work.storyBytes, nativePayload.parse(image.native).checkpoint, {
           dynamicRooms: image.generic_remix?.dynamic_rooms, storySha256: image.checkpoint.story_sha256,
-        }), image.checkpoint);
+        });
+        const beforeInsp = qualifyGenericRoomInspection(beforeRaw, image.checkpoint);
         const afterInsp = qualifyGenericRoomInspection(this.inspector.inspect(work.storyBytes, nativePayload.parse(executed.value.native).checkpoint, {
           dynamicRooms: image.generic_remix?.dynamic_rooms, storySha256: image.checkpoint.story_sha256,
         }), image.checkpoint);
-        const advanced = advanceGenericRemixOnNativePlay(image.generic_remix, beforeInsp, afterInsp);
+        const legacyCandidate = beforeRaw?.room.status === "verified" && beforeInsp?.room.status !== "verified"
+          ? beforeRaw.room.id : undefined;
+        const advanced = advanceGenericRemixOnNativePlay(image.generic_remix, beforeInsp, afterInsp, legacyCandidate);
         if (advanced) executed.value.generic_remix = advanced;
       }
       const next = buildImage(image, executed.value, plan, this.executor, budget, stage.proposal, work.genericRemixAnchor);

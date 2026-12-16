@@ -26,7 +26,8 @@ export function emptyGenericRemixState(dynamicRooms: readonly number[] = []): Ge
   return { version: "1.0.0", rooms: {}, dynamic_rooms: [...dynamicRooms], entities: [], facts: [] };
 }
 
-export function resolveCurrentAnchor(state: GenericRemixState | undefined, inspection: GenericNativeInspection | undefined): {
+export function resolveCurrentAnchor(state: GenericRemixState | undefined, inspection: GenericNativeInspection | undefined,
+  legacyCandidate?: NativeRoomId): {
   scope: "native_room" | "overlay_room" | "checkpoint";
   anchor_id: GenericAnchorId;
   persists_on_revisit: boolean;
@@ -43,6 +44,9 @@ export function resolveCurrentAnchor(state: GenericRemixState | undefined, inspe
   if (state && !state.checkpoint_suspended && hasCheckpointArtifacts(state)) {
     return { scope: "checkpoint", anchor_id: "checkpoint", persists_on_revisit: false };
   }
+  if (state?.provisional_room && !state.checkpoint_suspended) {
+    return { scope: "native_room", anchor_id: state.provisional_room, persists_on_revisit: false };
+  }
   if (inspection?.room.status === "verified") {
     return {
       scope: "native_room",
@@ -54,15 +58,13 @@ export function resolveCurrentAnchor(state: GenericRemixState | undefined, inspe
   if (state?.last_verified_room && !state.checkpoint_suspended) {
     return { scope: "native_room", anchor_id: state.last_verified_room, persists_on_revisit: false };
   }
-  // Older candidate builds could store an edit against a heuristic room ID.
-  // If there is only one such anchor, keep it visible provisionally instead of
-  // treating the loss of qualification as proof of a room change.
+  // Earlier candidates used heuristic IDs as room anchors. Keep the previously
+  // inferred matching anchor (or a sole anchor) provisional, never verified.
   if (state && !state.checkpoint_suspended) {
-    const anchors = new Set<string>([
-      ...Object.keys(state.rooms),
-      ...state.entities.map((entity) => entity.kind === "location" ? entity.anchor_id : entity.location_id).filter(isRoomId),
-      ...state.facts.map((fact) => fact.subject_id).filter(isRoomId),
-    ]);
+    const anchors = nativeAnchors(state);
+    if (legacyCandidate && anchors.has(legacyCandidate)) {
+      return { scope: "native_room", anchor_id: legacyCandidate, persists_on_revisit: false };
+    }
     if (anchors.size === 1) return { scope: "native_room", anchor_id: [...anchors][0]!, persists_on_revisit: false };
   }
   return { scope: "checkpoint", anchor_id: "checkpoint", persists_on_revisit: false };
@@ -72,6 +74,14 @@ function isRoomId(id: string): id is NativeRoomId {
   return NativeRoomId.safeParse(id).success;
 }
 
+function nativeAnchors(state: GenericRemixState): Set<string> {
+  return new Set([
+    ...Object.keys(state.rooms),
+    ...state.entities.map((entity) => entity.kind === "location" ? entity.anchor_id : entity.location_id).filter(isRoomId),
+    ...state.facts.map((fact) => fact.subject_id).filter(isRoomId),
+  ]);
+}
+
 function hasCheckpointArtifacts(state: GenericRemixState): boolean {
   return Boolean(state.checkpoint_presentation) ||
     state.entities.some((entity) => entity.kind === "location" ? entity.anchor_id === "checkpoint" : entity.location_id === "checkpoint") ||
@@ -79,7 +89,7 @@ function hasCheckpointArtifacts(state: GenericRemixState): boolean {
 }
 
 function compactGenericRemixState(state: GenericRemixState): GenericRemixState | undefined {
-  const { version, checkpoint_presentation, checkpoint_suspended, suspended_checkpoints, last_verified_room, rooms, dynamic_rooms, entities, facts, active_overlay_room } = state;
+  const { version, checkpoint_presentation, checkpoint_suspended, suspended_checkpoints, last_verified_room, provisional_room, rooms, dynamic_rooms, entities, facts, active_overlay_room } = state;
   if (!checkpoint_presentation && Object.keys(rooms).length === 0 && dynamic_rooms.length === 0 &&
       entities.length === 0 && facts.length === 0 && !active_overlay_room && !suspended_checkpoints?.length) {
     return undefined;
@@ -95,6 +105,7 @@ function compactGenericRemixState(state: GenericRemixState): GenericRemixState |
     ...(keepSuspended ? { checkpoint_suspended: true as const } : {}),
     ...(suspended_checkpoints?.length ? { suspended_checkpoints } : {}),
     ...(last_verified_room ? { last_verified_room } : {}),
+    ...(provisional_room ? { provisional_room } : {}),
     ...(active_overlay_room ? { active_overlay_room } : {}),
   });
 }
@@ -498,7 +509,8 @@ export function applyGenericRemixTransition(before: GenericTransitionSource, act
  *   room identities differ; missing or changed headlines do not establish that mismatch.
  */
 export function advanceGenericRemixOnNativePlay(before: GenericRemixState | undefined,
-  beforeInspection: GenericNativeInspection | undefined, afterInspection: GenericNativeInspection | undefined): GenericRemixState | undefined {
+  beforeInspection: GenericNativeInspection | undefined, afterInspection: GenericNativeInspection | undefined,
+  legacyCandidate?: NativeRoomId): GenericRemixState | undefined {
   if (!before) {
     const reused = detectDynamicRoomReuse(beforeInspection, afterInspection);
     return reused !== undefined ? emptyGenericRemixState([reused]) : undefined;
@@ -512,6 +524,9 @@ export function advanceGenericRemixOnNativePlay(before: GenericRemixState | unde
   const verifiedMismatch = beforeRoom !== undefined && afterRoom !== undefined && beforeRoom !== afterRoom;
   const nextSuspended = hasCheckpointArtifacts(before) && (before.checkpoint_suspended || verifiedMismatch) ? true : undefined;
   const lastVerifiedRoom = afterRoom ?? beforeRoom ?? before.last_verified_room;
+  const provisionalRoom = verifiedMismatch ? undefined : before.provisional_room ??
+    (!before.last_verified_room && !before.checkpoint_suspended && !hasCheckpointArtifacts(before) &&
+      legacyCandidate && nativeAnchors(before).has(legacyCandidate) ? legacyCandidate : undefined);
 
   return compactGenericRemixState({
     ...before,
@@ -519,6 +534,7 @@ export function advanceGenericRemixOnNativePlay(before: GenericRemixState | unde
     ...(before.checkpoint_presentation ? { checkpoint_presentation: before.checkpoint_presentation } : {}),
     ...(nextSuspended ? { checkpoint_suspended: true as const } : { checkpoint_suspended: undefined }),
     ...(lastVerifiedRoom ? { last_verified_room: lastVerifiedRoom } : {}),
+    ...(provisionalRoom ? { provisional_room: provisionalRoom } : { provisional_room: undefined }),
     dynamic_rooms: dynamicRooms,
     entities: before.entities,
     facts: before.facts,
@@ -531,11 +547,12 @@ export function genericRemixNativeAdvanceConsistent(before: GenericRemixState | 
   if (before?.active_overlay_room || after?.active_overlay_room) return false;
   if (!before) {
     return !after || (Object.keys(after.rooms).length === 0 && after.entities.length === 0 &&
-      after.facts.length === 0 && !after.checkpoint_presentation && !after.checkpoint_suspended && !after.last_verified_room &&
+      after.facts.length === 0 && !after.checkpoint_presentation && !after.checkpoint_suspended && !after.last_verified_room && !after.provisional_room &&
       !after.suspended_checkpoints?.length && after.dynamic_rooms.length <= 1);
   }
   if (!after) return false;
   if (before.last_verified_room && !after.last_verified_room) return false;
+  if (before.provisional_room && !after.provisional_room && !after.last_verified_room) return false;
   if (after.dynamic_rooms.length < before.dynamic_rooms.length ||
       after.dynamic_rooms.length > before.dynamic_rooms.length + 1 ||
       !before.dynamic_rooms.every((num) => after.dynamic_rooms.includes(num))) return false;
@@ -557,7 +574,7 @@ export function genericRemixNativeAdvanceConsistent(before: GenericRemixState | 
 export function legacyGenericRemixNativeAdvanceConsistent(before: GenericRemixState | undefined,
   after: GenericRemixState | undefined): boolean {
   if (before?.active_overlay_room || before?.checkpoint_suspended || before?.suspended_checkpoints?.length ||
-      before?.last_verified_room || after?.last_verified_room ||
+      before?.last_verified_room || after?.last_verified_room || before?.provisional_room || after?.provisional_room ||
       after?.suspended_checkpoints?.length || after?.active_overlay_room ||
       after?.checkpoint_presentation || after?.checkpoint_suspended) return false;
   if (!before) return !after || (Object.keys(after.rooms).length === 0 && after.entities.length === 0 &&
@@ -590,7 +607,8 @@ export function legacyGenericRemixNativeAdvanceConsistent(before: GenericRemixSt
 export function historicalGenericRemixNativeAdvanceConsistent(before: GenericRemixState | undefined,
   after: GenericRemixState | undefined, marker?: "preserve-v1" | "preserve-v2"): boolean {
   return (genericRemixNativeAdvanceConsistent(before, after) &&
-    (marker === "preserve-v2" || before?.last_verified_room === after?.last_verified_room)) ||
+    (marker === "preserve-v2" || (before?.last_verified_room === after?.last_verified_room &&
+      before?.provisional_room === after?.provisional_room))) ||
     (marker === undefined && legacyGenericRemixNativeAdvanceConsistent(before, after));
 }
 
@@ -603,6 +621,7 @@ export function genericRemixImageValid(image: TurnImage): boolean {
     return false;
   }
   if (remix.last_verified_room && !remix.last_verified_room.startsWith(`native:${image.checkpoint.story_sha256}:room:`)) return false;
+  if (remix.provisional_room && !remix.provisional_room.startsWith(`native:${image.checkpoint.story_sha256}:room:`)) return false;
   const overlay = remix.active_overlay_room;
   if (overlay) {
     if (image.checkpoint.clocks.policy !== "native_paused" ||
@@ -646,9 +665,9 @@ export function genericRemixImageValid(image: TurnImage): boolean {
 }
 
 export function projectGenericRemixContext(image: TurnImage, inspection: GenericNativeInspection | undefined,
-  editor: boolean): GenericRemixContext | undefined {
+  editor: boolean, legacyCandidate?: NativeRoomId): GenericRemixContext | undefined {
   const state = image.generic_remix;
-  const { scope, anchor_id, persists_on_revisit } = resolveCurrentAnchor(state, inspection);
+  const { scope, anchor_id, persists_on_revisit } = resolveCurrentAnchor(state, inspection, legacyCandidate);
   if (!state && scope === "checkpoint" && !editor) return undefined;
 
   const entities = state?.entities ?? [];
@@ -704,7 +723,7 @@ export function projectGenericRemixContext(image: TurnImage, inspection: Generic
     (scope === "native_room" && !persists_on_revisit)) &&
     Boolean(scene_presentation || roomEntities.length > 0 || roomFacts.some((fact) => visibleIds.has(fact.subject_id) && !remixInventory.some((i) => i.id === fact.subject_id)));
   const limitationParts = [
-    hasActiveCheckpointEdits ? "Room identity is unverified. This edit stays visible until a verified room mismatch, but may appear in another room after an undetected move." : undefined,
+    hasActiveCheckpointEdits ? "The edit's room continuity is unverified. It stays visible until a verified room mismatch, but may appear in another room after an undetected move." : undefined,
     hasSuspendedCheckpoint || hasDynamicSuspended || hasUnqualifiedNativeEdits || state?.suspended_checkpoints?.length
       ? "Earlier scene edits remain preserved and suspended; they cannot be attached to this location without verified identity." : undefined,
   ].filter((part): part is string => part !== undefined);

@@ -105,6 +105,7 @@ export const GenericRemixState = z.strictObject({
   checkpoint_suspended: z.literal(true).optional(),
   suspended_checkpoints: z.array(SuspendedCheckpoint).max(128).optional(),
   last_verified_room: NativeRoomId.optional(),
+  provisional_room: NativeRoomId.optional(),
   dynamic_rooms: z.array(z.int().min(1).max(65535)).max(128),
   entities: z.array(GenericRemixEntity).max(256),
   facts: z.array(GenericRemixFact).max(512),

@@ -343,6 +343,24 @@ void test("generic remix rejects notes-only overlay presentation edits and prese
     room: { status: "verified" as const, id: roomId, object_number: 1, short_name: "Hall", player_object: 2 },
     visible_objects: [], inventory: [] };
   const verifiedAfter = { ...verifiedBefore, room: { ...verifiedBefore.room, id: `native:${"a".repeat(64)}:room:2`, object_number: 2 } };
+  const legacyRooms: GenericRemixState = { version: "1.0.0", dynamic_rooms: [], entities: [], facts: [], rooms: {
+    [roomId]: { name: "First old edit", updated_at_revision: 1 },
+    [verifiedAfter.room.id]: { name: "Second old edit", updated_at_revision: 2 },
+  } };
+  assert.equal(resolveCurrentAnchor(legacyRooms, repeatedHeadline, roomId).anchor_id, roomId);
+  assert.equal(resolveCurrentAnchor(legacyRooms, repeatedHeadline, roomId).persists_on_revisit, false);
+  assert.equal(resolveCurrentAnchor(legacyRooms, repeatedHeadline, `native:${"a".repeat(64)}:room:3`).scope, "checkpoint");
+  const provisional = advanceGenericRemixOnNativePlay(legacyRooms, repeatedHeadline, changedHeadline, roomId);
+  assert.equal(provisional?.provisional_room, roomId);
+  assert.equal(resolveCurrentAnchor(provisional, changedHeadline, verifiedAfter.room.id).anchor_id, roomId);
+  assert.equal(historicalGenericRemixNativeAdvanceConsistent(legacyRooms, provisional, "preserve-v2"), true);
+  assert.equal(historicalGenericRemixNativeAdvanceConsistent(legacyRooms, provisional, "preserve-v1"), false);
+  const laterVerified = advanceGenericRemixOnNativePlay(provisional, changedHeadline, verifiedAfter);
+  assert.equal(resolveCurrentAnchor(laterVerified, verifiedAfter).anchor_id, roomId);
+  const confirmedOther = { ...verifiedAfter, room: { ...verifiedAfter.room, id: `native:${"a".repeat(64)}:room:3`, object_number: 3 } };
+  const changedVerified = advanceGenericRemixOnNativePlay(laterVerified, verifiedAfter, confirmedOther);
+  assert.equal(changedVerified?.provisional_room, undefined);
+  assert.equal(resolveCurrentAnchor(changedVerified, confirmedOther).anchor_id, confirmedOther.room.id);
   assert.equal(resolveCurrentAnchor(before, verifiedBefore).scope, "checkpoint");
   const mismatch = advanceGenericRemixOnNativePlay(before, verifiedBefore, verifiedAfter);
   assert.equal(mismatch?.checkpoint_suspended, true);

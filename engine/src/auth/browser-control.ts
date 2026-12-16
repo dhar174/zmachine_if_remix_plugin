@@ -124,7 +124,7 @@ export function browserControl(authority: Pick<Authority, "display" | "confirm" 
                 : context?.generic_remix?.location_scope === "native_room"
                 ? context.generic_remix.persists_on_revisit
                   ? `Generic Z5 Edit mode is active for verified native room ${escaped(context.native_inspection?.room.status === "verified" ? context.native_inspection.room.short_name : context.generic_remix.anchor_id)} (edits persist on revisit). Ask your AI client to propose scene text, items, NPCs, facts, or added rooms, then approve the exact change in your browser.`
-                  : "An earlier room edit remains visible provisionally. Room identity is unverified, so it may appear in another room after an undetected move."
+                  : "An earlier room edit remains visible provisionally. Its room continuity is unverified, so it may appear in another room after an undetected move."
                   : context?.generic_remix?.location_scope === "overlay_room"
                     ? `Generic Z5 Edit mode is active inside overlay room ${escaped(context.generic_remix.active_overlay_room?.label ?? context.generic_remix.anchor_id)}.`
                     : "Generic Z5 Edit mode is active here. Room identity is unverified: edits stay visible, but may appear in another room after an undetected move."
@@ -370,7 +370,7 @@ export function browserControl(authority: Pick<Authority, "display" | "confirm" 
           const scopeDesc = g.location_scope === "native_room"
             ? g.persists_on_revisit
               ? `Verified native room${g.native_room_name ? `: ${escaped(g.native_room_name)}` : ""} (${escaped(g.anchor_id)}, persists on revisit)`
-              : "Room identity unverified (edit stays visible but may appear in another room after an undetected move; further scene edits change the same provisional group)"
+              : "Edit room continuity unverified (edit stays visible but may appear in another room after an undetected move; further scene edits change the same provisional group)"
             : g.location_scope === "overlay_room"
               ? `Overlay room (${escaped(g.anchor_id)})`
               : "Room identity unverified (edit stays visible but may appear in another room after an undetected move; further scene edits change the same provisional group)";
