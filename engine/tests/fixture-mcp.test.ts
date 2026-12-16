@@ -4658,6 +4658,7 @@ void test("a verified room mismatch suspends and archives an initially unverifie
     assert.equal((await fixture.post("/beta-version", { ...uploaded.original, version: "edit" })).status, 303);
     await edit(modified, { kind: "presentation.scene", name: "Original checkpoint" });
     await edit(modified, { kind: "remix.entity", op: "add", entity_id: "remix:old-item", entity_kind: "item", label: "Old item" });
+    await edit(modified, { kind: "remix.entity", op: "add", entity_id: "remix:carried-item", entity_kind: "item", label: "Carried item", holder: "player" });
     await edit(modified, { kind: "remix.fact", op: "set", subject: "room", field: "clue:old", value: "Old clue" });
     assert.equal((await fixture.post("/beta-version", { ...modified, version: "modified" })).status, 303);
     const original = await read(modified);
@@ -4671,10 +4672,10 @@ void test("a verified room mismatch suspends and archives an initially unverifie
     assert.equal(moved.receipt.generic_remix?.scene_presentation, undefined);
     assert.ok(moved.receipt.generic_remix?.limitation?.includes("preserved and suspended"));
     qualified = false;
-    for (const transition of ["take", "interact"] as const) {
+    for (const transition of ["take", "interact", "drop"] as const) {
       const result = outcome.parse(await fixture.call("play_adventure_turn", { version,
         target: { ...(await read(modified)).head, request_id: `request:suspended-${transition}` },
-        action: { kind: "remix.navigate", transition, target_id: "remix:old-item" } }));
+        action: { kind: "remix.navigate", transition, target_id: transition === "drop" ? "remix:carried-item" : "remix:old-item" } }));
       assert.equal(result.status, "CAPABILITY_MISSING");
     }
     assert.equal((await fixture.post("/beta-version", { ...modified, version: "edit" })).status, 303);
