@@ -4427,7 +4427,7 @@ void test("generic Z5 Edit Anywhere customizes mid-game rooms across revisits, a
   }
 });
 
-void test("generic Z5 Edit Anywhere preserves unverified or reused-room scene edits across look, save/restore, and uncertain movement", async () => {
+void test("generic Z5 Edit Anywhere suspends unverified scene edits on native turns and preserves them across save/restore", async () => {
   const twoRoom = readFileSync(new URL("../../tests/fixtures/zmachine/two-room/two-room.z5", import.meta.url));
   const unverifiedInspector: NativeInspectionProvider = {
     inspect(story, checkpoint) {
@@ -4477,19 +4477,18 @@ void test("generic Z5 Edit Anywhere preserves unverified or reused-room scene ed
     assert.equal(playCtx.native_inspection?.object_visibility, "withheld");
     assert.deepEqual(playCtx.native_inspection?.visible_objects, []);
     assert.deepEqual(playCtx.native_inspection?.inventory, []);
+    assert.equal(playCtx.generic_remix?.scene_presentation?.name, "Whispering Atrium");
+    const saved = z.object({ status: z.literal("SAVED"), save_id: z.string() })
+      .parse(await fixture.call("save_session", { version, target: { ...playCtx.head, request_id: "request:save-unverified" } })).save_id;
     const lookRes = receipt.parse(await fixture.call("play_adventure_turn", {
       version,
       target: { ...(await read(modified)).head, request_id: "request:unverified-look-1" },
       action: { kind: "play", input: { kind: "line", text: "look" } },
     }));
-    assert.equal(lookRes.receipt.generic_remix?.scene_presentation?.name, "Whispering Atrium");
-    assert.equal(lookRes.receipt.generic_remix?.scene_presentation?.description, "Faint brass gears hum behind mist.");
+    assert.equal(lookRes.receipt.generic_remix?.scene_presentation, undefined);
     assert.equal(lookRes.receipt.generic_remix?.persists_on_revisit, false);
-    assert.ok(lookRes.receipt.generic_remix?.limitation);
+    assert.ok(lookRes.receipt.generic_remix?.limitation?.includes("suspended"));
     assert.ok(lookRes.receipt.native_output.join("\n").includes("Stone Courtyard"));
-
-    const saved = z.object({ status: z.literal("SAVED"), save_id: z.string() })
-      .parse(await fixture.call("save_session", { version, target: { ...(await read(modified)).head, request_id: "request:save-unverified" } })).save_id;
 
     // Move north (uncertain room boundary): approved edit is preserved in state, NOT deleted, NOT displayed on the new room, and limitation is explicit.
     const moveRes = receipt.parse(await fixture.call("play_adventure_turn", {
@@ -4499,6 +4498,15 @@ void test("generic Z5 Edit Anywhere preserves unverified or reused-room scene ed
     }));
     assert.equal(moveRes.receipt.generic_remix?.scene_presentation, undefined);
     assert.ok(moveRes.receipt.generic_remix?.limitation?.includes("suspended"));
+    assert.equal((await fixture.post("/beta-version", { ...modified, version: "edit" })).status, 303);
+    const blockedEdit = await read(modified);
+    assert.ok(!blockedEdit.operations.includes("presentation.scene"));
+    assert.ok(blockedEdit.generic_remix?.limitation?.includes("Editing another unverified scene is unavailable"));
+    const secondEdit = outcome.parse(await fixture.call("prepare_turn", {
+      version, target: { ...blockedEdit.head, request_id: "request:second-unverified-edit" },
+      action: { kind: "presentation.scene", name: "Another room" },
+    }));
+    assert.equal(secondEdit.status, "CAPABILITY_MISSING");
 
     // Inspect persisted DB image and browser page directly to verify checkpoint_presentation is preserved alongside checkpoint_suspended: true.
     const movedHead = (await read(modified)).head;
@@ -4514,18 +4522,19 @@ void test("generic Z5 Edit Anywhere preserves unverified or reused-room scene ed
       dbCheck.close();
     }
 
-    // Restart coordinator, restore save, and verify `look` still displays the preserved scene!
+    // Restart and restore the saved checkpoint. Its edit is active until the next native turn.
     await fixture.close();
     fixture = await openService();
     const afterRestart = await read(modified);
     assert.equal((await fixture.post("/beta-load", { ...afterRestart.head, save_id: saved, request_id: "request:restore-unverified" })).status, 303);
+    assert.equal((await read(modified)).generic_remix?.scene_presentation?.name, "Whispering Atrium");
     const restoredLook = receipt.parse(await fixture.call("play_adventure_turn", {
       version,
       target: { ...(await read(modified)).head, request_id: "request:unverified-look-after-restore" },
       action: { kind: "play", input: { kind: "line", text: "look" } },
     }));
-    assert.equal(restoredLook.receipt.generic_remix?.scene_presentation?.name, "Whispering Atrium");
-    assert.equal(restoredLook.receipt.generic_remix?.scene_presentation?.description, "Faint brass gears hum behind mist.");
+    assert.equal(restoredLook.receipt.generic_remix?.scene_presentation, undefined);
+    assert.ok(restoredLook.receipt.generic_remix?.limitation?.includes("suspended"));
   } finally {
     await fixture.close();
     rmSync(directory, { recursive: true, force: true });

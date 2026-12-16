@@ -262,19 +262,22 @@ void test("generic remix rejects notes-only overlay presentation edits and prese
 
   assert.equal(applyScenePresentation(before, { kind: "presentation.scene", notes: "should be rejected on overlay room" }, "remix:loc-ephemeral", 2), undefined);
 
-  // In-place `look` on an unverified checkpoint with unchanged headline keeps the checkpoint edit active.
-  const afterLook = advanceGenericRemixOnNativePlay(before, undefined, undefined, { kind: "native.line", text: "look" });
+  // A native command can move the player even when both inspection headlines are missing.
+  const afterLook = advanceGenericRemixOnNativePlay(before, undefined, undefined);
   assert.ok(afterLook);
   assert.equal(afterLook.checkpoint_presentation?.name, "Ephemeral Hall");
-  assert.equal(afterLook.checkpoint_suspended, undefined);
+  assert.equal(afterLook.checkpoint_suspended, true);
   assert.equal(genericRemixNativeAdvanceConsistent(before, afterLook), true);
+  const repeatedHeadline = { compiler: "inform6" as const, object_count: 10, vocabulary_count: 20,
+    room: { status: "unverified" as const, reason: "unknown location", status_headline: "Hall" },
+    visible_objects: [], inventory: [] };
+  assert.equal(advanceGenericRemixOnNativePlay(before, repeatedHeadline, repeatedHeadline)?.checkpoint_suspended, true);
 
   // Movement command suspends (never deletes!) checkpoint artifacts, and dynamic reuse preserves earlier room edits.
   const afterMove = advanceGenericRemixOnNativePlay(
     before,
     { compiler: "inform6", object_count: 10, vocabulary_count: 20, room: { status: "verified", id: roomId, object_number: 1, short_name: "Hall", player_object: 2, status_headline: "Hall" }, visible_objects: [], inventory: [] },
     { compiler: "inform6", object_count: 10, vocabulary_count: 20, room: { status: "verified", id: roomId, object_number: 1, short_name: "Hall", player_object: 2, status_headline: "Crypt" }, visible_objects: [], inventory: [] },
-    { kind: "native.line", text: "north" },
   );
   assert.ok(afterMove);
   assert.equal(afterMove.checkpoint_presentation?.name, "Ephemeral Hall");

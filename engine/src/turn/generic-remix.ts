@@ -436,36 +436,16 @@ export function applyGenericRemixTransition(before: GenericTransitionSource, act
   });
 }
 
-const inPlaceSingleCommands = new Set([
-  "look", "l", "inventory", "i", "wait", "z", "score", "help", "brief", "verbose", "superbrief", "diagnose", "pronouns",
-]);
-
-function isInPlaceNativeCommand(operation?: { kind: string; text?: string | undefined }): boolean {
-  if (!operation || operation.kind !== "native.line" || typeof operation.text !== "string") return false;
-  const normalized = operation.text.trim().toLowerCase().replace(/\s+/gu, " ");
-  if (!normalized || normalized.includes(".") || normalized.includes(",") || /\bthen\b/u.test(normalized)) return false;
-  if (inPlaceSingleCommands.has(normalized)) return true;
-  return /^(?:examine|x|read|look at)\s+[a-z0-9'\s-]+$/u.test(normalized);
-}
-
-function sameHeadline(before?: GenericNativeInspection, after?: GenericNativeInspection): boolean {
-  const oldTitle = before?.room.status_headline?.trim().toLowerCase();
-  const newTitle = after?.room.status_headline?.trim().toLowerCase();
-  return !oldTitle || !newTitle || oldTitle === newTitle;
-}
-
 /**
  * Updates `generic_remix` when a native Play turn advances the story VM.
  * Preserves approved room and checkpoint edits rather than silently discarding them:
  * - On dynamically reused room detection, records the room object in `dynamic_rooms` while retaining
  *   earlier `rooms` edits (suspended from active display because the room object is unverified).
- * - On `unverified` or dynamically reused checkpoints, keeps checkpoint edits active across verified
- *   in-place inspection commands (such as `look`), and marks them `checkpoint_suspended: true` across
- *   movement or room-title changes so they neither get lost nor bleed onto the wrong location.
+ * - A native turn may move a player even for a command such as `look` or `wait`. Without a proven
+ *   checkpoint location identity, preserve but suspend checkpoint edits after every native turn.
  */
 export function advanceGenericRemixOnNativePlay(before: GenericRemixState | undefined,
-  beforeInspection: GenericNativeInspection | undefined, afterInspection: GenericNativeInspection | undefined,
-  nativeOperation?: { kind: string; text?: string | undefined }): GenericRemixState | undefined {
+  beforeInspection: GenericNativeInspection | undefined, afterInspection: GenericNativeInspection | undefined): GenericRemixState | undefined {
   if (!before) {
     const reused = detectDynamicRoomReuse(beforeInspection, afterInspection);
     return reused !== undefined ? emptyGenericRemixState([reused]) : undefined;
@@ -474,20 +454,7 @@ export function advanceGenericRemixOnNativePlay(before: GenericRemixState | unde
   const dynamicRooms = reused !== undefined && !before.dynamic_rooms.includes(reused)
     ? [...before.dynamic_rooms, reused] : before.dynamic_rooms;
 
-  let nextSuspended: true | undefined;
-  if (hasCheckpointArtifacts(before)) {
-    if (before.checkpoint_suspended) {
-      nextSuspended = true;
-    } else {
-      const beforeObj = beforeInspection?.room.status === "verified" ? beforeInspection.room.object_number : undefined;
-      const afterObj = afterInspection?.room.status === "verified" ? afterInspection.room.object_number : undefined;
-      const verifiedSameRoom = beforeObj !== undefined && afterObj !== undefined && beforeObj === afterObj &&
-        reused === undefined && !dynamicRooms.includes(afterObj) && sameHeadline(beforeInspection, afterInspection);
-      const safeInPlace = reused === undefined && sameHeadline(beforeInspection, afterInspection) &&
-        isInPlaceNativeCommand(nativeOperation);
-      if (!verifiedSameRoom && !safeInPlace) nextSuspended = true;
-    }
-  }
+  const nextSuspended = hasCheckpointArtifacts(before) ? true : undefined;
 
   return compactGenericRemixState({
     ...before,
@@ -606,9 +573,10 @@ export function projectGenericRemixContext(image: TurnImage, inspection: Generic
   const hasActiveCheckpointEdits = scope === "checkpoint" && !checkpointSuspended &&
     Boolean(scene_presentation || roomEntities.length > 0 || roomFacts.some((fact) => visibleIds.has(fact.subject_id) && !remixInventory.some((i) => i.id === fact.subject_id)));
   const limitation = checkpointSuspended || hasDynamicSuspended
-    ? "Room identity could not be verified across native turns (unverified or dynamically reused room). Previously approved scene edits are preserved in the branch and suspended so they do not display on the wrong location."
+    ? "Room identity could not be verified across native turns (unverified or dynamically reused room). Previously approved scene edits are preserved in the branch and suspended so they do not display on the wrong location." +
+      (checkpointSuspended ? " Editing another unverified scene is unavailable while a previous checkpoint edit is suspended." : "")
     : hasActiveCheckpointEdits
-      ? "Room identity is unverified or dynamically reused at this checkpoint. This remix applies to the current scene and across in-place commands like look, and suspends across movement so it will not bleed onto other rooms."
+      ? "Room identity is unverified or dynamically reused. This remix applies at the current checkpoint and suspends after a native turn because location continuity cannot be verified."
       : undefined;
 
   const hasContent = Boolean(scene_presentation || activeOverlayEntity || roomEntities.length > 0 ||

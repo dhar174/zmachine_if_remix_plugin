@@ -703,8 +703,10 @@ export class TurnService {
     const restored_from = draft ? undefined : this.store.restoreOrigin(image.snapshot.head);
     const modifiedGeneric = Boolean(beta && access.branch_id === beta.modified && generic);
     const openingEditAvailable = Boolean(modifiedGeneric && editor && isGenericOpeningActive(image));
-    const genericEditAvailable = Boolean(modifiedGeneric && editor && pending !== "halted");
     const genericInfo = generic ? this.genericPlanning(access, image, modifiedGeneric) : undefined;
+    const checkpointEditBlocked = image.generic_remix?.checkpoint_suspended === true &&
+      genericInfo?.planning.anchor_id === "checkpoint";
+    const genericEditAvailable = Boolean(modifiedGeneric && editor && pending !== "halted" && !checkpointEditBlocked);
     const genericContext = generic ? projectGenericRemixContext(image, genericInfo?.inspection, editor) : undefined;
     const overlayActive = Boolean(image.generic_remix?.active_overlay_room);
     const canRemixNavigate = Boolean(modifiedGeneric && !draft && !editor &&
@@ -1286,6 +1288,10 @@ export class TurnService {
             canonicalDigest(genericRemixOp) !== canonicalDigest(envelope.input)) {
           return reject(failure("VALIDATION_FAILED", "A generic remix action must match its exact standalone input."));
         }
+        if (isGenericRemixEditorAction(genericRemixOp) && image.generic_remix?.checkpoint_suspended === true &&
+            this.genericPlanning(access, image, true).planning.anchor_id === "checkpoint") {
+          return reject(failure("CAPABILITY_MISSING", "A previous checkpoint edit is suspended. Editing another unverified scene is unavailable until its state can be preserved separately."));
+        }
       }
       const bridgeAction = proposal.operations.find(isBridgeAction);
       if (bridgeAction || isBridgeAction(envelope.input)) {
@@ -1542,7 +1548,7 @@ export class TurnService {
         const afterInsp = this.inspector.inspect(work.storyBytes, nativePayload.parse(executed.value.native).checkpoint, {
           dynamicRooms: image.generic_remix?.dynamic_rooms, storySha256: image.checkpoint.story_sha256,
         });
-        const advanced = advanceGenericRemixOnNativePlay(image.generic_remix, beforeInsp, afterInsp, operation);
+        const advanced = advanceGenericRemixOnNativePlay(image.generic_remix, beforeInsp, afterInsp);
         if (advanced) executed.value.generic_remix = advanced;
       }
       const next = buildImage(image, executed.value, plan, this.executor, budget, stage.proposal, work.genericRemixAnchor);
