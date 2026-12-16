@@ -29,11 +29,16 @@ const failureView = z.strictObject({
 const view = z.strictObject({ status: z.literal("CONTEXT"), context: fixtureContext, compiler: compilerView.optional() });
 const approvalLink = z.string().url();
 const restoreControl = z.strictObject({ status: z.literal("NEEDS_BROWSER_CONTROL"), control_url: approvalLink });
+const openingPreview = z.strictObject({
+  prior: z.strictObject({ name: z.string().optional(), description: z.string().optional() }).nullable(),
+  proposed: z.strictObject({ name: z.string().optional(), description: z.string().optional() }),
+});
 const candidatePreview = z.strictObject({
   route: z.enum(["native", "remix", "bridged"]), time: z.enum(["none", "native", "overlay"]),
   operations: z.array(z.string()).max(32),
   assignments: z.array(z.strictObject({ entity_id: z.string(), field: z.string(), value: z.string() })).max(32),
   rule_ids: z.array(z.string()).max(512),
+  opening_presentation: openingPreview.optional(),
 });
 const prepared = z.strictObject({ status: z.literal("PREPARED"), candidate_id: opaque("candidate"), diff_digest: digest,
   proposal_digest: digest, expires_at: z.iso.datetime(), preview: candidatePreview, approval_url: approvalLink.optional() });
@@ -74,12 +79,15 @@ const rawPlan = z.object({
 
 function previewOf(diff: string, editor: boolean) {
   const decoded: unknown = JSON.parse(diff);
-  const plan = editor ? z.object({ preview: rawPlan }).parse(decoded).preview : rawPlan.parse(decoded);
+  const plan = editor ? z.object({ preview: rawPlan, opening_presentation: openingPreview.optional() }).parse(decoded).preview
+    : rawPlan.parse(decoded);
+  const opening = editor ? z.object({ opening_presentation: openingPreview.optional() }).parse(decoded).opening_presentation : undefined;
   const assign = z.object({ entity_id: z.string(), field: z.string(), value: z.string() });
   return candidatePreview.parse({ route: plan.route, time: plan.time,
     operations: plan.operations.map(({ operation }) => operation.kind),
     assignments: plan.operations.flatMap(({ operation }) => operation.kind === "remix.assign" ? [assign.parse(operation)] : []),
     rule_ids: plan.amendment?.active_rules.map(({ id }) => id) ?? [],
+    ...(opening ? { opening_presentation: opening } : {}),
   });
 }
 

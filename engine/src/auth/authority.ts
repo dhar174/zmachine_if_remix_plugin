@@ -5,6 +5,7 @@ import { CandidateHandle, HeadExpectation, TurnEnvelope, TurnProposal, canonical
 import type { AuthorizationPort, Failure, Result, TrustedApproval, TrustedContext } from "../ports.ts";
 import { previewPolicy, resolvePolicy } from "../policy/policy-resolver.ts";
 import type { TurnBudget } from "../turn/limits.ts";
+import { mergeOpeningPresentation, openingPresentationFields } from "../turn/presentation-contracts.ts";
 import { ResolverProposal, ResolverSnapshot } from "../policy/resolver-contracts.ts";
 
 type Head = z.infer<typeof HeadExpectation>;
@@ -20,7 +21,8 @@ type Override = Bound & { instruction: string; recorded?: RecordedDirective };
 type Lease = Bound & { remaining: number; fields: Endpoint[] };
 type Candidate = Bound & {
   handle: Handle;
-  diff: { handle: Handle; preview: Preview; before: { entity_id: string; field: string; fact: z.infer<typeof ResolverSnapshot>["entities"][number]["surfaces"][number]["fact"] | null }[] };
+  diff: { handle: Handle; preview: Preview; before: { entity_id: string; field: string; fact: z.infer<typeof ResolverSnapshot>["entities"][number]["surfaces"][number]["fact"] | null }[];
+    opening_presentation?: { prior: { name?: string; description?: string } | null; proposed: { name?: string; description?: string } } };
   diffDigest: string;
   leaseTarget: Endpoint | null;
   oneTurn: boolean;
@@ -62,6 +64,15 @@ function displayDiff(snapshot: ResolverSnapshot, handle: Handle, preview: Previe
   const before = preview.operations.flatMap(({ effects }) => effects.filter(({ change }) => change === "write")
     .map(({ entity_id, field }) => ({ entity_id, field, fact: entities.find(({ id }) => id === entity_id)
       ?.surfaces.find((surface) => surface.field === field)?.fact ?? null })));
+  const opening = preview.operations.length === 1 ? preview.operations[0]?.operation : undefined;
+  if (opening?.kind === "presentation.opening") {
+    const current = snapshot.opening_presentation?.current;
+    const merged = mergeOpeningPresentation(current, opening);
+    if (merged) {
+      return { handle, preview, before, opening_presentation: {
+        prior: current ? openingPresentationFields(current) : null, proposed: openingPresentationFields(merged) } };
+    }
+  }
   return { handle, preview, before };
 }
 function diffJson(diff: Candidate["diff"]): string {

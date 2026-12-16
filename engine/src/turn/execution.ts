@@ -14,6 +14,10 @@ import { runWorldPlan, WorldOperationError } from "../world/operations.ts";
 import type { Execution, TurnExecutor } from "./contracts.ts";
 import { isBridgeAction, pedestalCapability, pedestalRegion } from "./bridge-contracts.ts";
 import { bridgeImageValid, bridgeTransition } from "./extension-bridge.ts";
+import { isGenericNative, genericView } from "../native/generic.ts";
+import { nativePayload } from "../native/checkpoint.ts";
+import { mergeOpeningPresentation, openingPresentationCapability } from "./presentation-contracts.ts";
+import type { OpeningPresentationState } from "./presentation-contracts.ts";
 
 export function supported(plan: EffectPlan): boolean {
   const { operations } = plan;
@@ -25,6 +29,10 @@ export function supported(plan: EffectPlan): boolean {
   if (first?.operation.kind === "native.relocate") {
     return operations.length === 1 && plan.route === "native" && plan.time === "none" &&
       !plan.world_mode && !plan.amendment && first.capability_ids.includes(relocationCapability);
+  }
+  if (first?.operation.kind === "presentation.opening") {
+    return operations.length === 1 && plan.route === "remix" && plan.time === "none" &&
+      !plan.world_mode && !plan.amendment && first.capability_ids.includes(openingPresentationCapability);
   }
   if (plan.world_mode) return plan.route === "remix" && operations.length <= limits.operations;
   return operations.length <= limits.operations && operations.every(({ operation, effects }) => {
@@ -41,6 +49,37 @@ export function supported(plan: EffectPlan): boolean {
 }
 
 const invalidEffect = () => failure("VALIDATION_FAILED", "Observed effects or postconditions differ from the verified turn.");
+
+/** The generic checkpoint's unchanged opening prompt, or undefined when it is not a supported opening. */
+export function genericOpeningView(image: TurnImage) {
+  try {
+    if (!isGenericNative(image.checkpoint)) return undefined;
+    const payload = nativePayload.parse(image.native);
+    const view = genericView(payload.checkpoint);
+    return "generic" in payload.opening && view.pending.kind !== "halted" && view.observation.input === null ? view : undefined;
+  } catch { return undefined; }
+}
+
+/** True before the first native input of a generic Modified branch. A draft has no presentation yet. */
+export function isGenericOpeningActive(image: TurnImage): boolean {
+  if (!genericOpeningView(image)) return false;
+  return image.opening_presentation === undefined ? image.checkpoint.revision === 0 : image.opening_presentation.active;
+}
+
+export function executeOpeningPresentation(before: TurnImage, plan: EffectPlan, proposal: ResolverProposal): Result<Execution> {
+  const first = plan.operations[0];
+  const action = first?.operation;
+  if (!first || action?.kind !== "presentation.opening" || !supported(plan) ||
+      plan.proposal_digest !== canonicalDigest(proposal) || canonicalJson(plan.head) !== canonicalJson(before.snapshot.head) ||
+      proposal.operations.length !== 1 || canonicalJson(proposal.operations[0]!) !== canonicalJson(action) ||
+      !isGenericOpeningActive(before)) return invalidEffect();
+  const next = mergeOpeningPresentation(before.opening_presentation, action);
+  if (!next) return invalidEffect();
+  return ok({ native: before.native, pending: before.checkpoint.native_state.pending_input, entities: before.snapshot.entities,
+    effects: first.effects, time_cost: 0, outcome: "success", output: [], facts: [], opening_presentation: next,
+    events: [{ kind: "presentation.opening", ...(next.name !== undefined ? { name: next.name } : {}),
+      ...(next.description !== undefined ? { description: next.description } : {}) }] });
+}
 const fits = (value: string, max: number) => Buffer.byteLength(value) <= max;
 const presentValue = (surface: ResolverSnapshot["entities"][number]["surfaces"][number], value: Json) =>
   ({ ...surface, fact: { state: "present" as const, value, evidence_id: surface.fact.evidence_id } });
@@ -103,6 +142,13 @@ export function buildImage(before: TurnImage, execution: Execution, plan: Effect
   budget?: TurnBudget, proposal?: ResolverProposal): Result<TurnImage> {
   const first = plan.operations[0]?.operation;
   const crossing = first !== undefined && isBridgeAction(first);
+  const opening = first?.kind === "presentation.opening";
+  if (opening) {
+    if (!proposal) return invalidEffect();
+    const verified = executeOpeningPresentation(before, plan, proposal);
+    if (!verified.ok) return verified;
+    if (canonicalJson(z.json().parse(execution)) !== canonicalJson(z.json().parse(verified.value))) return invalidEffect();
+  } else if (execution.opening_presentation !== undefined) return invalidEffect();
   if (crossing) {
     if (!proposal) return invalidEffect();
     const verified = executeBridge(before, plan, proposal);
@@ -178,13 +224,15 @@ export function buildImage(before: TurnImage, execution: Execution, plan: Effect
     expected_policy_revision: rules.policy.revision });
   const nativeDigest = canonicalDigest(execution.native);
   const world = execution.world ?? before.snapshot.world;
+  const openingPresentation: OpeningPresentationState | undefined = opening ? execution.opening_presentation
+    : runNative && before.opening_presentation ? { ...before.opening_presentation, active: false } : before.opening_presentation;
   const bridge = execution.bridge ?? before.checkpoint.bridge;
   const regions = execution.bridge && !before.checkpoint.bridge && !before.snapshot.regions.includes(pedestalRegion)
     ? [...before.snapshot.regions, pedestalRegion] : before.snapshot.regions;
   const checkpoint = CombinedCheckpoint.parse({
     ...before.checkpoint, revision, policy_revision: rules.policy.revision, checkpoint_id: "checkpoint:" + randomUUID(),
     native_state: { pending_input: execution.pending, payload_ref: "blob:" + nativeDigest, payload_sha256: nativeDigest },
-    remix_state_ref: remixStateRef(execution.entities, world),
+    remix_state_ref: remixStateRef(execution.entities, world, openingPresentation),
     policy_ref: "blob:" + canonicalDigest(rules), history_ref: "history:" + randomUUID(),
     ...(bridge ? { bridge } : {}),
     clocks: { ...before.checkpoint.clocks, native: before.checkpoint.clocks.native + (runNative ? execution.time_cost : 0),
@@ -192,6 +240,7 @@ export function buildImage(before: TurnImage, execution: Execution, plan: Effect
       policy: bridge ? bridge.owner === "remix" ? "native_paused" : "native_running" : before.checkpoint.clocks.policy },
   });
   const candidate = TurnImage.parse({ checkpoint, native: execution.native, amendment: plan.amendment?.compiled ?? null,
+    ...(openingPresentation ? { opening_presentation: openingPresentation } : {}),
     snapshot: { ...before.snapshot, ...rules, head, regions, entities: execution.entities, native: null, guard_evidence: [],
       ...(world ? { world } : {}),
       clock: { overlay_turn: checkpoint.clocks.overlay, native_running: checkpoint.clocks.policy === "native_running" },
@@ -204,6 +253,17 @@ export function buildImage(before: TurnImage, execution: Execution, plan: Effect
   return valid.ok ? ok(candidate) : valid;
 }
 
+function openingPresentationValid(image: TurnImage): boolean {
+  const presentation = image.opening_presentation;
+  if (!presentation) return true;
+  const { checkpoint, snapshot } = image;
+  if (!isGenericNative(checkpoint) || snapshot.entities.length > 0 || snapshot.world !== undefined ||
+      checkpoint.bridge !== undefined || checkpoint.clocks.native !== 0 || checkpoint.clocks.overlay !== 0) {
+    return false;
+  }
+  return !presentation.active || Boolean(genericOpeningView(image));
+}
+
 export function validateImage(image: TurnImage, executor: TurnExecutor): Result<void> {
   const { checkpoint, snapshot, native } = image;
   if (!fits(canonicalJson(image), limits.checkpoint_bytes)) return failure("ABORTED", "Checkpoint exceeds the size limit.");
@@ -214,12 +274,13 @@ export function validateImage(image: TurnImage, executor: TurnExecutor): Result<
       checkpoint.policy_revision !== snapshot.policy.revision || checkpoint.owner_id !== snapshot.head.owner_id ||
       checkpoint.session_id !== snapshot.head.session_id || checkpoint.branch_id !== snapshot.head.branch_id ||
       checkpoint.generation_id !== snapshot.head.generation_id || checkpoint.native_state.payload_sha256 !== digest ||
-      checkpoint.native_state.payload_ref !== "blob:" + digest || checkpoint.remix_state_ref !== remixStateRef(snapshot.entities, snapshot.world) ||
+      checkpoint.native_state.payload_ref !== "blob:" + digest || checkpoint.remix_state_ref !== remixStateRef(snapshot.entities, snapshot.world, image.opening_presentation) ||
       (snapshot.world && !validWorld(snapshot.world, checkpoint.revision, snapshot.regions, snapshot.entities.map(({ id }) => id))) ||
       checkpoint.policy_ref !== "blob:" + canonicalDigest(rules) ||
       snapshot.clock.overlay_turn !== checkpoint.clocks.overlay ||
       snapshot.clock.native_running !== (checkpoint.clocks.policy === "native_running") ||
       snapshot.editor_authority || snapshot.compiler_context || snapshot.native || snapshot.guard_evidence.length ||
+      snapshot.opening_presentation || !openingPresentationValid(image) ||
       snapshot.extension_anchor || !bridgeImageValid(image)) return invalidEffect();
   return executor.verifyRestore(structuredClone(image));
 }

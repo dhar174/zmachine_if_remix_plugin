@@ -65,8 +65,11 @@ export type WorldEvent = World["events"][number];
 export type WorldFact = World["facts"][number];
 export type WorldBelief = World["beliefs"][number];
 
-export function remixStateRef(entities: CanonicalValue, world: World | undefined): string {
-  return "blob:" + canonicalDigest(world === undefined ? entities : { entities, world });
+/** An absent opening presentation preserves the digest of every pre-existing image. */
+export function remixStateRef(entities: CanonicalValue, world: World | undefined, openingPresentation?: CanonicalValue): string {
+  if (openingPresentation === undefined) return "blob:" + canonicalDigest(world === undefined ? entities : { entities, world });
+  return "blob:" + canonicalDigest(world === undefined ? { entities, opening_presentation: openingPresentation }
+    : { entities, world, opening_presentation: openingPresentation });
 }
 
 export function activeFact(world: World, subject: string, field: string): WorldFact | undefined {

@@ -16,6 +16,8 @@ import { remixStateRef, validWorld } from "./model.ts";
 import { runWorldPlan, WorldOperationError } from "./operations.ts";
 import { isBridgeAction, pedestalRegion } from "../turn/bridge-contracts.ts";
 import { bridgeImageValid, bridgeReceipt, bridgeTransition, sameFrozenNative } from "../turn/extension-bridge.ts";
+import { OpeningPresentationEvent, openingPresentationCapability, openingPresentationFields } from "../turn/presentation-contracts.ts";
+import { genericOpeningView } from "../turn/execution.ts";
 
 const same = (left: CanonicalValue, right: CanonicalValue) => canonicalJson(left) === canonicalJson(right);
 const prefix = <T extends CanonicalValue>(old: T[], next: T[]) => same(old, next.slice(0, old.length));
@@ -174,10 +176,37 @@ export function persistedTransitionValid(previous: TurnImage | undefined, image:
   if (!worldTransitionValid(previous, image, rows, record?.receipt.request_id, receiptWorldTurn(record, durableDigest))) return false;
   if (!record && previous && isGenericNative(current)) {
     return rows.length === 0 && same(previous.native, image.native) && same(previous.checkpoint.clocks, current.clocks) &&
-      prior?.policy_ref === current.policy_ref && same(previous.checkpoint.native_state, current.native_state);
+      prior?.policy_ref === current.policy_ref && same(previous.checkpoint.native_state, current.native_state) &&
+      prior?.remix_state_ref === current.remix_state_ref &&
+      same(previous.opening_presentation ?? null, image.opening_presentation ?? null);
   }
   if (!record) return !hasRelocationEvent(rows) && (!image.checkpoint.bridge || previous !== undefined && sameFrozenNative(previous, image) &&
     previous.checkpoint.clocks.overlay === image.checkpoint.clocks.overlay);
+  if (isGenericNative(current) && rows.length === 1 && OpeningPresentationEvent.safeParse(rows[0]).success) {
+    const event = OpeningPresentationEvent.parse(rows[0]);
+    const presentation = image.opening_presentation;
+    if (!presentation?.active || !genericOpeningView(image) ||
+        !same(openingPresentationFields(presentation), openingPresentationFields(event)) ||
+        record.capability_ids.length !== 1 || record.capability_ids[0] !== openingPresentationCapability ||
+        record.rule_ids.length > 0 || record.bridge || record.world_proposal ||
+        record.receipt.visibility !== "owner" || record.receipt.in_fiction_result !== "success" ||
+        record.receipt.time_cost !== 0 || record.receipt.native_output.length > 0 ||
+        record.receipt.narration_facts.length > 0 || image.amendment !== null ||
+        current.policy_revision !== 0 || current.clocks.native !== 0 || current.clocks.overlay !== 0 ||
+        current.clocks.policy !== "native_running") return false;
+    if (!previous) return current.revision === 1;
+    return isGenericNative(previous.checkpoint) && previous.opening_presentation?.active === true &&
+      current.revision === previous.checkpoint.revision + 1 &&
+      same(previous.native, image.native) && same(previous.checkpoint.native_state, current.native_state) &&
+      same(previous.checkpoint.clocks, current.clocks) && previous.checkpoint.policy_ref === current.policy_ref &&
+      !same(previous.opening_presentation, presentation);
+  }
+  if (isGenericNative(current)) {
+    if (record.capability_ids.includes(openingPresentationCapability)) return false;
+    const expectedPresentation = previous?.opening_presentation
+      ? { ...previous.opening_presentation, active: false } : undefined;
+    if (!same(image.opening_presentation ?? null, expectedPresentation ?? null)) return false;
+  }
   if (!nativeReceiptMatches(previous, image, record, rows)) return false;
   const relocation = NativeRelocationEvent.safeParse(rows[0]);
   if (relocation.success && (!previous || !nativeRelocationAllowed(previous, record, relocation.data))) return false;

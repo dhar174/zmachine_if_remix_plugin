@@ -3983,3 +3983,218 @@ void test("generic Z5 emits fresh status text and bounds shim history across con
   assert.throws(() => runGeneric(bytes, { kind: "execute", checkpoint: confirmRestart, input: { kind: "line", text: "yes" } }),
     { code: "E_RESTART" });
 });
+
+void test("generic Z5 Edit customizes opening scene, isolates Original, clears on native play, and restores with saves", async () => {
+  const twoRoom = readFileSync(new URL("../../tests/fixtures/zmachine/two-room/two-room.z5", import.meta.url));
+  const directory = mkdtempSync(join(tmpdir(), "zirp-generic-edit-"));
+  const openService = (inline = false) => harness(directory, true, undefined, "native-z5", Date.now, true, false, undefined, true, inline);
+  let fixture = await openService(true);
+  const read = async (ref: { session_id: string; branch_id: string }) =>
+    context.parse(await fixture.call("get_turn_context", { version, ...ref })).context;
+  const openCandidate = async (ref: { session_id: string; branch_id: string }, name?: string, description?: string, request_id = "request:" + randomUUID()) => {
+    const head = (await read(ref)).head;
+    const action = { kind: "presentation.opening" as const, ...(name !== undefined ? { name } : {}), ...(description !== undefined ? { description } : {}) };
+    const req = { version, target: { ...head, request_id }, action };
+    const stage = prepared.parse(await fixture.call("prepare_turn", req));
+    return { req, stage, head };
+  };
+  try {
+    // 1. In-chat picker Edit choice + concurrent/duplicate draft protection + lost response recovery.
+    const launch = await fixture.call("open_z5_picker", { version });
+    const token = z.object({ _meta: z.object({ upload_capability: z.string() }) }).parse(await fixture.rpc("tools/call", { name: "open_z5_picker", arguments: { version } }))._meta.upload_capability;
+    void launch;
+    const uploadId = randomUUID();
+    const sha = createHash("sha256").update(twoRoom).digest("hex");
+    for (let offset = 0; offset < twoRoom.length; offset += chunkBytes) {
+      assert.equal(uploadProgress.parse(await fixture.call("append_z5_chunk", {
+        version, upload_id: uploadId, choice: "edit", sha256: sha, capability: token,
+        size: twoRoom.length, offset, data: twoRoom.subarray(offset, offset + chunkBytes).toString("base64"),
+      })).status, "UPLOAD_PROGRESS");
+    }
+    const opened = uploadComplete.parse(await fixture.call("finish_z5_upload", {
+      version, upload_id: uploadId, choice: "edit", sha256: sha, capability: token,
+    }));
+    assert.equal(opened.choice, "edit");
+    const details0 = take(fixture.service.betaDetails({ owner_id: owner, ...opened.adventure }));
+    assert.equal(details0.edit_support, "generic_opening");
+    assert.equal(details0.modified_playable, false);
+    const modifiedRef = details0.modified;
+    const originalRef = details0.original;
+
+    // Concurrent chooseBetaVersion("edit") and retried uploadBeta("edit") keep the single draft intact.
+    const [r1, r2] = await Promise.all([
+      fixture.service.chooseBetaVersion({ owner_id: owner, ...originalRef }, "edit"),
+      fixture.service.chooseBetaVersion({ owner_id: owner, ...originalRef }, "edit"),
+    ]);
+    assert.deepEqual(take(r1).modified, modifiedRef);
+    assert.deepEqual(take(r2).modified, modifiedRef);
+
+    // Unpublished draft hides Play Modified on /private-session and rejects presentation.opening on Original/wrong mode.
+    const draftHtml = await (await fixture.get("/private-session?session_id=" + encodeURIComponent(modifiedRef.session_id) + "&branch_id=" + encodeURIComponent(modifiedRef.branch_id))).text();
+    assert.ok(!draftHtml.includes('value="modified"'));
+    const draftCtx = await read(modifiedRef);
+    assert.equal(draftCtx.state, "draft");
+    assert.equal(draftCtx.mode, "EDITOR");
+    assert.deepEqual(draftCtx.operations, ["presentation.opening"]);
+    const origCtx0 = await read(originalRef);
+    assert.equal(outcome.parse(await fixture.call("prepare_turn", {
+      version, target: { ...origCtx0.head, request_id: "request:wrong-branch" },
+      action: { kind: "presentation.opening", name: "Nope" },
+    })).status, "CAPABILITY_MISSING");
+
+    // Stage rename + description with HTML-special characters; unapproved commit keeps draft unpublished.
+    const xssName = 'Moonlit <script>alert("x")</script> & Courtyard';
+    const xssDesc = "Cold silver light falls on 'moss' & \"stone\".";
+    const { req: req1, stage: stage1 } = await openCandidate(modifiedRef, xssName, xssDesc);
+    const commit1 = { ...req1, candidate_id: stage1.candidate_id, diff_digest: stage1.diff_digest };
+    assert.equal(outcome.parse(await fixture.call("commit_turn", commit1)).status, "NEEDS_APPROVAL");
+    assert.equal((await read(modifiedRef)).state, "draft");
+
+    // Cross-owner /candidate and /approve rejected; owner sees prior & proposed escaped and approves.
+    assert.equal((await fixture.get("/candidate?id=" + encodeURIComponent(stage1.candidate_id), "other")).status, 404);
+    const candRes = await fixture.get("/candidate?id=" + encodeURIComponent(stage1.candidate_id));
+    assert.equal(candRes.status, 200);
+    const candHtml = await candRes.text();
+    assert.ok(candHtml.includes("None (original story opening only).") && candHtml.includes("&lt;script&gt;alert(&quot;x&quot;)&lt;/script&gt; &amp; Courtyard"));
+    assert.ok(!candHtml.includes("<script>alert"));
+    assert.equal((await fixture.post("/approve", { candidate: stage1.candidate_id, digest: "0".repeat(64) })).status, 409);
+    assert.equal((await fixture.post("/approve", { candidate: stage1.candidate_id, digest: stage1.diff_digest })).status, 200);
+
+    // Changed text with same request_id conflicts; exact commit succeeds; exact replay returns identical receipt.
+    assert.equal(z.object({ subtype: z.string() }).parse(await fixture.call("prepare_turn", {
+      ...req1, action: { kind: "presentation.opening", name: "Tampered" },
+    })).subtype, "IDEMPOTENCY_CONFLICT");
+    const committed1 = receipt.parse(await fixture.call("commit_turn", commit1)).receipt;
+    assert.equal(committed1.time_cost, 0);
+    assert.deepEqual(receipt.parse(await fixture.call("commit_turn", commit1)).receipt, committed1);
+
+    // Partial update (description omitted preserves name) and no-op rejection.
+    const { req: req2, stage: stage2 } = await openCandidate(modifiedRef, "Sunlit Courtyard", undefined);
+    assert.equal((await fixture.post("/approve", { candidate: stage2.candidate_id, digest: stage2.diff_digest })).status, 200);
+    const committed2 = receipt.parse(await fixture.call("commit_turn", { ...req2, candidate_id: stage2.candidate_id, diff_digest: stage2.diff_digest })).receipt;
+    assert.equal(committed2.opening_presentation?.name, "Sunlit Courtyard");
+    assert.equal(committed2.opening_presentation?.description, xssDesc);
+    assert.equal(outcome.parse(await fixture.call("prepare_turn", {
+      version, target: { ...(await read(modifiedRef)).head, request_id: "request:noop" },
+      action: { kind: "presentation.opening", name: "Sunlit Courtyard" },
+    })).status, "VALIDATION_FAILED");
+
+    // Switch to Play Modified: opening_presentation visible in context & /private-session; wrong mode rejects presentation.opening; Original unchanged.
+    assert.equal((await fixture.post("/beta-version", { ...modifiedRef, version: "modified" })).status, 303);
+    const playMod = await read(modifiedRef);
+    assert.equal(playMod.mode, "PLAY");
+    assert.deepEqual(playMod.opening_presentation, { owner: "remix", active: true, name: "Sunlit Courtyard", description: xssDesc });
+    assert.equal(playMod.clocks, null);
+    assert.ok(!playMod.operations.includes("presentation.opening"));
+    assert.equal(outcome.parse(await fixture.call("prepare_turn", {
+      version, target: { ...playMod.head, request_id: "request:play-mode-edit" },
+      action: { kind: "presentation.opening", name: "Blocked in Play" },
+    })).status, "NEEDS_APPROVAL");
+    const modPageHtml = await (await fixture.get("/private-session?session_id=" + encodeURIComponent(modifiedRef.session_id) + "&branch_id=" + encodeURIComponent(modifiedRef.branch_id))).text();
+    assert.ok(modPageHtml.includes("Sunlit Courtyard") && modPageHtml.includes("&#39;moss&#39; &amp; &quot;stone&quot;."));
+    assert.deepEqual(await read(originalRef), origCtx0);
+
+    // Native payload & RNG match Original rev 0 verbatim.
+    const dbCheck = new DatabaseSync(join(directory, "fixture.sqlite"), { readOnly: true });
+    const readHeadImg = (ref: typeof originalRef) =>
+      TurnImage.parse(JSON.parse(String(dbCheck.prepare("SELECT c.body FROM heads h JOIN checkpoints c ON h.checkpoint=c.id WHERE h.branch=?").get(branchKey({ owner_id: owner, ...ref }))?.body)));
+    const origImg = readHeadImg(originalRef);
+    const modImg0 = readHeadImg(modifiedRef);
+    assert.deepEqual(modImg0.native, origImg.native);
+    assert.deepEqual(modImg0.checkpoint.clocks, origImg.checkpoint.clocks);
+    dbCheck.close();
+
+    // Save at edited opening, then commit a native Play turn (even "look" clears active marker!).
+    const saveAtOpening = await saveCombined(fixture, playMod.head, "request:save-opening");
+    const lookTurn = receipt.parse(await fixture.call("play_adventure_turn", {
+      version, target: { ...playMod.head, request_id: "request:mod-look" },
+      action: { kind: "play", input: { kind: "line", text: "look" } },
+    })).receipt;
+    assert.equal(lookTurn.status, "COMMITTED");
+    const afterLook = await read(modifiedRef);
+    assert.equal(afterLook.opening_presentation, undefined);
+    // Reopening Edit after advancing past opening does not advertise presentation.opening and rejects it.
+    assert.equal((await fixture.post("/beta-version", { ...modifiedRef, version: "edit" })).status, 303);
+    const editAfterLook = await read(modifiedRef);
+    assert.ok(!editAfterLook.operations.includes("presentation.opening"));
+    assert.equal(outcome.parse(await fixture.call("prepare_turn", {
+      version, target: { ...editAfterLook.head, request_id: "request:after-look" },
+      action: { kind: "presentation.opening", name: "Too late" },
+    })).status, "CAPABILITY_MISSING");
+    assert.equal((await fixture.post("/beta-version", { ...modifiedRef, version: "modified" })).status, 303);
+    const saveLater = await saveCombined(fixture, (await read(modifiedRef)).head, "request:save-later");
+
+    // Stale head rejected; cross-owner rejected.
+    assert.equal(outcome.parse(await fixture.call("prepare_turn", {
+      version, target: { ...playMod.head, request_id: "request:stale-mod" },
+      action: { kind: "play", input: { kind: "line", text: "north" } },
+    })).status, "STALE_REVISION");
+    assert.equal(outcome.parse(await fixture.call("get_turn_context", { version, ...modifiedRef }, "other")).status, "VALIDATION_FAILED");
+
+    // Restart coordinator: exact commit replay recovers receipt (redacted in Play, full in Editor), and restoring opening save restores opening_presentation + opening VM.
+    await fixture.close();
+    fixture = await openService(true);
+    const replayedPlay = receipt.parse(await fixture.call("commit_turn", commit1)).receipt;
+    assert.equal(replayedPlay.revision, committed1.revision);
+    assert.equal(replayedPlay.opening_presentation, undefined);
+    assert.equal((await fixture.post("/beta-version", { ...modifiedRef, version: "edit" })).status, 303);
+    assert.deepEqual(receipt.parse(await fixture.call("commit_turn", commit1)).receipt, committed1);
+    assert.equal((await fixture.post("/beta-version", { ...modifiedRef, version: "modified" })).status, 303);
+    const resumed = await read(modifiedRef);
+    assert.equal((await fixture.post("/beta-load", { ...resumed.head, save_id: saveAtOpening, request_id: "request:load-opening" })).status, 303);
+    const restoredOpening = await read(modifiedRef);
+    assert.deepEqual(restoredOpening.opening_presentation, { owner: "remix", active: true, name: "Sunlit Courtyard", description: xssDesc });
+    // Restoring later save hides opening presentation again.
+    assert.equal((await fixture.post("/beta-load", { ...restoredOpening.head, save_id: saveLater, request_id: "request:load-later" })).status, 303);
+    assert.equal((await read(modifiedRef)).opening_presentation, undefined);
+
+    // Reopening Edit on a second adventure after Original has already advanced still starts Modified at Original's rev-0 root.
+    const adv2 = take(await fixture.service.uploadBeta(owner, randomUUID(), "original", twoRoom));
+    const orig2 = await read(adv2.original);
+    await fixture.call("play_adventure_turn", { version, target: { ...orig2.head, request_id: "request:orig2-north" }, action: { kind: "play", input: { kind: "line", text: "north" } } });
+    const orig2Advanced = await read(adv2.original);
+    assert.equal(orig2Advanced.head.expected_revision, 1);
+    assert.equal((await fixture.post("/beta-version", { ...adv2.original, version: "edit" })).status, 303);
+    const mod2Draft = await read(adv2.modified);
+    assert.equal(mod2Draft.head.expected_revision, 0);
+    assert.match(mod2Draft.native_latest?.join("\n") ?? "", /Stone Courtyard/u);
+    assert.deepEqual(await read(adv2.original), orig2Advanced);
+    // Retrying uploadBeta("edit") after adv2 already has Modified draft returns existing without error or replacement.
+    const retriedDetails = take(await fixture.service.chooseBetaVersion({ owner_id: owner, ...adv2.original }, "edit"));
+    assert.equal(retriedDetails.modified.branch_id, adv2.modified.branch_id);
+
+    // Pre-feature save (no opening_presentation, legacy remix_state_ref) restores cleanly and can still open Edit.
+    const adv3 = take(await fixture.service.uploadBeta(owner, randomUUID(), "original", twoRoom));
+    const orig3 = await read(adv3.original);
+    const preFeatureSave = await saveCombined(fixture, orig3.head, "request:pre-feature-save");
+    await fixture.call("play_adventure_turn", { version, target: { ...orig3.head, request_id: "request:orig3-north" }, action: { kind: "play", input: { kind: "line", text: "north" } } });
+    assert.equal((await fixture.post("/beta-load", { ...(await read(adv3.original)).head, save_id: preFeatureSave, request_id: "request:load-pre-feature" })).status, 303);
+    assert.equal((await read(adv3.original)).opening_presentation, undefined);
+    assert.equal((await fixture.post("/beta-version", { ...adv3.original, version: "edit" })).status, 303);
+    assert.deepEqual((await read(adv3.modified)).operations, ["presentation.opening"]);
+  } finally {
+    await fixture.close();
+  }
+  // Missing / invalid Original rev-0 opening reports unavailable without marking edit_open or creating a draft.
+  const dbBreak = new DatabaseSync(join(directory, "fixture.sqlite"));
+  try {
+    const adv4Row = dbBreak.prepare("SELECT session, original, modified FROM beta_adventures ORDER BY rowid DESC LIMIT 1").get() as { session: string; original: string; modified: string };
+    // Create a fresh uploaded session whose rev-0 root link is removed to simulate missing/corrupt rev-0 root.
+    fixture = await openService(false);
+    const adv5 = take(await fixture.service.uploadBeta(owner, randomUUID(), "original", twoRoom));
+    await fixture.close();
+    dbBreak.prepare("DELETE FROM checkpoint_links WHERE branch=? AND revision=0").run(branchKey({ owner_id: owner, ...adv5.original }));
+    void adv4Row;
+    fixture = await openService(false);
+    const detailsBroken = take(fixture.service.betaDetails({ owner_id: owner, ...adv5.original }));
+    assert.equal(detailsBroken.edit_support, "unsupported");
+    const editBroken = await fixture.service.chooseBetaVersion({ owner_id: owner, ...adv5.original }, "edit");
+    assert.ok(!editBroken.ok);
+    assert.equal(editBroken.error.status, "CAPABILITY_MISSING");
+    assert.equal(take(fixture.service.betaDetails({ owner_id: owner, ...adv5.original })).edit_open, false);
+  } finally {
+    dbBreak.close();
+    await fixture.close();
+    rmSync(directory, { recursive: true, force: true });
+  }
+});

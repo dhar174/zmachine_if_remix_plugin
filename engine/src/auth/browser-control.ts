@@ -112,17 +112,29 @@ export function browserControl(authority: Pick<Authority, "display" | "confirm" 
             ${hidden("expected_policy_revision", String(current.expected_policy_revision))}
             ${hidden("request_id", "request:" + randomUUID())}${hidden("save_id", save_id)}
             <button>Load save at revision ${head.expected_revision}</button></form></li>`).join("") : "";
-          const controls = current && editingVersion && context?.mode === "EDITOR"
+          const controls = current && editingVersion && context?.mode === "EDITOR" && !context.adventure?.generic
             ? `<p><a href="/fixture-control?session_id=${encodeURIComponent(current.session_id)}&amp;branch_id=${encodeURIComponent(current.branch_id)}&amp;request_id=request:${randomUUID()}">Open existing Editor controls</a></p>` : "";
+          const editNotice = edit_support === "verified"
+            ? "Verified fixture adapter available. Its starting scene is separate from Original progress."
+            : edit_support === "generic_opening"
+              ? context?.operations.includes("presentation.opening")
+                ? "Generic opening presentation editing is active. Ask your AI client to propose a new opening name or description, then approve the exact change in your browser."
+                : "This branch has moved beyond the opening. Generic opening presentation editing is available only at the opening prompt."
+              : edit_support === "unsupported" ? "Draft saved. Native editing is unsupported for this story and build."
+                : "Native edit support has not yet been verified.";
+          const openingSection = context?.opening_presentation
+            ? `<section><h2>Remix opening presentation</h2><dl>${
+              context.opening_presentation.name !== undefined ? `<dt>Opening name</dt><dd>${escaped(context.opening_presentation.name)}</dd>` : ""
+            }${
+              context.opening_presentation.description !== undefined ? `<dt>Opening description</dt><dd><pre>${escaped(context.opening_presentation.description)}</pre></dd>` : ""
+            }</dl></section>` : "";
           page(opened, choose("original", "Play Original") + choose("edit", edit_open ? "Reopen Edit" : "Edit") +
             (modified_playable ? choose("modified", "Play Modified") : "") +
-            (editingVersion && context?.mode !== "PLAY" ? `<p>${edit_support === "verified"
-              ? "Verified fixture adapter available. Its starting scene is separate from Original progress."
-              : edit_support === "unsupported" ? "Draft saved. Native editing is unsupported for this story and build."
-                : "Native edit support has not yet been verified."}</p>` : "") + controls +
+            (editingVersion && context?.mode !== "PLAY" ? `<p>${editNotice}</p>` : "") + controls +
             (current ? `<p>To continue in a new chat, use this version’s session and branch.</p>
               <dl><dt>Session</dt><dd>${escaped(current.session_id)}</dd><dt>Branch</dt><dd>${escaped(current.branch_id)}</dd></dl>` : "") +
             (context?.restored_from ? `<p>Continued from saved revision ${context.restored_from.expected_revision}.</p>` : "") +
+            openingSection +
             (context?.native_latest ? `<details><summary>Latest story output</summary><pre>${escaped(context.native_latest.join("\n"))}</pre></details>` : "") +
             (restore ? `<h2>Saves for this version</h2><ul>${restore}</ul>` : "") +
             `<form method="post" action="/private-delete">${csrfField}${fields}
@@ -280,7 +292,21 @@ export function browserControl(authority: Pick<Authority, "display" | "confirm" 
         if (!id.success) return reply(404, { error: "UNAVAILABLE" });
         const display = authority.display(session.owner, id.data);
         if (!display.ok) return result(display);
-        page("Review Editor change", `<pre>${escaped(display.value.diff)}</pre><form method="post" action="/approve">${hidden("candidate", id.data)}${hidden("digest", display.value.digest)}${csrfField}<button>Approve this exact change</button></form>`);
+        const openingDiff = z.object({ opening_presentation: z.object({
+          prior: z.object({ name: z.string().optional(), description: z.string().optional() }).nullable(),
+          proposed: z.object({ name: z.string().optional(), description: z.string().optional() }),
+        }).optional() }).safeParse(JSON.parse(display.value.diff) as unknown);
+        const openingSummary = openingDiff.success && openingDiff.data.opening_presentation ? (() => {
+          const { prior, proposed } = openingDiff.data.opening_presentation;
+          const renderSide = (title: string, side: { name?: string | undefined; description?: string | undefined } | null) =>
+            `<h3>${title}</h3>` + (!side ? "<p>None (original story opening only).</p>" : `<dl>${
+              side.name !== undefined ? `<dt>Name</dt><dd>${escaped(side.name)}</dd>` : ""
+            }${
+              side.description !== undefined ? `<dt>Description</dt><dd><pre>${escaped(side.description)}</pre></dd>` : ""
+            }</dl>`);
+          return `<section><h2>Opening presentation change</h2>${renderSide("Prior presentation", prior)}${renderSide("Proposed presentation", proposed)}</section>`;
+        })() : "";
+        page("Review Editor change", `${openingSummary}<pre>${escaped(display.value.diff)}</pre><form method="post" action="/approve">${hidden("candidate", id.data)}${hidden("digest", display.value.digest)}${csrfField}<button>Approve this exact change</button></form>`);
         return;
       }
       if (request.method !== "POST") return reply(404, { error: "UNAVAILABLE" });

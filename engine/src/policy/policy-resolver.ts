@@ -16,6 +16,7 @@ import type { BridgeAction } from "../turn/bridge-contracts.ts";
 import { bridgeActionAllowed, extensionPlayer, extensionRoomId } from "../turn/extension-bridge.ts";
 import { entityId, nativeStory, objects } from "../native/checkpoint.ts";
 import { projectWorld } from "../world/projection.ts";
+import { mergeOpeningPresentation, openingPresentationCapability, openingPresentationEffects } from "../turn/presentation-contracts.ts";
 
 const ordered = (ids: Iterable<string>) => [...new Set(ids)].sort();
 const same = (left: Parameters<typeof canonicalJson>[0], right: Parameters<typeof canonicalJson>[0]) =>
@@ -339,6 +340,27 @@ function evaluate(rawSnapshot: unknown, rawProposal: unknown, preview: boolean, 
       return { ok: true, plan: { version: "1.0.0", head, request_id: proposal.request_id, proposal_digest: digest,
         route: "bridged", time: "none", amendment: null, trace: trace(),
         operations: [{ operation: bridgeAction, effects: [...effects.values()], capability_ids: [pedestalCapability] }] } };
+    }
+    const openingAction = amendment.operations.find((operation) => operation.kind === "presentation.opening");
+    if (openingAction?.kind === "presentation.opening") {
+      if (amendment.operations.length !== 1 || snapshot.trigger !== "player_attempt" || snapshot.mode !== "EDITOR" || proposal.amendment) {
+        throw new ResolutionProblem("NEEDS_CLARIFICATION", "opening_subturn", "Stage the opening presentation as a standalone Editor action.");
+      }
+      const opening = snapshot.opening_presentation;
+      if (!opening?.eligible) {
+        throw new ResolutionProblem("CAPABILITY_MISSING", "opening_presentation", "The opening presentation can be edited only at an eligible generic opening.");
+      }
+      if (!mergeOpeningPresentation(opening.current, openingAction)) {
+        throw invalid("opening_presentation_noop", "The opening presentation edit changes nothing.");
+      }
+      const effects = openingPresentationEffects(openingAction);
+      if (!same(proposal.declared_effects.map(effectKey).sort(), effects.map(effectKey).sort())) {
+        throw invalid("declared_footprint", "The declared effects do not match the opening presentation footprint.");
+      }
+      capabilityIds.add(openingPresentationCapability);
+      return { ok: true, plan: { version: "1.0.0", head, request_id: proposal.request_id, proposal_digest: digest,
+        route: "remix", time: "none", amendment: null, trace: trace(),
+        operations: [{ operation: openingAction, effects, capability_ids: [openingPresentationCapability] }] } };
     }
     if (amendment.operations.some((op) => op.kind === "native.line" || op.kind === "native.character") &&
         (amendment.operations.length !== 1 || snapshot.mode !== "PLAY" || snapshot.trigger !== "player_attempt")) {

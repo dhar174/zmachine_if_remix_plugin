@@ -8,6 +8,7 @@ import { ResolverProposal as ProposalSchema, ResolverSnapshot as SnapshotSchema 
 import { CompilationInput, CompilationProposal } from "../policy/directive-contracts.ts";
 import type { Result } from "../ports.ts";
 import { BridgeReceipt } from "./bridge-contracts.ts";
+import { OpeningPresentationState } from "./presentation-contracts.ts";
 import type { BridgeState } from "./bridge-contracts.ts";
 
 export const TurnImage = z.strictObject({
@@ -15,6 +16,7 @@ export const TurnImage = z.strictObject({
   snapshot: SnapshotSchema,
   native: z.json(),
   amendment: CompilationProposal.nullable(),
+  opening_presentation: OpeningPresentationState.optional(),
 });
 export type TurnImage = z.infer<typeof TurnImage>;
 
@@ -51,6 +53,7 @@ export type Execution = {
   entities: ResolverSnapshot["entities"];
   world?: World;
   bridge?: BridgeState;
+  opening_presentation?: OpeningPresentationState;
   effects: readonly EffectRef[];
   time_cost: number;
   outcome: "success" | "failure" | "unresolved";

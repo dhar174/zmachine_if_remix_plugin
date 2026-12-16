@@ -5,6 +5,8 @@ description: Preview and apply an explicitly requested fixture assignment or a s
 
 Read the [v1 fixture contract](../../references/fixture-mcp.v1.md).
 
+When context advertises `presentation.opening` on a generic Modified branch in Editor mode, compose the owner's requested trimmed `name` (up to 256 characters), `description` (up to 2,048 characters), or both (omitting a field preserves its current value; reject no-ops). Stage `{ "kind": "presentation.opening", ... }` with `prepare_turn`, direct the owner to `approval_url` to review the prior and exact proposed text and approve the digest, commit with `commit_turn` using the exact original arguments, and call `get_turn_context` after commit to refresh the active head and presentation. Once committed, the owner can switch to **Play Modified** on their adventure page or propose another opening revision while still at the opening prompt.
+
 When the fixture advertises `rule.install`, use the typed rule form for explicitly requested behavior authoring. Enter Editor through authenticated browser control, then direct the owner to the candidate approval page to review the definition and approve its exact digest.
 
 When the seeded fixture advertises `bridge.author` at the basalt pedestal, use it for the owner's requested room label and description. Require trusted Editor mode and authenticated approval of the exact candidate before committing. Room authoring keeps the player at the pedestal. If the extension is active, revise its `world:description` through the exact assignment workflow below, using the current `bridge.room_id`.

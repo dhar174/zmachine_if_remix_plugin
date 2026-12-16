@@ -218,6 +218,7 @@ export function deriveFootprint(snapshot: ResolverSnapshot, entities: Map<string
     case "bridge.generate":
     case "bridge.enter":
     case "bridge.return": throw missing("extension_anchor", "The action requires the verified pedestal bridge.");
+    case "presentation.opening": throw missing("opening_presentation", "The opening presentation action has its own standalone planning route.");
     case "dialogue.change": {
       const character = present(operation.character);
       action = "dialogue.adapt";

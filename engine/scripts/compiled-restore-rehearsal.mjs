@@ -157,7 +157,8 @@ export async function runCompiledRestore(stage, scratch, afterReady = () => {}, 
   const { certificate, key, ca } = externalCertificate
     ? { ...externalCertificate, ca: readFileSync(externalCertificate.certificate) } : makeCertificate(scratch);
   const betaStory = options.genericBetaStory;
-  assert.ok(!betaStory || options.supervisedNative === true, "The packaged generic beta must use the supervised worker.");
+  const betaEdit = options.genericBetaEdit;
+  assert.ok((!betaStory && !betaEdit) || options.supervisedNative === true, "The packaged generic beta must use the supervised worker.");
   const { publicKey, privateKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
   const jwk = { ...publicKey.export({ format: "jwk" }), kid: "local-signing-key", alg: "RS256", use: "sig" };
   let servicePort;
@@ -233,7 +234,8 @@ export async function runCompiledRestore(stage, scratch, afterReady = () => {}, 
     writeFileSync(configPath, JSON.stringify({
       listen_port: servicePort, database_file: database, profile: "native-z5",
       ...(options.supervisedNative === true ? { native_worker_supervision: supervisorProfile } : {}),
-      ...(betaStory ? { private_story_files: true, private_z5_beta: true, transfer_key_env: "ZIRP_TEST_TRANSFER_KEY" } : {}),
+      ...(betaStory || betaEdit ? { private_story_files: true, private_z5_beta: true,
+        ...(betaEdit ? { in_chat_z5_upload: true } : {}), transfer_key_env: "ZIRP_TEST_TRANSFER_KEY" } : {}),
       auth: { issuer, audience, public_origin: origin, authorization_endpoint: issuer + "authorize",
         token_endpoint: issuer + "token", browser_client_id: client, subjects: [subject], jwks: { keys: [jwk] } },
     }));
@@ -243,7 +245,7 @@ export async function runCompiledRestore(stage, scratch, afterReady = () => {}, 
       child = spawn(process.execPath, ["--no-warnings", join(stage, "engine/dist/mcp/start.js"), configPath], {
         cwd: stage, stdio: ["ignore", "pipe", "pipe"], windowsHide: true,
         env: { ...(process.env.SystemRoot ? { SystemRoot: process.env.SystemRoot } : {}), NODE_EXTRA_CA_CERTS: certificate,
-          ...(betaStory ? { ZIRP_TEST_TRANSFER_KEY: testTransferKey } : {}) },
+          ...(betaStory || betaEdit ? { ZIRP_TEST_TRANSFER_KEY: testTransferKey } : {}) },
       });
       stderr = "";
       child.stderr.setEncoding("utf8");
@@ -316,9 +318,112 @@ export async function runCompiledRestore(stage, scratch, afterReady = () => {}, 
     }
     const catalog = await rpc("tools/list", {});
     assert.deepEqual(catalog.tools.map((tool) => tool.name).sort(),
-      ["commit_turn", "get_turn_context", "inspect_session", "open_story_session",
-        ...(betaStory ? ["play_adventure_turn"] : []), "prepare_turn", "restore_session", "save_session", "set_input_mode"]);
+      [...(betaEdit ? ["append_z5_chunk", "cancel_z5_upload"] : []), "commit_turn",
+        ...(betaEdit ? ["finish_z5_upload"] : []), "get_turn_context",
+        ...(betaEdit ? ["get_z5_upload_status"] : []), "inspect_session", "open_story_session",
+        ...(betaEdit ? ["open_z5_picker"] : []), ...(betaStory || betaEdit ? ["play_adventure_turn"] : []),
+        "prepare_turn", "restore_session", "save_session", "set_input_mode"]);
     const call = async (name, args) => (await rpc("tools/call", { name, arguments: args })).structuredContent.result;
+    if (betaEdit) {
+      const bytes = betaEdit.story;
+      const digest = createHash("sha256").update(bytes).digest("hex");
+      assert.notEqual(digest, expectedStory);
+      assert.equal(digest, betaEdit.expectedSha256);
+      const picker = await rpc("tools/call", { name: "open_z5_picker", arguments: { version } });
+      assert.equal(picker.structuredContent.result.status, "PICKER_OPEN");
+      const capability = picker._meta?.upload_capability;
+      assert.equal(typeof capability, "string");
+      const uploadId = randomUUID();
+      for (let offset = 0; offset < bytes.length; offset += 48 * 1024) {
+        const chunk = bytes.subarray(offset, offset + 48 * 1024);
+        const step = await call("append_z5_chunk", {
+          version, upload_id: uploadId, choice: "original", sha256: digest, capability,
+          size: bytes.length, offset, data: chunk.toString("base64"),
+        });
+        assert.equal(step.status, "UPLOAD_PROGRESS");
+      }
+      const openedUpload = await call("finish_z5_upload", { version, upload_id: uploadId, choice: "original", sha256: digest, capability });
+      assert.equal(openedUpload.status, "ADVENTURE_OPEN");
+      const originalRef = { version, ...openedUpload.adventure };
+      const read = async (ref) => {
+        const state = await call("get_turn_context", ref);
+        assert.equal(state.status, "CONTEXT");
+        return state.context;
+      };
+      const originalBefore = await read(originalRef);
+      const editPage = await post("/beta-version", { csrf, ...openedUpload.adventure, version: "edit" }, sessionCookie);
+      assert.equal(editPage.status, 303, await editPage.text());
+      const modifiedPath = editPage.headers.get("location");
+      assert.ok(modifiedPath);
+      const modifiedParams = new URL("http://localhost" + modifiedPath).searchParams;
+      const modifiedAdventure = { session_id: modifiedParams.get("session_id"), branch_id: modifiedParams.get("branch_id") };
+      const modifiedRef = { version, ...modifiedAdventure };
+      const draftPage = await (await get(modifiedPath, { cookie: sessionCookie })).text();
+      assert.ok(!draftPage.includes('value="modified"'));
+      const draftCtx = await read(modifiedRef);
+      assert.equal(draftCtx.state, "draft");
+      assert.equal(draftCtx.mode, "EDITOR");
+      assert.deepEqual(draftCtx.operations, ["presentation.opening"]);
+      const db = new DatabaseSync(database, { readOnly: true });
+      const row = (sql, ...args) => db.prepare(sql).get(...args);
+      const originalBranch = JSON.stringify([subject, originalAdventureRef(openedUpload.adventure).session_id, openedUpload.adventure.branch_id]);
+      function originalAdventureRef(adv) { return adv; }
+      const origImg = JSON.parse(row("SELECT c.body FROM heads h JOIN checkpoints c ON h.checkpoint=c.id WHERE h.branch=?", originalBranch).body);
+      db.close();
+      const request = { version, target: { ...draftCtx.head, request_id: "request:" + randomUUID() },
+        action: { kind: "presentation.opening", name: "Twilight Courtyard", description: "Lanterns glow softly over damp flagstones." } };
+      const staged = await call("prepare_turn", request);
+      assert.equal(staged.status, "PREPARED");
+      const commitArgs = { ...request, candidate_id: staged.candidate_id, diff_digest: staged.diff_digest };
+      assert.equal((await call("commit_turn", commitArgs)).status, "NEEDS_APPROVAL");
+      assert.equal((await read(modifiedRef)).state, "draft");
+      const review = await (await get("/candidate?id=" + encodeURIComponent(staged.candidate_id), { cookie: sessionCookie })).text();
+      assert.ok(review.includes("Twilight Courtyard") && review.includes("Lanterns glow softly over damp flagstones."));
+      assert.equal((await (await post("/approve", { csrf, candidate: staged.candidate_id, digest: staged.diff_digest }, sessionCookie)).json()).approved, true);
+      const committed = await call("commit_turn", commitArgs);
+      assert.equal(committed.status, "COMMITTED");
+      assert.equal(committed.receipt.time_cost, 0);
+      assert.equal((await post("/beta-version", { csrf, ...modifiedAdventure, version: "modified" }, sessionCookie)).status, 303);
+      const playModified = await read(modifiedRef);
+      assert.equal(playModified.mode, "PLAY");
+      assert.deepEqual(playModified.opening_presentation, { owner: "remix", active: true, name: "Twilight Courtyard", description: "Lanterns glow softly over damp flagstones." });
+      assert.equal(playModified.clocks, null);
+      const modifiedHtml = await (await get(modifiedPath, { cookie: sessionCookie })).text();
+      assert.ok(modifiedHtml.includes("Twilight Courtyard") && modifiedHtml.includes("Lanterns glow softly over damp flagstones."));
+      const dbCheck = new DatabaseSync(database, { readOnly: true });
+      const modImg = JSON.parse(dbCheck.prepare("SELECT c.body FROM heads h JOIN checkpoints c ON h.checkpoint=c.id WHERE h.branch=?")
+        .get(JSON.stringify([subject, modifiedAdventure.session_id, modifiedAdventure.branch_id])).body);
+      dbCheck.close();
+      assert.deepEqual(modImg.native, origImg.native);
+      assert.deepEqual(modImg.checkpoint.clocks, origImg.checkpoint.clocks);
+      assert.deepEqual(await read(originalRef), originalBefore);
+      const openingSave = await call("save_session", { version, target: { ...playModified.head, request_id: "request:" + randomUUID() } });
+      assert.equal(openingSave.status, "SAVED");
+      const moved = await call("play_adventure_turn", { version, target: { ...playModified.head, request_id: "request:" + randomUUID() },
+        action: { kind: "play", input: { kind: "line", text: betaEdit.moveCommand } } });
+      assert.equal(moved.status, "COMMITTED");
+      const afterMove = await read(modifiedRef);
+      assert.equal(afterMove.opening_presentation, undefined);
+      assert.ok(!(await (await get(modifiedPath, { cookie: sessionCookie })).text()).includes("Twilight Courtyard"));
+      child.kill();
+      assert.deepEqual(await bounded(childClosed, "Stop beta edit service before resume"), { code: 0, signal: null });
+      await closedPort(servicePort);
+      await startService();
+      rpcId = 0;
+      const loaded = await post("/beta-load", { csrf, ...afterMove.head, request_id: "request:" + randomUUID(), save_id: openingSave.save_id }, sessionCookie);
+      assert.equal(loaded.status, 303, await loaded.text());
+      const restored = await read(modifiedRef);
+      assert.deepEqual(restored.opening_presentation, { owner: "remix", active: true, name: "Twilight Courtyard", description: "Lanterns glow softly over damp flagstones." });
+      const dbRestored = new DatabaseSync(database, { readOnly: true });
+      const restImg = JSON.parse(dbRestored.prepare("SELECT c.body FROM heads h JOIN checkpoints c ON h.checkpoint=c.id WHERE h.branch=?")
+        .get(JSON.stringify([subject, modifiedAdventure.session_id, modifiedAdventure.branch_id])).body);
+      dbRestored.close();
+      assert.deepEqual(restImg.native, origImg.native);
+      assert.equal(stderr.trim(), "");
+      return { story_sha256: digest, picker_upload: "passed", generic_edit_opening: "passed",
+        play_modified: "passed", native_turn_clears_opening: "passed", restart_and_restore_opening: "passed",
+        supervision: readSupervisionEvidence(database) };
+    }
     if (betaStory) {
       const digest = createHash("sha256").update(betaStory).digest("hex");
       assert.notEqual(digest, expectedStory);

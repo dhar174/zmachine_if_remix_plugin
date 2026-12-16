@@ -3,6 +3,7 @@ import { NativeRelocation } from "../native/relocation-contract.ts";
 import { CapabilityManifest, DirectiveBundle, HeadExpectation, PendingInput, RequestIdentity, TurnProposal } from "../contracts.ts";
 import { World } from "../world/model.ts";
 import { BridgeAction, BridgeState } from "../turn/bridge-contracts.ts";
+import { OpeningPresentationAction, OpeningPresentationState } from "../turn/presentation-contracts.ts";
 import { OfferAccept, RuleInstall, RuleStep } from "../world/rule-contracts.ts";
 import type { Failure } from "../ports.ts";
 import { CompilationInput, CompilationProposal, ModelInterpretation, PolicyRule, SupportedSubsetSelection } from "./directive-contracts.ts";
@@ -21,6 +22,7 @@ const operation = z.discriminatedUnion("kind", [
   RuleInstall,
   OfferAccept,
   ...BridgeAction.options,
+  OpeningPresentationAction,
   NativeRelocation,
   z.strictObject({ kind: z.literal("inventory.transfer"), item: entityId, from: entityId, to: entityId }),
   z.strictObject({ kind: z.literal("overlay.create"), entity: entityId, region: id,
@@ -88,6 +90,8 @@ export const ResolverSnapshot = z.strictObject({
   world: World.optional(),
   // The coordinator derives this from the validated image for planning only.
   extension_anchor: z.strictObject({ at_anchor: z.boolean(), bridge: BridgeState.optional() }).optional(),
+  // Planning only: the coordinator derives eligibility and the current presentation from the validated image.
+  opening_presentation: z.strictObject({ eligible: z.boolean(), current: OpeningPresentationState.optional() }).optional(),
   world_dependencies: z.array(z.strictObject({ source: effect, dependency: effect })).max(128).optional(),
   regions: z.array(id).max(256),
   entities: z.array(entity).max(1024), native: native.nullable(), bridges: z.array(bridge).max(256),

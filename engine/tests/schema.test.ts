@@ -7,6 +7,8 @@ import {
   TurnEnvelope, TurnProposal, TurnReceipt, canonicalDigest, canonicalJson,
 } from "../src/contracts.ts";
 import { candidate, checkpoint, envelope, manifest, proposal, receipt } from "./fixture.ts";
+import { OpeningPresentationAction, OpeningPresentationState } from "../src/turn/presentation-contracts.ts";
+import { remixStateRef } from "../src/world/model.ts";
 
 const read = (name: string): unknown => JSON.parse(readFileSync(new URL(name, import.meta.url), "utf8"));
 const bundleExample = read("../../docs/examples/initial-directive-bundle.v1.json");
@@ -120,4 +122,19 @@ void test("directive rejects duplicate policy entries and non-finite guard param
     })),
   ]) assert.equal(DirectiveBundle.safeParse({ ...bundle, policy_amendment }).success, false);
   assert.equal(DirectiveBundle.safeParse({ ...bundle, preferences: [preference, preference] }).success, false);
+});
+
+void test("opening presentation schemas enforce bounds, trimming, and backward-compatible remixStateRef", () => {
+  const maxName = "N".repeat(256);
+  const maxDesc = "D".repeat(2048);
+  assert.equal(OpeningPresentationAction.safeParse({ kind: "presentation.opening", name: maxName, description: maxDesc }).success, true);
+  assert.equal(OpeningPresentationAction.safeParse({ kind: "presentation.opening", name: "N".repeat(257) }).success, false);
+  assert.equal(OpeningPresentationAction.safeParse({ kind: "presentation.opening", description: "D".repeat(2049) }).success, false);
+  assert.equal(OpeningPresentationAction.safeParse({ kind: "presentation.opening" }).success, false);
+  assert.equal(OpeningPresentationAction.safeParse({ kind: "presentation.opening", name: "  trimmed  " }).success, false);
+  assert.equal(OpeningPresentationAction.safeParse({ kind: "presentation.opening", description: "" }).success, false);
+  assert.equal(OpeningPresentationAction.safeParse({ kind: "presentation.opening", name: "Ok", extra: true }).success, false);
+  const state = OpeningPresentationState.parse({ version: "1.0.0", active: true, name: maxName });
+  assert.equal(remixStateRef([], undefined), "blob:" + canonicalDigest([]));
+  assert.notEqual(remixStateRef([], undefined, state), remixStateRef([], undefined));
 });

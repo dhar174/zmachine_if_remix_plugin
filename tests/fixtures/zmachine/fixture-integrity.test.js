@@ -62,3 +62,21 @@ test('recompilation reproduces the committed fixture bytes', { skip: !fs.existsS
     const committed = fs.readFileSync(path.join(DIR, 'fixture.z5'));
     assert.ok(rebuilt.equals(committed), 'recompiled story is byte-identical to the committed fixture.z5');
 });
+
+test('two-room fixture has a distinct V5 header and deterministic digest', () => {
+    const story = fs.readFileSync(path.join(DIR, 'two-room', 'two-room.z5'));
+    const fixture = fs.readFileSync(path.join(DIR, 'fixture.z5'));
+    assert.ok(story.length > 64, 'two-room story has a full header');
+    assert.strictEqual(story[0], 5, 'Z-machine version byte is 5');
+    assert.strictEqual(story.subarray(0x12, 0x18).toString('ascii'), '261215');
+    const digest = sha256(story);
+    assert.notStrictEqual(digest, sha256(fixture));
+    assert.notStrictEqual(digest, '1d32693f54557e40c2a196157f19565bf8cce0a8145b0666d15c2a4ed9130a96');
+});
+
+test('recompilation reproduces the committed two-room bytes', { skip: !fs.existsSync(path.join(DIR, 'tools', 'inform6-6.44', process.platform === 'win32' ? 'inform6.exe' : 'inform6')) ? 'pinned Inform 6 compiler not present locally (story digest is pinned in fixture.sha256 instead)' : false }, () => {
+    const exe = path.join(DIR, 'tools', 'inform6-6.44', process.platform === 'win32' ? 'inform6.exe' : 'inform6');
+    const out = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'zirp-two-room-build-')), 'two-room.z5');
+    execFileSync(exe, ['-v5', '+include_path=lib', path.join(DIR, 'two-room', 'two-room.inf'), out], { cwd: DIR });
+    assert.ok(fs.readFileSync(out).equals(fs.readFileSync(path.join(DIR, 'two-room', 'two-room.z5'))));
+});
