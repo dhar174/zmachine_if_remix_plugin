@@ -4795,3 +4795,54 @@ void test("generic opening presentation survives overlay-only play until the fir
     rmSync(directory, { recursive: true, force: true });
   }
 });
+
+void test("nested overlay room with a long parent label truncates the synthesized back-exit cleanly", async () => {
+  const story = readFileSync(new URL("../../tests/fixtures/zmachine/two-room/two-room.z5", import.meta.url));
+  const directory = mkdtempSync(join(tmpdir(), "zirp-nested-overlay-label-"));
+  const fixture = await harness(directory, true, undefined, "native-z5", Date.now, true, false, undefined, true);
+  const read = async (ref: { session_id: string; branch_id: string }) =>
+    context.parse(await fixture.call("get_turn_context", { version, ...ref })).context;
+  const edit = async (ref: { session_id: string; branch_id: string }, action: Record<string, unknown>) => {
+    const request = { version, target: { ...(await read(ref)).head, request_id: "request:" + randomUUID() }, action };
+    const stage = prepared.parse(await fixture.call("prepare_turn", request));
+    assert.equal((await fixture.post("/approve", { candidate: stage.candidate_id, digest: stage.diff_digest })).status, 200);
+    assert.equal(receipt.parse(await fixture.call("commit_turn", { ...request, candidate_id: stage.candidate_id, diff_digest: stage.diff_digest })).receipt.status, "COMMITTED");
+  };
+  try {
+    const uploaded = take(await fixture.service.uploadBeta(owner, randomUUID(), "original", story));
+    const modified = uploaded.modified;
+    const longParentLabel = `${"L".repeat(120)} Gallery Wing`;
+    assert.equal((await fixture.post("/beta-version", { ...uploaded.original, version: "edit" })).status, 303);
+    await edit(modified, {
+      kind: "remix.entity", op: "add", entity_id: "remix:long-parent", entity_kind: "location",
+      label: longParentLabel, description: "A sprawling gallery with a long title.",
+    });
+    assert.equal((await fixture.post("/beta-version", { ...modified, version: "modified" })).status, 303);
+    assert.equal(receipt.parse(await fixture.call("play_adventure_turn", {
+      version, target: { ...(await read(modified)).head, request_id: "request:enter-long-parent" },
+      action: { kind: "remix.navigate", transition: "enter", target_id: "remix:long-parent" },
+    })).receipt.status, "COMMITTED");
+    assert.equal((await fixture.post("/beta-version", { ...modified, version: "edit" })).status, 303);
+    await edit(modified, {
+      kind: "remix.entity", op: "add", entity_id: "remix:nested-alcove", entity_kind: "location",
+      label: "Nested Alcove", description: "A small alcove behind the gallery.",
+    });
+    assert.equal((await fixture.post("/beta-version", { ...modified, version: "modified" })).status, 303);
+    const moved = receipt.parse(await fixture.call("play_adventure_turn", {
+      version, target: { ...(await read(modified)).head, request_id: "request:move-nested-alcove" },
+      action: { kind: "remix.navigate", transition: "move", target_id: "remix:nested-alcove" },
+    })).receipt;
+    assert.equal(moved.status, "COMMITTED");
+    const nestedCtx = await read(modified);
+    const backLink = nestedCtx.generic_remix?.room_entities.find((entity) => entity.id === "remix:long-parent");
+    assert.ok(backLink?.exit_label);
+    assert.ok(backLink.exit_label.length <= 128);
+    assert.equal(backLink.exit_label, backLink.exit_label.trim());
+    const page = await fixture.get("/private-session?session_id=" + encodeURIComponent(modified.session_id) +
+      "&branch_id=" + encodeURIComponent(modified.branch_id));
+    assert.equal(page.status, 200);
+  } finally {
+    await fixture.close();
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
