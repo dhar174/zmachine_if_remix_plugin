@@ -23,3 +23,10 @@ The v2 SQLite migration retains existing v1 history. It adds the fixture draft a
 The additive v3 upgrade retains prior checkpoints and receipts. It adds `checkpoint_links` for ancestry, `saved_sessions` for private saves, and `recovery_requests` for restore approval and durable request outcomes. See the [restore runbook](issue-21-restore-runbook.md) for compatibility and restart behavior.
 
 Fixture data and authorized source text may travel to the ChatGPT model during a trial. The local database retains source and receipt history for verification. Remove the operator-owned store after the agreed retention period. That removal concerns the local store. ChatGPT retains chat according to the account's settings. Combined save and restore use the same private store. For browser-based portable export and supported raw Z5 upload, see the [private transfer runbook](issue-22-private-transfers.md).
+
+
+## D18 presentation and fidelity
+
+`get_turn_context` and inspection context expose `presentation.show_original_alongside`, a per-owner/per-branch setting defaulting to false. The owner may change it through the authenticated private-session page; it is presentation metadata, not a world edit, checkpoint, or portable save. Original always prints native output. Modified defaults to a checked blended Adventure section; when the preference is enabled, also print the same committed turn's native output verbatim in a separate Original game output section. Host notes are separate. The transcript page displays committed active-lineage output by turn for the authenticated owner.
+
+A separate host fidelity pass compares its draft with the native output, receipt, and permitted remix context. The narration selector verifies only submitted representable claims; it is not a complete semantic verifier and does not detect unsubmitted omissions. When evidence or fidelity is materially uncertain, use exact native output and separately identified supported remix facts. Actual host obedience and clue preservation require live testing.

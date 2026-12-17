@@ -127,3 +127,8 @@ See [Issue #10 decision register](../decisions/decision-register.md) for all 37 
 **D27–D37:** Same-owner cross-chat session continuity and revision-aware writes are core engine safeguards. Selective branch merging, cross-game transfers, linked identity, cross-world synchronization, causal retcons, unlinking and cross-user sharing are **deferred capabilities** with separate approval, privacy and dependency boundaries. Independent imported identity copies and manual sync are future defaults; sharing is private and opt-in. D38 has no approved semantics.
 
 Consult the [contract reconciliation](../decisions/contract-reconciliation.md) and [supplemental cases](../quality/decision-acceptance-supplement.md) before proposing schema revisions. Protect the fidelity/authorization defaults of schema 0.2.0 during future extensions.
+
+
+## D18 presentation preference
+
+Presentation choices do not grant Editor authority, change native or remix state, or weaken protected puzzle rules. The owner-approved D18 addendum defines Original and Modified defaults, output boundaries, and fidelity fallback. A preference can change independently of world history.

@@ -9,7 +9,7 @@
 
 ## 1. Objective & Architectural Outcome
 
-Shift default Play presentation from verbatim-inline native output to **seamless blended narration** (integrating committed native events and active remix scene/entity/fact content in one coherent adventure voice), while guaranteeing that:
+Use faithful native output in Original and **seamless blended narration** by default in Modified (integrating committed native events and active remix scene/entity/fact content in one coherent adventure voice), while guaranteeing that:
 
 1. **Exact verbatim native output** is preserved untouched in durable storage and remains separately retrievable in strict `(generation_id, revision, sequence)` order across turns, multi-output responses, and save/restore boundaries.
 2. **Generated prose never becomes world state** and never asserts unsupported outcomes, invented facts, or unearned puzzle spoilers.
@@ -30,7 +30,7 @@ Shift default Play presentation from verbatim-inline native output to **seamless
 
 ## 3. Pre-Implementation Decisions (Lock Before Coding)
 
-1. **D18 contract addendum (Owner sign-off):** Confirm that **seamless rewritten narration** is the default Play presentation when remix content or presentation overrides are active (or in Play generally), while **exact native output** remains archived verbatim and retrievable on demand via `inspect_session(query: { kind: "transcript", ... })` and `/private-session`.
+1. **D18 contract addendum (owner approved 2026-12-17):** Original presents exact output with separate host notes; Modified defaults to a fidelity-checked blend with an optional, default-off original-output section. See the decision register for precedence, fallbacks, preference scope, and fidelity limits.
 2. **Intended live-evaluation host(s):** Name the exact host client(s) (e.g., ChatGPT web, Gemini web/desktop) for the required live-model walkthrough so supported vs. unverified clients are recorded explicitly.
 3. **Transcript spoiler/privacy boundaries:** Confirm that transcript retrieval returns only **committed, player-visible native outputs** on the active branch lineage (never uncommitted speculative candidates, never hidden Editor inspection outputs, never cross-branch or other-owner data).
 
@@ -78,7 +78,7 @@ Shift default Play presentation from verbatim-inline native output to **seamless
   - `docs/decisions/decision-register.md` (D18 addendum if approved) & `docs/contracts/fixture-mcp.md`
 - **Guidance updates:**
   - **Input handling:** Translate natural language into the simplest faithful parser command (e.g., `lantern` → `lamp` when visible in the scene), resolve targets from current context, ask one concise clarification on real ambiguity, and never execute speculative multi-turn guesses without refreshing head.
-  - **Default blended narration:** Present native events and active remix content as one coherent, engaging scene in the player's preferred tone/style; keep internal tool names, revision IDs, and schema jargon out of prose.
+  - **Modified blended narration:** Present native events and active remix content as one coherent, engaging scene in the player's preferred tone/style; keep internal tool names, revision IDs, and schema jargon out of prose.
   - **Truthfulness & failure narration:** Convey parser refusals, failed attempts, and unsupported capabilities in-fiction or plainly without faking success, hiding failures, or leaking unrevealed spoilers from model pretraining.
   - **Exact transcript on demand:** When the player asks for the original text/transcript, call `inspect_session(query: { kind: "transcript" })` (or link `/private-session/transcript`) and display the verbatim native lines separately without losing the blended scene.
   - **Honest host limits:** Explicitly note in contract docs that skills guide but cannot mathematically guarantee LLM output fidelity outside engine-checked receipts.
@@ -117,3 +117,6 @@ Shift default Play presentation from verbatim-inline native output to **seamless
 - Does **not** claim perfect automated hallucination detection on free-form prose.
 - Does **not** authorize native VM state mutations or binary patching.
 - Does **not** certify untested chat hosts or mobile clients without separate live evidence.
+
+
+**D18 scope update:** Original is always transcript-faithful. Modified defaults to blended narration with a separate host fidelity pass and per-branch, default-off `show_original_alongside` preference. Native output, rewritten Adventure prose, and Host notes have distinct boundaries. The structured selector does not verify omitted claims. Live-host evaluation remains required.

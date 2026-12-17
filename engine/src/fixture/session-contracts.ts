@@ -92,6 +92,7 @@ export const fixtureContext = z.strictObject({
   facts: visibleFacts, rules: publicRules, native: nativeContext.optional(), restored_from: publicHead.optional(),
   retrieval: ContextRetrieval.optional(),
   adventure: z.strictObject({ version: z.enum(["original", "modified"]), generic: z.boolean() }).optional(),
+  presentation: z.strictObject({ show_original_alongside: z.boolean() }).optional(),
   native_latest: z.array(z.string()).max(2).optional(),
   opening_presentation: OpeningPresentationContext.optional(),
   native_inspection: GenericNativeInspection.optional(),
@@ -123,3 +124,4 @@ export const receiptView = z.strictObject({
   opening_presentation: OpeningPresentationContext.optional(),
   generic_remix: GenericRemixContext.optional(),
 });
+

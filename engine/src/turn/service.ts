@@ -722,6 +722,7 @@ export class TurnService {
       })() : undefined;
     const openingPresentation = openingPresentationContext(image.opening_presentation);
     const context = fixtureContext.parse({
+      presentation: { show_original_alongside: this.store.fixtureRecord("presentation", branchKey(access)) === true },
       ...(restored_from ? { restored_from } : {}),
       ...(adventure ? { adventure } : {}),
       ...(generic ? { native_latest: (() => {
@@ -766,6 +767,14 @@ export class TurnService {
     return this.atomic(() => {
       const projected = this.projectFixture(access, options, requestId, options.purpose === "native_vocabulary" ? "native_vocabulary" : undefined);
       return projected.ok ? ok(projected.value.context) : projected;
+    });
+  }
+
+  setPresentationPreference(access: Access, showOriginal: boolean): Result<void> {
+    return this.atomic(() => {
+      if (!this.fixtureBase(access)) return invalid();
+      this.store.saveFixtureRecord("presentation", branchKey(access), showOriginal);
+      return ok(undefined);
     });
   }
 
@@ -1145,7 +1154,7 @@ export class TurnService {
               ...(query.from_revision !== undefined ? { fromRevision: query.from_revision } : {}),
               ...(query.limit !== undefined ? { limit: query.limit } : {}),
               ...(query.include_opening !== undefined ? { includeOpening: query.include_opening } : {}),
-              playerOnly: !editor,
+              playerOnly: true,
             });
           }
           break;
@@ -1179,7 +1188,8 @@ export class TurnService {
     let facts = narration_facts;
     const grounded = record.receipt.visibility === "player" &&
       (base.in_fiction_result !== "unresolved" || native_output.length > 0 || record.generic_remix !== undefined)
-      ? groundedReceipt(record, validTransition) : undefined;
+      ? groundedReceipt(legacyInteraction ? { ...record, receipt: { ...record.receipt, in_fiction_result: "unresolved" } } : record,
+        validTransition) : undefined;
     if (record.receipt.visibility === "player" && narration_facts.length > 0) {
       if (validTransition.worldChanged) {
         facts = grounded?.notes ?? [];
@@ -1684,3 +1694,4 @@ export class TurnService {
 
   collectAbandoned(): Result<number> { return this.atomic(() => ok(this.store.collect(this.clock()))); }
 }
+

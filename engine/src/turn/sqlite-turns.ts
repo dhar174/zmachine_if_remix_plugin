@@ -234,12 +234,12 @@ export class SQLiteTurns {
       .run(branchKey(image.snapshot.head), image.checkpoint.checkpoint_id, canonicalDigest(image), canonicalJson(image));
   }
 
-  fixtureRecord(area: "launch" | "session" | "source" | "compilation", key: string): unknown {
+  fixtureRecord(area: "launch" | "session" | "source" | "compilation" | "presentation", key: string): unknown {
     const row = this.db.prepare("SELECT body FROM fixture_records WHERE area=? AND key=?").get(area, key);
     return typeof row?.body === "string" ? parseJson(row.body) : undefined;
   }
 
-  saveFixtureRecord(area: "launch" | "session" | "source" | "compilation", key: string, body: CanonicalValue): void {
+  saveFixtureRecord(area: "launch" | "session" | "source" | "compilation" | "presentation", key: string, body: CanonicalValue): void {
     this.db.prepare("INSERT INTO fixture_records VALUES(?,?,?) ON CONFLICT(area,key) DO UPDATE SET body=excluded.body")
       .run(area, key, canonicalJson(body));
   }
@@ -637,7 +637,7 @@ export class SQLiteTurns {
     this.db.prepare("DELETE FROM fixture_records WHERE area='compilation' AND key IN " +
       "(SELECT key FROM fixture_records WHERE area='source' AND json_extract(body,'$.head.owner_id')=? " +
       "AND json_extract(body,'$.head.session_id')=? AND json_extract(body,'$.head.branch_id')=?)").run(owner_id, session_id, branch_id);
-    this.db.prepare("DELETE FROM fixture_records WHERE (area='session' AND key=?) OR (area='source' AND " +
+    this.db.prepare("DELETE FROM fixture_records WHERE (area IN ('session','presentation') AND key=?) OR (area='source' AND " +
       "json_extract(body,'$.head.owner_id')=? AND json_extract(body,'$.head.session_id')=? AND json_extract(body,'$.head.branch_id')=?)")
       .run(branch, owner_id, session_id, branch_id);
     this.db.prepare("DELETE FROM authority WHERE (area IN ('states','generations') AND key=?) " +
@@ -762,3 +762,4 @@ export type TurnStore = Pick<SQLiteTurns, "transaction" | "close" | "authority" 
   "betaAdventure" | "betaUpload" | "insertBetaAdventure" | "openBetaDraft" | "betaSaves" |
   "betaBrowserSession" | "addBetaBrowserSession" |
   "portableHistory" | "importSession" | "priorImport" | "issueDownload" | "consumeDownload" | "privateSessions" | "privateSaveIds" | "deletePrivateSession">;
+

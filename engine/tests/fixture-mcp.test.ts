@@ -4859,6 +4859,15 @@ void test("#120 preserves lineage-aware exact native transcript, authenticated b
     const uploaded = take(await fixture.service.uploadBeta(owner, randomUUID(), "original", story));
     const modified = uploaded.modified;
     assert.equal((await fixture.post("/beta-version", { ...uploaded.original, version: "edit" })).status, 303);
+    // Presentation preference is branch-scoped, defaults off, and is owner controlled.
+    assert.equal((await read(modified)).presentation?.show_original_alongside, false);
+    assert.equal((await fixture.post("/presentation-preference", { ...modified, show_original_alongside: "yes" }, "other")).status, 404);
+    assert.equal((await fixture.post("/presentation-preference", { ...modified, show_original_alongside: "yes", csrf: "bad" })).status, 403);
+    assert.equal((await fixture.post("/presentation-preference", { ...modified, show_original_alongside: "yes" })).status, 303);
+    assert.equal((await read(modified)).presentation?.show_original_alongside, true);
+    assert.equal((await read(uploaded.original)).presentation?.show_original_alongside, false);
+    assert.equal((await fixture.post("/presentation-preference", { ...modified })).status, 303);
+    assert.equal((await read(modified)).presentation?.show_original_alongside, false);
     const addRoomReq = {
       version,
       target: { ...(await read(modified)).head, request_id: "request:add-annex" },
@@ -4915,7 +4924,10 @@ void test("#120 preserves lineage-aware exact native transcript, authenticated b
     assert.equal(page2.entries[0]?.revision, page1.next_from_revision);
 
     // 3. Save/restore excludes abandoned future turns from the active lineage transcript.
+    assert.equal((await fixture.post("/presentation-preference", { ...modified, show_original_alongside: "yes" })).status, 303);
     assert.equal((await fixture.post("/beta-load", { ...(await read(modified)).head, save_id: savedAtStudy, request_id: "request:restore-120" })).status, 303);
+    assert.equal((await read(modified)).presentation?.show_original_alongside, true);
+    assert.equal((await fixture.post("/presentation-preference", { ...modified })).status, 303);
     const restoredTranscript = transcriptResult.parse(await fixture.call("inspect_session", {
       version, ...modified, query: { kind: "transcript" },
     })).transcript;
@@ -4926,6 +4938,7 @@ void test("#120 preserves lineage-aware exact native transcript, authenticated b
     const queryStr = "session_id=" + encodeURIComponent(modified.session_id) + "&branch_id=" + encodeURIComponent(modified.branch_id);
     const sessionPage = await (await fixture.get("/private-session?" + queryStr)).text();
     assert.ok(sessionPage.includes("/private-session/transcript?"));
+    assert.match(sessionPage, /name="show_original_alongside" value="yes">/u);
     const transcriptRes = await fixture.get("/private-session/transcript?" + queryStr);
     assert.equal(transcriptRes.status, 200);
     const transcriptHtml = await transcriptRes.text();
@@ -4979,3 +4992,4 @@ void test("#120 preserves lineage-aware exact native transcript, authenticated b
     rmSync(directory, { recursive: true, force: true });
   }
 });
+
