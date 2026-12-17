@@ -9,7 +9,7 @@ import { activeRules, buildRetrieval, FixtureContextIndex, publicReference, rece
 import { checkNarration, groundedReceipt } from "../fixture/narration.ts";
 import { contextLimits } from "../fixture/read-contracts.ts";
 import { pedestalOperation, pedestalPolicy } from "../fixture/pedestal-actions.ts";
-import type { ContextMemory, FactSelection, inspectionQuery, NarrationCheck, NativeInspection } from "../fixture/read-contracts.ts";
+import type { ContextMemory, FactSelection, inspectionQuery, NarrationCheck, NativeInspection, NativeTranscript } from "../fixture/read-contracts.ts";
 import { OfferAccept } from "../world/rule-contracts.ts";
 import { offerEligible } from "../world/rule-state.ts";
 import { activeFact, remixStateRef } from "../world/model.ts";
@@ -64,7 +64,7 @@ type InspectionQuery = z.infer<typeof inspectionQuery>;
 type FixtureInspection = { context: z.infer<typeof fixtureContext>; receipts: z.infer<typeof receiptView>[];
   receipt_on_active_lineage?: boolean; fact?: z.infer<typeof FactSelection>; rule?: z.infer<typeof fixtureContext>["rules"][number];
   memories?: z.infer<typeof ContextMemory>[]; narration?: z.infer<typeof NarrationCheck>;
-  native_inspection?: z.infer<typeof NativeInspection> };
+  native_inspection?: z.infer<typeof NativeInspection>; transcript?: z.infer<typeof NativeTranscript> };
 const fixtureCapability = "capability:fixture";
 const nativeInspectionCapability = "capability:fixture-visible-object-inspection";
 const nativeInputCapability = (kind: "line" | "character") => "capability:z5-" + kind;
@@ -1128,6 +1128,28 @@ export class TurnService {
           }
           break;
         }
+        case "transcript": {
+          if (draft) {
+            const opening = query.include_opening !== false && (query.from_revision ?? 0) === 0
+              ? (() => {
+                const parsed = nativePayload.safeParse(image.native);
+                return parsed.success && parsed.data.opening.output.length > 0 ? parsed.data.opening.output : undefined;
+              })() : undefined;
+            view.transcript = {
+              entries: opening ? [{ revision: image.checkpoint.revision, generation_id: image.checkpoint.generation_id,
+                request_id: null, kind: "opening", input: null, native_output: opening, remix_events: [], warnings: [] }] : [],
+              truncated: false, next_from_revision: null, total_entries: opening ? 1 : 0,
+            };
+          } else {
+            view.transcript = this.store.lineageTranscript(checkpoint_id, {
+              ...(query.from_revision !== undefined ? { fromRevision: query.from_revision } : {}),
+              ...(query.limit !== undefined ? { limit: query.limit } : {}),
+              ...(query.include_opening !== undefined ? { includeOpening: query.include_opening } : {}),
+              playerOnly: !editor,
+            });
+          }
+          break;
+        }
       }
       return ok(view);
     });
@@ -1155,7 +1177,9 @@ export class TurnService {
         native_output: [], event_ids: concealed ? [] : event_ids, narration_facts: [], warnings: [], rule_ids: [], capability_ids: [] });
     }
     let facts = narration_facts;
-    const grounded = record.receipt.visibility === "player" && base.in_fiction_result !== "unresolved" ? groundedReceipt(record, validTransition) : undefined;
+    const grounded = record.receipt.visibility === "player" &&
+      (base.in_fiction_result !== "unresolved" || native_output.length > 0 || record.generic_remix !== undefined)
+      ? groundedReceipt(record, validTransition) : undefined;
     if (record.receipt.visibility === "player" && narration_facts.length > 0) {
       if (validTransition.worldChanged) {
         facts = grounded?.notes ?? [];
@@ -1176,7 +1200,7 @@ export class TurnService {
       rule_ids, capability_ids: record.capability_ids,
       ...(event && event.success ? { native_relocation: { item_id: event.data.item_id, from_id: event.data.from_id,
         to_id: event.data.to_id, pre_checkpoint: record.receipt.pre_checkpoint, post_checkpoint: record.receipt.post_checkpoint } } : {}),
-      ...(grounded ? { grounded_claims: grounded.claims, why: { code: in_fiction_result === "success" ? "committed" : "attempt_failed",
+      ...(grounded && grounded.claims.length > 0 ? { grounded_claims: grounded.claims, why: { code: base.in_fiction_result === "success" ? "committed" : base.in_fiction_result === "failure" ? "attempt_failed" : "unresolved",
         rule_ids: rule_ids.slice(0, 16), capability_ids: record.capability_ids.slice(0, 16),
         evidence_ids: [...new Set(grounded.claims.map(({ evidence_id }) => evidence_id))].slice(0, 16) } } : {}),
       ...(record.bridge ? { bridge: record.bridge } : {}),
@@ -1569,10 +1593,14 @@ export class TurnService {
       const candidate = next.value;
       const events = executed.value.events.map((event) => jsonEvent.parse(event));
       const bridge = bridgeReceipt(image, candidate, crossing?.kind);
+      const nativeInputOp = stage.proposal.operations.find((op) => op.kind === "native.line" || op.kind === "native.character");
+      const nativeInput = nativeInputOp?.kind === "native.line" ? nativeInputOp.text
+        : nativeInputOp?.kind === "native.character" ? nativeInputOp.value : undefined;
       const receipt = DurableReceipt.parse({
         version: "1.0.0", rule_ids: plan.trace.rule_ids, capability_ids: plan.trace.capability_ids,
         ...(crossing || plan.world_mode && (candidate.checkpoint.bridge?.owner === "remix" || candidate.snapshot.world?.version === "2.0.0") ?
           { world_proposal: stage.proposal } : {}),
+        ...(nativeInput !== undefined ? { input: nativeInput } : {}),
         ...(bridge ? { bridge } : {}),
         ...(isGenericNative(image.checkpoint) && plan.time === "native" ? { generic_native_advance: "preserve-v2" as const } : {}),
         ...(openingEdit ? { opening_presentation_semantics: "native-only-v1" as const } : {}),

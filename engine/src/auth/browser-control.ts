@@ -45,7 +45,7 @@ async function body(request: IncomingMessage): Promise<unknown> {
 
 /** Framework-neutral local control endpoints. No tool route is mounted here. */
 type FixtureControl = Pick<TurnService, "fixtureProfile" | "issueFixtureLaunch" | "readFixture" | "recordFixtureSource" |
-  "readFixtureSubset" | "selectFixtureSubset" | "recovery" | "privateStories" | "uploadPrivateStory" | "revokePrivateUpload" |
+  "readFixtureSubset" | "selectFixtureSubset" | "inspectFixture" | "recovery" | "privateStories" | "uploadPrivateStory" | "revokePrivateUpload" |
   "privateZ5Beta" | "uploadBeta" | "betaDetails" | "chooseBetaVersion" | "loadBeta" |
   "listPrivateSessions" | "managePrivateSession" | "deletePrivateSession" | "authorizePrivateDownload" | "exportPrivateSession" | "importPrivateSession">;
 const restoreForm = z.strictObject({ id: restoreId, digest });
@@ -92,6 +92,29 @@ export function browserControl(authority: Pick<Authority, "display" | "confirm" 
         const links = sessions.value.map(({ session_id, branch_id }) =>
           `<li><a href="/private-session?session_id=${encodeURIComponent(session_id)}&amp;branch_id=${encodeURIComponent(branch_id)}">${escaped(session_id)}</a></li>`).join("");
         page("Your private adventures", `<ul>${links}</ul><p><a href="/private-story">Import a story</a></p>`);
+        return;
+      }
+      if (fixture?.privateStories && request.method === "GET" && url.pathname === "/private-session/transcript") {
+        const scope = sessionRef.safeParse({ session_id: url.searchParams.get("session_id"), branch_id: url.searchParams.get("branch_id") });
+        if (!scope.success) return reply(404, { error: "UNAVAILABLE" });
+        const access = { ...scope.data, owner_id: session.owner };
+        const inspected = fixture.inspectFixture(access, { kind: "transcript", limit: 64 });
+        if (!inspected.ok || !inspected.value.transcript) return reply(404, { error: "UNAVAILABLE" });
+        const { entries, truncated, total_entries } = inspected.value.transcript;
+        const backHref = "/private-session?" + new URLSearchParams(scope.data).toString();
+        const items = entries.map((entry) => {
+          const label = entry.kind === "opening" ? "Opening" : `Revision ${entry.revision}`;
+          const cmd = entry.input !== null ? `<p><strong>Input:</strong> <code>${escaped(entry.input)}</code></p>` : "";
+          const text = entry.native_output.length > 0
+            ? `<pre>${escaped(entry.native_output.join("\n"))}</pre>`
+            : "<p><em>No native output on this turn (remix-only action).</em></p>";
+          const remixNote = entry.remix_events.length > 0
+            ? `<p><small>Remix events: ${escaped(entry.remix_events.join(", "))}</small></p>` : "";
+          return `<li><h3>${escaped(label)}</h3>${cmd}${text}${remixNote}</li>`;
+        }).join("");
+        page("Exact native transcript", `<p><a href="${escaped(backHref)}">Back to adventure</a></p>` +
+          `<p>Showing ${entries.length} of ${total_entries} committed entries on the active lineage${truncated ? " (truncated to latest page)" : ""}.</p>` +
+          (items ? `<ol>${items}</ol>` : "<p>No committed native output recorded yet.</p>"));
         return;
       }
       if (fixture?.privateStories && request.method === "GET" && url.pathname === "/private-session") {
@@ -192,6 +215,7 @@ export function browserControl(authority: Pick<Authority, "display" | "confirm" 
             (context?.restored_from ? `<p>Continued from saved revision ${context.restored_from.expected_revision}.</p>` : "") +
             openingSection + remixSection +
             (context?.native_latest ? `<details><summary>${remix?.scene_presentation || context?.opening_presentation ? "Original Z-machine output (unmodified native interpreter)" : "Latest story output"}</summary><pre>${escaped(context.native_latest.join("\n"))}</pre></details>` : "") +
+            (current ? `<p><a href="/private-session/transcript?session_id=${encodeURIComponent(current.session_id)}&amp;branch_id=${encodeURIComponent(current.branch_id)}">View exact native transcript</a></p>` : "") +
             inspectionSection +
             (restore ? `<h2>Saves for this version</h2><ul>${restore}</ul>` : "") +
             `<form method="post" action="/private-delete">${csrfField}${fields}

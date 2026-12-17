@@ -20,7 +20,7 @@ export function groundedReceipt(record: DurableReceipt, transition: { image: Tur
   const evidence_id = "receipt:" + canonicalDigest([receipt.session_id, receipt.branch_id, receipt.generation_id, receipt.request_id]);
   const outcome: Claim[] = receipt.in_fiction_result === "unresolved" ? [] :
     [{ evidence_id, claim: { kind: "outcome", result: receipt.in_fiction_result } }];
-  const distinct = new Map(notes.map((note) => [canonicalJson(note), note]));
+  const distinct = new Map<string, Claim>(notes.map((note) => [canonicalJson(note), note]));
   if (generatedScene && view) {
     const room = view.entities.get(generatedScene.room_id);
     if (room?.kind === "location") {
@@ -29,12 +29,33 @@ export function groundedReceipt(record: DurableReceipt, transition: { image: Tur
       distinct.set(canonicalJson(created), created);
     }
   }
+  const genericOp = record.generic_remix?.proposal.operations[0];
+  if (genericOp?.kind === "remix.navigate") {
+    const navClaim = {
+      evidence_id,
+      claim: { kind: "remix.navigate", transition: genericOp.transition,
+        ...(genericOp.target_id ? { target_id: genericOp.target_id } : {}) },
+    } satisfies Claim;
+    distinct.set(canonicalJson(navClaim), navClaim);
+  }
+  if (receipt.visibility === "player" && receipt.native_output.length > 0 &&
+      (receipt.in_fiction_result === "unresolved" || record.generic_remix !== undefined)) {
+    for (const text of receipt.native_output) {
+      const bounded = text.slice(0, 4096);
+      if (bounded.length > 0) {
+        const nativeClaim = { evidence_id, claim: { kind: "native.output", text: bounded } } satisfies Claim;
+        distinct.set(canonicalJson(nativeClaim), nativeClaim);
+      }
+    }
+  }
   const claims = [...outcome, ...distinct.values()].slice(0, maxGroundedClaims);
   return { claims, notes: notes.map(({ claim }) => canonicalJson(claim)) };
 }
 
 function summary(receipt: Receipt, claims: Claim[]): string {
-  const lines = [receipt.in_fiction_result === "success" ? "The action completed." : "The attempt failed."];
+  const lines = [receipt.in_fiction_result === "success" ? "The action completed."
+    : receipt.in_fiction_result === "failure" ? "The attempt failed."
+      : "The turn completed; inspect the native output for the in-fiction result."];
   for (const { claim } of claims) {
     switch (claim.kind) {
       case "speech": lines.push(claim.speaker + " said: “" + claim.text + "”"); break;
@@ -43,6 +64,8 @@ function summary(receipt: Receipt, claims: Claim[]): string {
       case "overlay.connect": lines.push("A passage connects " + claim.from + " to " + claim.to + "."); break;
       case "inventory.transfer": lines.push(claim.item + " changed hands."); break;
       case "offer.created": lines.push(claim.giver + " offered " + claim.item + "."); break;
+      case "remix.navigate": lines.push("Remix action (" + claim.transition + (claim.target_id ? ": " + claim.target_id : "") + ") was recorded."); break;
+      case "native.output":
       case "outcome": break;
     }
   }

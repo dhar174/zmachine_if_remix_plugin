@@ -17,7 +17,7 @@ import { Authority } from "../src/auth/authority.ts";
 import { OwnerId, canonicalDigest, canonicalJson } from "../src/contracts.ts";
 import { decodePortable, encodePortable, importedSession } from "../src/fixture/portable-session.ts";
 import { compilerView, fixtureContext, receiptView } from "../src/fixture/session-contracts.ts";
-import { ContextMemory, FactSelection, NarrationCheck, ReadExplanation } from "../src/fixture/read-contracts.ts";
+import { ContextMemory, FactSelection, NarrationCheck, NativeTranscript, ReadExplanation } from "../src/fixture/read-contracts.ts";
 import { createFixtureExecutor } from "../src/fixture/synthetic-world.ts";
 import { fixtureServer } from "../src/mcp/server.ts";
 import { createDemoTrace } from "../src/mcp/demo-trace.ts";
@@ -4841,6 +4841,139 @@ void test("nested overlay room with a long parent label truncates the synthesize
     const page = await fixture.get("/private-session?session_id=" + encodeURIComponent(modified.session_id) +
       "&branch_id=" + encodeURIComponent(modified.branch_id));
     assert.equal(page.status, 200);
+  } finally {
+    await fixture.close();
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+void test("#120 preserves lineage-aware exact native transcript, authenticated browser view, and generic narration grounding", async () => {
+  const story = readFileSync(new URL("../../tests/fixtures/zmachine/two-room/two-room.z5", import.meta.url));
+  const directory = mkdtempSync(join(tmpdir(), "zirp-issue-120-"));
+  const fixture = await harness(directory, true, undefined, "native-z5", Date.now, true, false, undefined, true);
+  const read = async (ref: { session_id: string; branch_id: string }) =>
+    context.parse(await fixture.call("get_turn_context", { version, ...ref })).context;
+  const transcriptResult = z.object({ transcript: NativeTranscript });
+  const narrationResult = z.object({ narration: NarrationCheck });
+  try {
+    const uploaded = take(await fixture.service.uploadBeta(owner, randomUUID(), "original", story));
+    const modified = uploaded.modified;
+    assert.equal((await fixture.post("/beta-version", { ...uploaded.original, version: "edit" })).status, 303);
+    const addRoomReq = {
+      version,
+      target: { ...(await read(modified)).head, request_id: "request:add-annex" },
+      action: { kind: "remix.entity", op: "add", entity_id: "remix:annex", entity_kind: "location", label: "Quiet Annex", description: "A stone alcove." },
+    };
+    const stage = prepared.parse(await fixture.call("prepare_turn", addRoomReq));
+    assert.equal((await fixture.post("/approve", { candidate: stage.candidate_id, digest: stage.diff_digest })).status, 200);
+    assert.equal(receipt.parse(await fixture.call("commit_turn", { ...addRoomReq, candidate_id: stage.candidate_id, diff_digest: stage.diff_digest })).receipt.status, "COMMITTED");
+    assert.equal((await fixture.post("/beta-version", { ...modified, version: "modified" })).status, 303);
+
+    const playTurn = async (request_id: string, action: Record<string, unknown>) =>
+      receipt.parse(await fixture.call("play_adventure_turn", { version, target: { ...(await read(modified)).head, request_id }, action })).receipt;
+
+    const look1 = await playTurn("request:t1-look", { kind: "play", input: { kind: "line", text: "look" } });
+    const enterAnnex = await playTurn("request:t2-enter", { kind: "remix.navigate", transition: "enter", target_id: "remix:annex" });
+    const returnCourtyard = await playTurn("request:t3-return", { kind: "remix.navigate", transition: "return" });
+    const northTurn = await playTurn("request:t4-north", { kind: "play", input: { kind: "line", text: "north" } });
+    const savedAtStudy = z.object({ status: z.literal("SAVED"), save_id: z.string() }).parse(
+      await fixture.call("save_session", { version, target: { ...(await read(modified)).head, request_id: "request:save-study-120" } }),
+    ).save_id;
+    const abandonedSouth = await playTurn("request:t5-south", { kind: "play", input: { kind: "line", text: "south" } });
+    assert.ok(abandonedSouth.native_output.join("\n").includes("Stone Courtyard"));
+
+    // 1. Ordered exact transcript separates opening, native turns, and overlay-only turns.
+    const rawFull = await fixture.call("inspect_session", {
+      version, ...modified, query: { kind: "transcript" },
+    });
+    const parsedFull = transcriptResult.safeParse(rawFull);
+    assert.ok(parsedFull.success, JSON.stringify(rawFull));
+    const full = parsedFull.data.transcript;
+    assert.equal(full.entries[0]?.kind, "opening");
+    assert.equal(full.entries[0]?.input, null);
+    assert.ok(full.entries[0]?.native_output.join("\n").includes("Stone Courtyard"));
+    const byReq = new Map<string | null, (typeof full.entries)[number]>(full.entries.map((entry) => [entry.request_id, entry]));
+    assert.deepEqual(byReq.get("request:t1-look")?.native_output, look1.native_output);
+    assert.equal(byReq.get("request:t1-look")?.input, "look");
+    assert.equal(byReq.get("request:t1-look")?.kind, "native");
+    assert.equal(byReq.get("request:t2-enter")?.kind, "remix_only");
+    assert.deepEqual(byReq.get("request:t2-enter")?.native_output, []);
+    assert.ok((byReq.get("request:t2-enter")?.remix_events.length ?? 0) > 0);
+    assert.deepEqual(byReq.get("request:t4-north")?.native_output, northTurn.native_output);
+    assert.equal(byReq.get("request:t5-south")?.input, "south");
+
+    // 2. Bounded pagination via limit and from_revision.
+    const page1 = transcriptResult.parse(await fixture.call("inspect_session", {
+      version, ...modified, query: { kind: "transcript", limit: 2 },
+    })).transcript;
+    assert.equal(page1.entries.length, 2);
+    assert.equal(page1.truncated, true);
+    assert.ok(page1.next_from_revision !== null);
+    const page2 = transcriptResult.parse(await fixture.call("inspect_session", {
+      version, ...modified, query: { kind: "transcript", from_revision: page1.next_from_revision, include_opening: false, limit: 2 },
+    })).transcript;
+    assert.equal(page2.entries[0]?.revision, page1.next_from_revision);
+
+    // 3. Save/restore excludes abandoned future turns from the active lineage transcript.
+    assert.equal((await fixture.post("/beta-load", { ...(await read(modified)).head, save_id: savedAtStudy, request_id: "request:restore-120" })).status, 303);
+    const restoredTranscript = transcriptResult.parse(await fixture.call("inspect_session", {
+      version, ...modified, query: { kind: "transcript" },
+    })).transcript;
+    assert.ok(restoredTranscript.entries.some((entry) => entry.request_id === "request:t4-north"));
+    assert.ok(!restoredTranscript.entries.some((entry) => entry.request_id === "request:t5-south"));
+
+    // 4. Authenticated /private-session/transcript renders verbatim native output for owner and denies other owners.
+    const queryStr = "session_id=" + encodeURIComponent(modified.session_id) + "&branch_id=" + encodeURIComponent(modified.branch_id);
+    const sessionPage = await (await fixture.get("/private-session?" + queryStr)).text();
+    assert.ok(sessionPage.includes("/private-session/transcript?"));
+    const transcriptRes = await fixture.get("/private-session/transcript?" + queryStr);
+    assert.equal(transcriptRes.status, 200);
+    const transcriptHtml = await transcriptRes.text();
+    assert.ok(transcriptHtml.includes("Exact native transcript"));
+    assert.ok(transcriptHtml.includes("Timber Study"));
+    assert.ok(transcriptHtml.includes("<code>north</code>"));
+    assert.ok(!transcriptHtml.includes("<code>south</code>"));
+    assert.equal((await fixture.get("/private-session/transcript?" + queryStr, "other")).status, 404);
+
+    // 5. Generic narration grounding verifies native.output & remix.navigate claims, flags inventions, and resolves missing receipts.
+    const nativeClaim = look1.grounded_claims?.find((item) => item.claim.kind === "native.output");
+    assert.ok(nativeClaim);
+    const groundedNative = narrationResult.parse(await fixture.call("inspect_session", {
+      version, ...modified,
+      query: { kind: "narration", generation_id: look1.generation_id, request_id: look1.request_id, claims: [nativeClaim] },
+    })).narration;
+    assert.equal(groundedNative.status, "GROUNDED");
+
+    const navClaim = enterAnnex.grounded_claims?.find((item) => item.claim.kind === "remix.navigate");
+    assert.ok(navClaim);
+    const groundedNav = narrationResult.parse(await fixture.call("inspect_session", {
+      version, ...modified,
+      query: { kind: "narration", generation_id: enterAnnex.generation_id, request_id: enterAnnex.request_id, claims: [navClaim] },
+    })).narration;
+    assert.equal(groundedNav.status, "GROUNDED");
+
+    const invented = narrationResult.parse(await fixture.call("inspect_session", {
+      version, ...modified,
+      query: {
+        kind: "narration",
+        generation_id: returnCourtyard.generation_id,
+        request_id: returnCourtyard.request_id,
+        claims: [{ evidence_id: navClaim.evidence_id, claim: { kind: "native.output", text: "A secret golden vault opens before you." } }],
+      },
+    })).narration;
+    assert.equal(invented.status, "FALLBACK");
+    assert.equal(invented.defects[0]?.code, "UNSUPPORTED_CLAIM");
+
+    const missing = narrationResult.parse(await fixture.call("inspect_session", {
+      version, ...modified,
+      query: {
+        kind: "narration",
+        generation_id: look1.generation_id,
+        request_id: "request:does-not-exist",
+        claims: [nativeClaim],
+      },
+    })).narration;
+    assert.equal(missing.status, "UNRESOLVED");
   } finally {
     await fixture.close();
     rmSync(directory, { recursive: true, force: true });

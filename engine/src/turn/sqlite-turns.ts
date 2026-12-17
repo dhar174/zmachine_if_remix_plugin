@@ -6,6 +6,8 @@ import type { CanonicalValue } from "../contracts.ts";
 import type { AuthorityRecords, AuthorityTables } from "../auth/authority.ts";
 import { DurableReceipt, Stage, TurnImage } from "./contracts.ts";
 import type { Access } from "./contracts.ts";
+import { NativeTranscript } from "../fixture/read-contracts.ts";
+import type { TranscriptEntry } from "../fixture/read-contracts.ts";
 import { recoveryResult, restoreIntent, savedSession } from "../fixture/recovery-contracts.ts";
 import type { RestoreIntent, RestoreResult, SavedSession } from "../fixture/recovery-contracts.ts";
 import { publicHead, sessionRef } from "../fixture/session-contracts.ts";
@@ -257,6 +259,78 @@ export class SQLiteTurns {
     ) b LEFT JOIN selected s ON true ORDER BY s.depth`).all(checkpoint, lastDepth, Number(playerOnly), limit, lastDepth);
     const records = rows.flatMap(({ receipt }) => receipt === null ? [] : [DurableReceipt.parse(parseJson(z.string().parse(receipt)))]);
     return { records, scanLimited: rows[0]?.scan_limited === 1 };
+  }
+
+  lineageTranscript(checkpoint: string, options: { fromRevision?: number; limit?: number; includeOpening?: boolean; playerOnly?: boolean } = {}) {
+    const fromRevision = options.fromRevision ?? 0;
+    const limit = Math.min(Math.max(options.limit ?? 32, 1), 64);
+    const includeOpening = options.includeOpening !== false;
+    const playerOnly = options.playerOnly === true;
+    const maxBytes = 32 * 1024;
+    const rows = this.db.prepare(lineage + `
+      SELECT l.revision,c.body,r.receipt
+      FROM ancestry a JOIN checkpoint_links l ON l.id=a.id JOIN checkpoints c ON c.id=a.id
+      LEFT JOIN requests r ON r.checkpoint=a.id
+      ORDER BY l.revision ASC
+    `).all(checkpoint);
+    const openingSchema = z.object({ opening: z.object({ output: z.array(z.string()) }) });
+    const all: z.infer<typeof TranscriptEntry>[] = [];
+    if (includeOpening && fromRevision === 0 && rows.length > 0) {
+      const firstBody = rows[0]?.body;
+      const parsedImg = typeof firstBody === "string" ? TurnImage.safeParse(parseJson(firstBody)) : undefined;
+      const parsedOpening = parsedImg?.success ? openingSchema.safeParse(parsedImg.data.native) : undefined;
+      if (parsedImg?.success && parsedOpening?.success && parsedOpening.data.opening.output.length > 0) {
+        all.push({
+          revision: 0,
+          generation_id: parsedImg.data.checkpoint.generation_id,
+          request_id: null,
+          kind: "opening",
+          input: null,
+          native_output: parsedOpening.data.opening.output,
+          remix_events: [],
+          warnings: [],
+        });
+      }
+    }
+    for (const row of rows) {
+      if (row.receipt === null) continue;
+      const record = DurableReceipt.parse(parseJson(z.string().parse(row.receipt)));
+      if (record.receipt.revision < fromRevision) continue;
+      if (playerOnly && record.receipt.visibility !== "player") continue;
+      const input = record.input ?? null;
+      const isRemixTurn = record.generic_remix !== undefined || record.bridge !== undefined ||
+        (record.receipt.native_output.length === 0 && input === null);
+      const remixEvents = isRemixTurn
+        ? (record.receipt.event_ids.length > 0 ? record.receipt.event_ids.slice(0, 32)
+          : record.generic_remix ? [record.generic_remix.proposal.operations[0]?.kind ?? "remix"] : [])
+        : [];
+      all.push({
+        revision: record.receipt.revision,
+        generation_id: record.receipt.generation_id,
+        request_id: record.receipt.request_id,
+        kind: record.receipt.native_output.length > 0 || input !== null ? "native" : "remix_only",
+        input,
+        native_output: record.receipt.native_output,
+        remix_events: remixEvents,
+        in_fiction_result: record.receipt.in_fiction_result,
+        warnings: record.receipt.warnings.slice(0, 32),
+      });
+    }
+    const entries: z.infer<typeof TranscriptEntry>[] = [];
+    let usedBytes = 0;
+    let truncated = false;
+    let nextFromRevision: number | null = null;
+    for (const entry of all) {
+      const size = Buffer.byteLength(canonicalJson(entry), "utf8");
+      if (entries.length >= limit || (entries.length > 0 && usedBytes + size > maxBytes)) {
+        truncated = true;
+        nextFromRevision = entry.revision;
+        break;
+      }
+      entries.push(entry);
+      usedBytes += size;
+    }
+    return NativeTranscript.parse({ entries, truncated, next_from_revision: nextFromRevision, total_entries: all.length });
   }
 
   isAncestor(checkpoint: string, historical: string): boolean {
@@ -681,7 +755,7 @@ export class SQLiteTurns {
 
 /** Synchronous atomic storage boundary for one active coordinator per database. */
 export type TurnStore = Pick<SQLiteTurns, "transaction" | "close" | "authority" | "head" | "initialRoot" | "initialize" |
-  "receiptTransition" | "draft" | "initializeDraft" | "fixtureRecord" | "saveFixtureRecord" | "fixtureReceipts" | "hasCheckpoint" | "request" | "bind" | "claim" |
+  "receiptTransition" | "draft" | "initializeDraft" | "fixtureRecord" | "saveFixtureRecord" | "fixtureReceipts" | "lineageTranscript" | "hasCheckpoint" | "request" | "bind" | "claim" |
   "cancel" | "insertCheckpoint" | "publish" | "collect" | "isAncestor" | "restoreOrigin" | "checkpointHistoryValid" |
   "savedSession" | "savedImage" | "insertSave" | "recoveryRequest" | "restoreKey" | "bindRecovery" | "approveRestore" |
   "claimRestore" | "completeRecovery" | "publishRestore" | "stageStory" | "pendingStory" | "removeUpload" | "retainStory" | "storyFor" |
