@@ -458,6 +458,7 @@ void test("generic remix bounds derived exit labels, fences suspended transition
     rooms: { [room1]: { name: "Hall", updated_at_revision: 1 } },
     checkpoint_presentation: { name: "Transient Note", updated_at_revision: 2 },
     last_verified_room: room1,
+    provisional_room: room1,
     dynamic_rooms: [],
     entities: [],
     facts: [],
@@ -466,6 +467,7 @@ void test("generic remix bounds derived exit labels, fences suspended transition
   assert.ok(afterReturnToVerified);
   assert.equal(afterReturnToVerified.checkpoint_suspended, true);
   assert.equal(afterReturnToVerified.last_verified_room, room2);
+  assert.equal(afterReturnToVerified.provisional_room, undefined);
   assert.equal(genericRemixNativeAdvanceConsistent(priorVerifiedWithCheckpoint, afterReturnToVerified), true);
   assert.equal(resolveCurrentAnchor(afterReturnToVerified, verifiedRoom2).anchor_id, room2);
 });
