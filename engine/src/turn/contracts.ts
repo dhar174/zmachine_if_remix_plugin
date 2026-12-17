@@ -8,6 +8,8 @@ import { ResolverProposal as ProposalSchema, ResolverSnapshot as SnapshotSchema 
 import { CompilationInput, CompilationProposal } from "../policy/directive-contracts.ts";
 import type { Result } from "../ports.ts";
 import { BridgeReceipt } from "./bridge-contracts.ts";
+import { OpeningPresentationState } from "./presentation-contracts.ts";
+import { GenericRemixPlanningSnapshot, GenericRemixState } from "./generic-remix-contracts.ts";
 import type { BridgeState } from "./bridge-contracts.ts";
 
 export const TurnImage = z.strictObject({
@@ -15,6 +17,8 @@ export const TurnImage = z.strictObject({
   snapshot: SnapshotSchema,
   native: z.json(),
   amendment: CompilationProposal.nullable(),
+  opening_presentation: OpeningPresentationState.optional(),
+  generic_remix: GenericRemixState.optional(),
 });
 export type TurnImage = z.infer<typeof TurnImage>;
 
@@ -35,6 +39,15 @@ export const DurableReceipt = z.strictObject({
   capability_ids: z.array(z.string()),
   world_proposal: ProposalSchema.optional(),
   bridge: BridgeReceipt.optional(),
+  generic_native_advance: z.enum(["preserve-v1", "preserve-v2"]).optional(),
+  opening_presentation_semantics: z.literal("native-only-v1").optional(),
+  generic_remix: z.strictObject({
+    proposal: ProposalSchema,
+    semantics: z.enum(["archive-v1", "archive-v2"]).optional(),
+    anchor: GenericRemixPlanningSnapshot.pick({
+      location_scope: true, anchor_id: true, persists_on_revisit: true, native_room_name: true,
+    }),
+  }).optional(),
   recovery: z.strictObject({ retry: z.literal("same_request"), checkpoint: CombinedCheckpoint.shape.checkpoint_id }),
 });
 export type DurableReceipt = z.infer<typeof DurableReceipt>;
@@ -51,6 +64,8 @@ export type Execution = {
   entities: ResolverSnapshot["entities"];
   world?: World;
   bridge?: BridgeState;
+  opening_presentation?: OpeningPresentationState;
+  generic_remix?: GenericRemixState;
   effects: readonly EffectRef[];
   time_cost: number;
   outcome: "success" | "failure" | "unresolved";

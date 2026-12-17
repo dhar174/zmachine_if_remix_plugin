@@ -16,6 +16,9 @@ import type { BridgeAction } from "../turn/bridge-contracts.ts";
 import { bridgeActionAllowed, extensionPlayer, extensionRoomId } from "../turn/extension-bridge.ts";
 import { entityId, nativeStory, objects } from "../native/checkpoint.ts";
 import { projectWorld } from "../world/projection.ts";
+import { mergeOpeningPresentation, openingPresentationCapability, openingPresentationEffects } from "../turn/presentation-contracts.ts";
+import { isGenericRemixAction, isGenericRemixEditorAction } from "../turn/generic-remix-contracts.ts";
+import { applyGenericRemixTransition, genericRemixCapabilityFor, genericRemixEffects } from "../turn/generic-remix.ts";
 
 const ordered = (ids: Iterable<string>) => [...new Set(ids)].sort();
 const same = (left: Parameters<typeof canonicalJson>[0], right: Parameters<typeof canonicalJson>[0]) =>
@@ -339,6 +342,66 @@ function evaluate(rawSnapshot: unknown, rawProposal: unknown, preview: boolean, 
       return { ok: true, plan: { version: "1.0.0", head, request_id: proposal.request_id, proposal_digest: digest,
         route: "bridged", time: "none", amendment: null, trace: trace(),
         operations: [{ operation: bridgeAction, effects: [...effects.values()], capability_ids: [pedestalCapability] }] } };
+    }
+    const openingAction = amendment.operations.find((operation) => operation.kind === "presentation.opening");
+    if (openingAction?.kind === "presentation.opening") {
+      if (amendment.operations.length !== 1 || snapshot.trigger !== "player_attempt" || snapshot.mode !== "EDITOR" || proposal.amendment) {
+        throw new ResolutionProblem("NEEDS_CLARIFICATION", "opening_subturn", "Stage the opening presentation as a standalone Editor action.");
+      }
+      const opening = snapshot.opening_presentation;
+      if (!opening?.eligible) {
+        throw new ResolutionProblem("CAPABILITY_MISSING", "opening_presentation", "The opening presentation can be edited only at an eligible generic opening.");
+      }
+      if (!mergeOpeningPresentation(opening.current, openingAction)) {
+        throw invalid("opening_presentation_noop", "The opening presentation edit changes nothing.");
+      }
+      const effects = openingPresentationEffects(openingAction);
+      if (!same(proposal.declared_effects.map(effectKey).sort(), effects.map(effectKey).sort())) {
+        throw invalid("declared_footprint", "The declared effects do not match the opening presentation footprint.");
+      }
+      capabilityIds.add(openingPresentationCapability);
+      return { ok: true, plan: { version: "1.0.0", head, request_id: proposal.request_id, proposal_digest: digest,
+        route: "remix", time: "none", amendment: null, trace: trace(),
+        operations: [{ operation: openingAction, effects, capability_ids: [openingPresentationCapability] }] } };
+    }
+    const genericRemixAction = amendment.operations.find((operation) => isGenericRemixAction(operation));
+    if (genericRemixAction && isGenericRemixAction(genericRemixAction)) {
+      const expectedMode = isGenericRemixEditorAction(genericRemixAction) ? "EDITOR" : "PLAY";
+      if (amendment.operations.length !== 1 || snapshot.trigger !== "player_attempt" ||
+          snapshot.mode !== expectedMode || proposal.amendment) {
+        throw new ResolutionProblem("NEEDS_CLARIFICATION", "generic_remix_subturn",
+          `Stage ${genericRemixAction.kind} as a standalone ${expectedMode} action.`);
+      }
+      const remix = snapshot.generic_remix;
+      if (!remix?.eligible) {
+        throw new ResolutionProblem("CAPABILITY_MISSING", "generic_remix",
+          "Generic remix actions require an eligible Modified Z5 session.");
+      }
+      const simulatedBefore = {
+        checkpoint: {
+          story_sha256: snapshot.story_sha256,
+          revision: head.expected_revision,
+          checkpoint_format: "format:ifvms-generic-v1",
+          native_state: { pending_input: { kind: "line" as const }, payload_sha256: "0".repeat(64) },
+          clocks: { policy: snapshot.clock.native_running ? "native_running" as const : "native_paused" as const },
+        },
+        ...(remix.state ? { generic_remix: remix.state } : {}),
+      };
+      const simulated = applyGenericRemixTransition(simulatedBefore, genericRemixAction, remix, digest);
+      if (!simulated.ok) {
+        throw simulated.error.status === "CAPABILITY_MISSING"
+          ? new ResolutionProblem("CAPABILITY_MISSING", "generic_remix", simulated.error.message)
+          : invalid("generic_remix", simulated.error.message);
+      }
+      const effects = genericRemixEffects(genericRemixAction, remix.anchor_id);
+      if (!same(proposal.declared_effects.map(effectKey).sort(), effects.map(effectKey).sort())) {
+        throw invalid("declared_footprint", "The declared effects do not match the generic remix footprint.");
+      }
+      const cap = genericRemixCapabilityFor(genericRemixAction);
+      capabilityIds.add(cap);
+      return { ok: true, plan: { version: "1.0.0", head, request_id: proposal.request_id, proposal_digest: digest,
+        route: "remix", time: simulated.value.time, amendment: null, trace: trace(),
+        operations: [{ operation: genericRemixAction, effects, capability_ids: [cap] }] } };
     }
     if (amendment.operations.some((op) => op.kind === "native.line" || op.kind === "native.character") &&
         (amendment.operations.length !== 1 || snapshot.mode !== "PLAY" || snapshot.trigger !== "player_attempt")) {

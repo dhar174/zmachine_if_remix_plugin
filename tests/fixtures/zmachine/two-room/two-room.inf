@@ -1,0 +1,36 @@
+! ==============================================================================
+! GENERIC Z5 TWO-ROOM TEST FIXTURE
+! ------------------------------------------------------------------------------
+! Original, purpose-built, redistributable Z-machine v5 story for verifying
+! generic Edit mode on the opening scene. No custom verbs, no timers or daemons,
+! and no story-specific adapter hooks.
+!
+! Rights: original work authored for the zmachine_if_remix_plugin project.
+! Permission is explicitly granted to copy, redistribute, modify, and reuse
+! this source and the compiled story file without restriction.
+! ==============================================================================
+
+Constant Story    "Two-Room Generic Fixture";
+Constant Headline "^An original two-room V5 story for generic Edit verification.^";
+Release 1;
+Serial "261215";
+
+Include "Parser";
+Include "VerbLib";
+
+[ Initialise;
+    location = Courtyard;
+    "A crisp breeze drifts across the flagstones as the story begins.";
+];
+
+Object Courtyard "Stone Courtyard"
+    with description "Moss-edged flagstones surround a dry fountain. An arched doorway leads north into a quiet study.",
+    n_to Study,
+    has light;
+
+Object Study "Timber Study"
+    with description "Tall oak bookshelves line a warm wooden room. The arched doorway back to the courtyard lies south.",
+    s_to Courtyard,
+    has light;
+
+Include "Grammar";

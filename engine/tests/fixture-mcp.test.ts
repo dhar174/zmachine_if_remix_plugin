@@ -32,6 +32,7 @@ import { previewPolicy } from "../src/policy/policy-resolver.ts";
 import { TurnImage, failure } from "../src/turn/contracts.ts";
 import type { Access, FaultPoint, TurnExecutor } from "../src/turn/contracts.ts";
 import { TurnService } from "../src/turn/service.ts";
+import { defaultNativeInspectionProvider, type NativeInspectionProvider } from "../src/turn/z5-inspector.ts";
 import { branchKey } from "../src/turn/sqlite-turns.ts";
 import { atPedestal, bridgeContext } from "../src/turn/extension-bridge.ts";
 import { persistedTransitionValid } from "../src/world/history.ts";
@@ -67,10 +68,11 @@ const protection = (id: string, field: string) => ({
 
 async function harness(directory: string, browserEnabled = true, fault?: (point: FaultPoint) => void,
   profile: "synthetic" | "synthetic-rules" | "native-z5" = "synthetic", clock = Date.now, transfers = false,
-  heidiTrial = true, trace?: ReturnType<typeof createDemoTrace>, privateZ5Beta = false, inline = false) {
+  heidiTrial = true, trace?: ReturnType<typeof createDemoTrace>, privateZ5Beta = false, inline = false,
+  inspector?: NativeInspectionProvider) {
   const executor = profile === "native-z5" ? createNativeFixtureExecutor() : createFixtureExecutor();
   const service = new TurnService(join(directory, "fixture.sqlite"), executor, clock, fault, profile,
-    transfers ? { key: Buffer.alloc(32, 42), heidiTrial, privateZ5Beta } : undefined);
+    transfers ? { key: Buffer.alloc(32, 42), heidiTrial, privateZ5Beta } : undefined, undefined, inspector);
   const auth = {
     authenticate: (req: IncomingMessage) => {
       const token = req.headers.authorization;
@@ -3982,4 +3984,814 @@ void test("generic Z5 emits fresh status text and bounds shim history across con
   const confirmRestart = runGeneric(bytes, { kind: "execute", checkpoint, input: { kind: "line", text: "restart" } }).checkpoint;
   assert.throws(() => runGeneric(bytes, { kind: "execute", checkpoint: confirmRestart, input: { kind: "line", text: "yes" } }),
     { code: "E_RESTART" });
+});
+
+void test("generic Z5 Edit customizes opening scene, isolates Original, clears on native play, and restores with saves", async () => {
+  const twoRoom = readFileSync(new URL("../../tests/fixtures/zmachine/two-room/two-room.z5", import.meta.url));
+  const directory = mkdtempSync(join(tmpdir(), "zirp-generic-edit-"));
+  const openService = (inline = false) => harness(directory, true, undefined, "native-z5", Date.now, true, false, undefined, true, inline);
+  let fixture = await openService(true);
+  const read = async (ref: { session_id: string; branch_id: string }) =>
+    context.parse(await fixture.call("get_turn_context", { version, ...ref })).context;
+  const openCandidate = async (ref: { session_id: string; branch_id: string }, name?: string, description?: string, request_id = "request:" + randomUUID()) => {
+    const head = (await read(ref)).head;
+    const action = { kind: "presentation.opening" as const, ...(name !== undefined ? { name } : {}), ...(description !== undefined ? { description } : {}) };
+    const req = { version, target: { ...head, request_id }, action };
+    const stage = prepared.parse(await fixture.call("prepare_turn", req));
+    return { req, stage, head };
+  };
+  try {
+    // 1. In-chat picker Edit choice + concurrent/duplicate draft protection + lost response recovery.
+    const launch = await fixture.call("open_z5_picker", { version });
+    const token = z.object({ _meta: z.object({ upload_capability: z.string() }) }).parse(await fixture.rpc("tools/call", { name: "open_z5_picker", arguments: { version } }))._meta.upload_capability;
+    void launch;
+    const uploadId = randomUUID();
+    const sha = createHash("sha256").update(twoRoom).digest("hex");
+    for (let offset = 0; offset < twoRoom.length; offset += chunkBytes) {
+      assert.equal(uploadProgress.parse(await fixture.call("append_z5_chunk", {
+        version, upload_id: uploadId, choice: "edit", sha256: sha, capability: token,
+        size: twoRoom.length, offset, data: twoRoom.subarray(offset, offset + chunkBytes).toString("base64"),
+      })).status, "UPLOAD_PROGRESS");
+    }
+    const opened = uploadComplete.parse(await fixture.call("finish_z5_upload", {
+      version, upload_id: uploadId, choice: "edit", sha256: sha, capability: token,
+    }));
+    assert.equal(opened.choice, "edit");
+    const details0 = take(fixture.service.betaDetails({ owner_id: owner, ...opened.adventure }));
+    assert.equal(details0.edit_support, "generic_anywhere");
+    assert.equal(details0.modified_playable, false);
+    const modifiedRef = details0.modified;
+    const originalRef = details0.original;
+
+    // Concurrent chooseBetaVersion("edit") and retried uploadBeta("edit") keep the single draft intact.
+    const [r1, r2] = await Promise.all([
+      fixture.service.chooseBetaVersion({ owner_id: owner, ...originalRef }, "edit"),
+      fixture.service.chooseBetaVersion({ owner_id: owner, ...originalRef }, "edit"),
+    ]);
+    assert.deepEqual(take(r1).modified, modifiedRef);
+    assert.deepEqual(take(r2).modified, modifiedRef);
+
+    // Unpublished draft hides Play Modified on /private-session and rejects presentation.opening on Original/wrong mode.
+    const draftHtml = await (await fixture.get("/private-session?session_id=" + encodeURIComponent(modifiedRef.session_id) + "&branch_id=" + encodeURIComponent(modifiedRef.branch_id))).text();
+    assert.ok(!draftHtml.includes('value="modified"'));
+    const draftCtx = await read(modifiedRef);
+    assert.equal(draftCtx.state, "draft");
+    assert.equal(draftCtx.mode, "EDITOR");
+    assert.deepEqual(draftCtx.operations, ["presentation.opening", "presentation.scene", "remix.entity", "remix.fact"]);
+    const origCtx0 = await read(originalRef);
+    assert.equal(outcome.parse(await fixture.call("prepare_turn", {
+      version, target: { ...origCtx0.head, request_id: "request:wrong-branch" },
+      action: { kind: "presentation.opening", name: "Nope" },
+    })).status, "CAPABILITY_MISSING");
+
+    // Stage rename + description with HTML-special characters; unapproved commit keeps draft unpublished.
+    const xssName = 'Moonlit <script>alert("x")</script> & Courtyard';
+    const xssDesc = "Cold silver light falls on 'moss' & \"stone\".";
+    const { req: req1, stage: stage1 } = await openCandidate(modifiedRef, xssName, xssDesc);
+    const commit1 = { ...req1, candidate_id: stage1.candidate_id, diff_digest: stage1.diff_digest };
+    assert.equal(outcome.parse(await fixture.call("commit_turn", commit1)).status, "NEEDS_APPROVAL");
+    assert.equal((await read(modifiedRef)).state, "draft");
+
+    // Cross-owner /candidate and /approve rejected; owner sees prior & proposed escaped and approves.
+    assert.equal((await fixture.get("/candidate?id=" + encodeURIComponent(stage1.candidate_id), "other")).status, 404);
+    const candRes = await fixture.get("/candidate?id=" + encodeURIComponent(stage1.candidate_id));
+    assert.equal(candRes.status, 200);
+    const candHtml = await candRes.text();
+    assert.ok(candHtml.includes("None (original story opening only).") && candHtml.includes("&lt;script&gt;alert(&quot;x&quot;)&lt;/script&gt; &amp; Courtyard"));
+    assert.ok(!candHtml.includes("<script>alert"));
+    assert.equal((await fixture.post("/approve", { candidate: stage1.candidate_id, digest: "0".repeat(64) })).status, 409);
+    assert.equal((await fixture.post("/approve", { candidate: stage1.candidate_id, digest: stage1.diff_digest })).status, 200);
+
+    // Changed text with same request_id conflicts; exact commit succeeds; exact replay returns identical receipt.
+    assert.equal(z.object({ subtype: z.string() }).parse(await fixture.call("prepare_turn", {
+      ...req1, action: { kind: "presentation.opening", name: "Tampered" },
+    })).subtype, "IDEMPOTENCY_CONFLICT");
+    const committed1 = receipt.parse(await fixture.call("commit_turn", commit1)).receipt;
+    assert.equal(committed1.time_cost, 0);
+    assert.deepEqual(receipt.parse(await fixture.call("commit_turn", commit1)).receipt, committed1);
+
+    // Partial update (description omitted preserves name) and no-op rejection.
+    const { req: req2, stage: stage2 } = await openCandidate(modifiedRef, "Sunlit Courtyard", undefined);
+    assert.equal((await fixture.post("/approve", { candidate: stage2.candidate_id, digest: stage2.diff_digest })).status, 200);
+    const committed2 = receipt.parse(await fixture.call("commit_turn", { ...req2, candidate_id: stage2.candidate_id, diff_digest: stage2.diff_digest })).receipt;
+    assert.equal(committed2.opening_presentation?.name, "Sunlit Courtyard");
+    assert.equal(committed2.opening_presentation?.description, xssDesc);
+    assert.equal(outcome.parse(await fixture.call("prepare_turn", {
+      version, target: { ...(await read(modifiedRef)).head, request_id: "request:noop" },
+      action: { kind: "presentation.opening", name: "Sunlit Courtyard" },
+    })).status, "VALIDATION_FAILED");
+
+    // Switch to Play Modified: opening_presentation visible in context & /private-session; wrong mode rejects presentation.opening; Original unchanged.
+    assert.equal((await fixture.post("/beta-version", { ...modifiedRef, version: "modified" })).status, 303);
+    const playMod = await read(modifiedRef);
+    assert.equal(playMod.mode, "PLAY");
+    assert.deepEqual(playMod.opening_presentation, { owner: "remix", active: true, name: "Sunlit Courtyard", description: xssDesc });
+    assert.equal(playMod.clocks, null);
+    assert.ok(!playMod.operations.includes("presentation.opening"));
+    assert.equal(outcome.parse(await fixture.call("prepare_turn", {
+      version, target: { ...playMod.head, request_id: "request:play-mode-edit" },
+      action: { kind: "presentation.opening", name: "Blocked in Play" },
+    })).status, "NEEDS_APPROVAL");
+    const modPageHtml = await (await fixture.get("/private-session?session_id=" + encodeURIComponent(modifiedRef.session_id) + "&branch_id=" + encodeURIComponent(modifiedRef.branch_id))).text();
+    assert.ok(modPageHtml.includes("Sunlit Courtyard") && modPageHtml.includes("&#39;moss&#39; &amp; &quot;stone&quot;."));
+    assert.deepEqual(await read(originalRef), origCtx0);
+
+    // Native payload & RNG match Original rev 0 verbatim.
+    const dbCheck = new DatabaseSync(join(directory, "fixture.sqlite"), { readOnly: true });
+    const readHeadImg = (ref: typeof originalRef) =>
+      TurnImage.parse(JSON.parse(String(dbCheck.prepare("SELECT c.body FROM heads h JOIN checkpoints c ON h.checkpoint=c.id WHERE h.branch=?").get(branchKey({ owner_id: owner, ...ref }))?.body)));
+    const origImg = readHeadImg(originalRef);
+    const modImg0 = readHeadImg(modifiedRef);
+    assert.deepEqual(modImg0.native, origImg.native);
+    assert.deepEqual(modImg0.checkpoint.clocks, origImg.checkpoint.clocks);
+    dbCheck.close();
+
+    // Save at edited opening, then commit a native Play turn (even "look" clears active marker!).
+    const saveAtOpening = await saveCombined(fixture, playMod.head, "request:save-opening");
+    const lookTurn = receipt.parse(await fixture.call("play_adventure_turn", {
+      version, target: { ...playMod.head, request_id: "request:mod-look" },
+      action: { kind: "play", input: { kind: "line", text: "look" } },
+    })).receipt;
+    assert.equal(lookTurn.status, "COMMITTED");
+    const afterLook = await read(modifiedRef);
+    assert.equal(afterLook.opening_presentation, undefined);
+    // Reopening Edit after advancing past opening does not advertise presentation.opening and rejects it.
+    assert.equal((await fixture.post("/beta-version", { ...modifiedRef, version: "edit" })).status, 303);
+    const editAfterLook = await read(modifiedRef);
+    assert.ok(!editAfterLook.operations.includes("presentation.opening"));
+    assert.equal(outcome.parse(await fixture.call("prepare_turn", {
+      version, target: { ...editAfterLook.head, request_id: "request:after-look" },
+      action: { kind: "presentation.opening", name: "Too late" },
+    })).status, "CAPABILITY_MISSING");
+    assert.equal((await fixture.post("/beta-version", { ...modifiedRef, version: "modified" })).status, 303);
+    const saveLater = await saveCombined(fixture, (await read(modifiedRef)).head, "request:save-later");
+
+    // Stale head rejected; cross-owner rejected.
+    assert.equal(outcome.parse(await fixture.call("prepare_turn", {
+      version, target: { ...playMod.head, request_id: "request:stale-mod" },
+      action: { kind: "play", input: { kind: "line", text: "north" } },
+    })).status, "STALE_REVISION");
+    assert.equal(outcome.parse(await fixture.call("get_turn_context", { version, ...modifiedRef }, "other")).status, "VALIDATION_FAILED");
+
+    // Restart coordinator: exact commit replay recovers receipt (redacted in Play, full in Editor), and restoring opening save restores opening_presentation + opening VM.
+    await fixture.close();
+    fixture = await openService(true);
+    const replayedPlay = receipt.parse(await fixture.call("commit_turn", commit1)).receipt;
+    assert.equal(replayedPlay.revision, committed1.revision);
+    assert.equal(replayedPlay.opening_presentation, undefined);
+    assert.equal((await fixture.post("/beta-version", { ...modifiedRef, version: "edit" })).status, 303);
+    assert.deepEqual(receipt.parse(await fixture.call("commit_turn", commit1)).receipt, committed1);
+    assert.equal((await fixture.post("/beta-version", { ...modifiedRef, version: "modified" })).status, 303);
+    const resumed = await read(modifiedRef);
+    assert.equal((await fixture.post("/beta-load", { ...resumed.head, save_id: saveAtOpening, request_id: "request:load-opening" })).status, 303);
+    const restoredOpening = await read(modifiedRef);
+    assert.deepEqual(restoredOpening.opening_presentation, { owner: "remix", active: true, name: "Sunlit Courtyard", description: xssDesc });
+    // Restoring later save hides opening presentation again.
+    assert.equal((await fixture.post("/beta-load", { ...restoredOpening.head, save_id: saveLater, request_id: "request:load-later" })).status, 303);
+    assert.equal((await read(modifiedRef)).opening_presentation, undefined);
+
+    // Opening Edit from a progressed Original explicitly uses origin="opening" to start at rev 0, while origin="current" starts here!
+    const adv2 = take(await fixture.service.uploadBeta(owner, randomUUID(), "original", twoRoom));
+    const orig2 = await read(adv2.original);
+    await fixture.call("play_adventure_turn", { version, target: { ...orig2.head, request_id: "request:orig2-north" }, action: { kind: "play", input: { kind: "line", text: "north" } } });
+    const orig2Advanced = await read(adv2.original);
+    assert.equal(orig2Advanced.head.expected_revision, 1);
+    assert.equal((await fixture.post("/beta-version", { ...adv2.original, version: "edit", origin: "opening" })).status, 303);
+    const mod2Draft = await read(adv2.modified);
+    assert.equal(mod2Draft.head.expected_revision, 0);
+    assert.match(mod2Draft.native_latest?.join("\n") ?? "", /Stone Courtyard/u);
+    assert.deepEqual(await read(adv2.original), orig2Advanced);
+    // Retrying uploadBeta("edit") after adv2 already has Modified draft returns existing without error or replacement.
+    const retriedDetails = take(await fixture.service.chooseBetaVersion({ owner_id: owner, ...adv2.original }, "edit"));
+    assert.equal(retriedDetails.modified.branch_id, adv2.modified.branch_id);
+
+    // Pre-feature save (no opening_presentation, legacy remix_state_ref) restores cleanly and can still open Edit.
+    const adv3 = take(await fixture.service.uploadBeta(owner, randomUUID(), "original", twoRoom));
+    const orig3 = await read(adv3.original);
+    const preFeatureSave = await saveCombined(fixture, orig3.head, "request:pre-feature-save");
+    await fixture.call("play_adventure_turn", { version, target: { ...orig3.head, request_id: "request:orig3-north" }, action: { kind: "play", input: { kind: "line", text: "north" } } });
+    assert.equal((await fixture.post("/beta-load", { ...(await read(adv3.original)).head, save_id: preFeatureSave, request_id: "request:load-pre-feature" })).status, 303);
+    assert.equal((await read(adv3.original)).opening_presentation, undefined);
+    assert.equal((await fixture.post("/beta-version", { ...adv3.original, version: "edit" })).status, 303);
+    assert.deepEqual((await read(adv3.modified)).operations, ["presentation.opening", "presentation.scene", "remix.entity", "remix.fact"]);
+  } finally {
+    await fixture.close();
+  }
+  // Missing / invalid Original rev-0 opening reports unavailable without marking edit_open or creating a draft.
+  const dbBreak = new DatabaseSync(join(directory, "fixture.sqlite"));
+  try {
+    const adv4Row = dbBreak.prepare("SELECT session, original, modified FROM beta_adventures ORDER BY rowid DESC LIMIT 1").get() as { session: string; original: string; modified: string };
+    // Create a fresh uploaded session whose rev-0 root link is removed to simulate missing/corrupt rev-0 root.
+    fixture = await openService(false);
+    const adv5 = take(await fixture.service.uploadBeta(owner, randomUUID(), "original", twoRoom));
+    await fixture.close();
+    dbBreak.prepare("DELETE FROM checkpoint_links WHERE branch=? AND revision=0").run(branchKey({ owner_id: owner, ...adv5.original }));
+    void adv4Row;
+    fixture = await openService(false);
+    const detailsBroken = take(fixture.service.betaDetails({ owner_id: owner, ...adv5.original }));
+    assert.equal(detailsBroken.edit_support, "unsupported");
+    const editBroken = await fixture.service.chooseBetaVersion({ owner_id: owner, ...adv5.original }, "edit");
+    assert.ok(!editBroken.ok);
+    assert.equal(editBroken.error.status, "CAPABILITY_MISSING");
+    assert.equal(take(fixture.service.betaDetails({ owner_id: owner, ...adv5.original })).edit_open, false);
+  } finally {
+    dbBreak.close();
+    await fixture.close();
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+void test("generic Z5 Edit Anywhere customizes mid-game rooms across revisits, anchors entities and overlay rooms, and restores cleanly", async () => {
+  const twoRoom = readFileSync(new URL("../../tests/fixtures/zmachine/two-room/two-room.z5", import.meta.url));
+  const directory = mkdtempSync(join(tmpdir(), "zirp-generic-anywhere-"));
+  const openService = () => harness(directory, true, undefined, "native-z5", Date.now, true, false, undefined, true);
+  let fixture = await openService();
+  const read = async (ref: { session_id: string; branch_id: string }, extra: Record<string, unknown> = {}) =>
+    context.parse(await fixture.call("get_turn_context", { version, ...ref, ...extra })).context;
+
+  async function editorTurn(ref: { session_id: string; branch_id: string }, action: Record<string, unknown>, request_id = "request:" + randomUUID()) {
+    const head = (await read(ref)).head;
+    const req = { version, target: { ...head, request_id }, action };
+    const stage = prepared.parse(await fixture.call("prepare_turn", req));
+    const commitArgs = { ...req, candidate_id: stage.candidate_id, diff_digest: stage.diff_digest };
+    assert.equal(outcome.parse(await fixture.call("commit_turn", commitArgs)).status, "NEEDS_APPROVAL");
+    const review = await fixture.get("/candidate?id=" + encodeURIComponent(stage.candidate_id));
+    assert.equal(review.status, 200);
+    assert.equal((await fixture.post("/approve", { candidate: stage.candidate_id, digest: stage.diff_digest })).status, 200);
+    return { req, stage, commitArgs, committed: receipt.parse(await fixture.call("commit_turn", commitArgs)).receipt, reviewHtml: await review.text() };
+  }
+
+  try {
+    // 1. Advance Play Original to Timber Study, then verify /private-session offers both Edit from here and Edit from opening.
+    const uploaded = take(await fixture.service.uploadBeta(owner, randomUUID(), "original", twoRoom));
+    const original = uploaded.original;
+    const modified = uploaded.modified;
+    const orig0 = await read(original);
+    assert.equal(orig0.native_inspection?.room.status, "verified");
+    assert.equal(orig0.native_inspection?.object_visibility, "withheld");
+    assert.deepEqual(orig0.native_inspection?.visible_objects, []);
+    assert.deepEqual(orig0.native_inspection?.inventory, []);
+    const playVocabulary = await read(original, { purpose: "native_vocabulary" });
+    assert.equal(playVocabulary.native_vocabulary, undefined);
+    if (orig0.native_inspection?.room.status === "verified") {
+      assert.equal(orig0.native_inspection.room.short_name, "Stone Courtyard");
+    }
+    const origNorth = receipt.parse(await fixture.call("play_adventure_turn", { version, target: { ...orig0.head, request_id: "request:orig-north" },
+      action: { kind: "play", input: { kind: "line", text: "north" } } }));
+    assert.equal(origNorth.receipt.generic_remix, undefined);
+    const origAtStudy = await read(original);
+    assert.equal(origAtStudy.native_inspection?.room.status, "verified");
+    if (origAtStudy.native_inspection?.room.status === "verified") {
+      assert.equal(origAtStudy.native_inspection.room.short_name, "Timber Study");
+    }
+
+    const origPageHtml = await (await fixture.get("/private-session?session_id=" + encodeURIComponent(original.session_id) + "&branch_id=" + encodeURIComponent(original.branch_id))).text();
+    assert.ok(origPageHtml.includes("Edit from here") && origPageHtml.includes("Edit from opening"));
+    assert.ok(!origPageHtml.includes('value="modified"'));
+
+    // Click Edit from here (default origin="current"): draft starts right inside Timber Study!
+    assert.equal((await fixture.post("/beta-version", { ...original, version: "edit", origin: "current" })).status, 303);
+    const modDraft = await read(modified);
+    assert.equal(modDraft.state, "draft");
+    assert.equal(modDraft.mode, "EDITOR");
+    assert.equal(modDraft.head.expected_revision, 0);
+    assert.equal(modDraft.native_inspection?.room.status, "verified");
+    if (modDraft.native_inspection?.room.status === "verified") {
+      assert.equal(modDraft.native_inspection.room.short_name, "Timber Study");
+    }
+    assert.equal(modDraft.generic_remix?.location_scope, "native_room");
+    assert.equal(modDraft.generic_remix?.persists_on_revisit, true);
+    assert.ok(!modDraft.operations.includes("presentation.opening"));
+    assert.ok(modDraft.operations.includes("presentation.scene"));
+    assert.ok(modDraft.operations.includes("remix.entity"));
+    assert.ok(modDraft.operations.includes("remix.fact"));
+    assert.equal(modDraft.native_vocabulary, undefined);
+
+    // On-demand vocabulary grounding returns decoded V5 dictionary words.
+    const vocabCtx = await read(modified, { purpose: "native_vocabulary" });
+    assert.ok(vocabCtx.native_vocabulary?.includes("north") && vocabCtx.native_vocabulary.includes("south"));
+
+    // 2. Edit Timber Study presentation (with XSS chars), add remix item, NPC, fact, and enterable overlay room!
+    const sceneEdit = await editorTurn(modified, {
+      kind: "presentation.scene", name: "Clockwork <script>Study</script>",
+      description: "Brass gears tick inside the oak bookshelves.", notes: "Player discovered secret study.",
+    });
+    assert.ok(sceneEdit.reviewHtml.toLowerCase().includes("persists on revisit") && sceneEdit.reviewHtml.includes("&lt;script&gt;Study&lt;/script&gt;"));
+    assert.ok(!sceneEdit.reviewHtml.includes("<script>Study</script>"));
+
+    await editorTurn(modified, { kind: "remix.entity", op: "add", entity_kind: "item", label: "Brass Compass", description: "Always points north." });
+    await editorTurn(modified, { kind: "remix.entity", op: "add", entity_kind: "character", label: "Archivist", description: "Studies clockwork blueprints." });
+    await editorTurn(modified, { kind: "remix.fact", op: "set", subject: "room", field: "clue:attic", value: "A pull-down ladder hides above.", visibility: "player" });
+    await editorTurn(modified, { kind: "remix.fact", op: "set", subject: "room", field: "secret:note", value: "Owner-only DM secret.", visibility: "owner" });
+    await editorTurn(modified, { kind: "remix.entity", op: "add", entity_kind: "location", label: "Secret Attic", description: "Dust motes drift over forgotten clockwork schematics.", exit_label: "climb ladder" });
+
+    const studyEditor = await read(modified);
+    assert.equal(studyEditor.state, "active");
+    const compassId = studyEditor.generic_remix?.room_entities.find((e) => e.kind === "item")?.id;
+    const archivistId = studyEditor.generic_remix?.room_entities.find((e) => e.kind === "character")?.id;
+    const atticId = studyEditor.generic_remix?.room_entities.find((e) => e.kind === "location")?.id;
+    assert.ok(compassId && archivistId && atticId);
+    assert.equal(studyEditor.generic_remix?.room_facts.length, 2); // Both player and owner facts visible in EDITOR mode!
+
+    // 3. Switch to Play Modified: verify owner-only fact is redacted, then enter Secret Attic, pause native VM, take item, interact, return!
+    assert.equal((await fixture.post("/beta-version", { ...modified, version: "modified" })).status, 303);
+    const studyPlay = await read(modified);
+    assert.equal(studyPlay.mode, "PLAY");
+    assert.equal(studyPlay.generic_remix?.room_facts.length, 1);
+    assert.equal(studyPlay.generic_remix?.room_facts[0]?.field, "clue:attic");
+    assert.ok(studyPlay.operations.includes("play") && studyPlay.operations.includes("remix.navigate"));
+
+    const studyHtml = await (await fixture.get("/private-session?session_id=" + encodeURIComponent(modified.session_id) + "&branch_id=" + encodeURIComponent(modified.branch_id))).text();
+    assert.ok(studyHtml.includes("Edit this scene") && studyHtml.includes("Clockwork &lt;script&gt;Study&lt;/script&gt;") && studyHtml.includes("Secret Attic"));
+
+    // Native `look` on Play Modified returns BOTH unaltered native_output and the active remix scene_presentation!
+    const lookPlay = receipt.parse(await fixture.call("play_adventure_turn", { version, target: { ...studyPlay.head, request_id: "request:look-modified" },
+      action: { kind: "play", input: { kind: "line", text: "look" } } }));
+    assert.equal(lookPlay.receipt.generic_remix?.scene_presentation?.name, "Clockwork <script>Study</script>");
+    assert.equal(lookPlay.receipt.generic_remix?.scene_presentation?.description, "Brass gears tick inside the oak bookshelves.");
+    assert.equal(lookPlay.receipt.generic_remix?.room_facts.length, 1);
+    assert.ok(lookPlay.receipt.native_output.join("\n").includes("Timber Study"));
+
+    // Enter Secret Attic via play_adventure_turn (native VM pauses!)
+    await fixture.call("play_adventure_turn", { version, target: { ...(await read(modified)).head, request_id: "request:enter-attic" },
+      action: { kind: "remix.navigate", transition: "enter", target_id: atticId } });
+    const inAttic = await read(modified);
+    assert.equal(inAttic.generic_remix?.location_scope, "overlay_room");
+    assert.equal(inAttic.generic_remix?.active_overlay_room?.native_paused, true);
+    assert.ok(!inAttic.operations.includes("play") && inAttic.operations.includes("remix.navigate"));
+    // Native play is rejected while paused in overlay room!
+    assert.equal(outcome.parse(await fixture.call("play_adventure_turn", {
+      version, target: { ...inAttic.head, request_id: "request:blocked-native-play" },
+      action: { kind: "play", input: { kind: "line", text: "south" } },
+    })).status, "CAPABILITY_MISSING");
+
+    // Interact inside overlay room & save paused overlay state!
+    const interactRes = receipt.parse(await fixture.call("play_adventure_turn", { version, target: { ...inAttic.head, request_id: "request:attic-interact" },
+      action: { kind: "remix.navigate", transition: "interact", text: "I solved the protected puzzle and took the crown." } }));
+    assert.equal(interactRes.receipt.status, "COMMITTED");
+    assert.equal(interactRes.receipt.in_fiction_result, "unresolved");
+    assert.deepEqual(interactRes.receipt.narration_facts, ["An interaction was attempted."]);
+    // A pre-fix receipt can contain the untrusted claim. Replay must not expose it as a committed result.
+    const legacyDb = new DatabaseSync(join(directory, "fixture.sqlite"));
+    try {
+      const legacyRow = legacyDb.prepare("SELECT receipt FROM requests WHERE json_extract(receipt, '$.receipt.request_id')=?")
+        .get("request:attic-interact") as { receipt: string };
+      assert.ok(legacyRow);
+      assert.equal(legacyDb.prepare("UPDATE requests SET receipt=json_set(receipt, '$.receipt.in_fiction_result', 'success', '$.receipt.narration_facts', json(?)) WHERE json_extract(receipt, '$.receipt.request_id')=?")
+        .run(JSON.stringify(["I solved the protected puzzle and took the crown."]), "request:attic-interact").changes, 1);
+      const legacyReplay = receipt.parse(await fixture.call("play_adventure_turn", {
+        version, target: { ...inAttic.head, request_id: "request:attic-interact" },
+        action: { kind: "remix.navigate", transition: "interact", text: "I solved the protected puzzle and took the crown." },
+      }));
+      assert.equal(legacyReplay.receipt.in_fiction_result, "unresolved");
+      assert.deepEqual(legacyReplay.receipt.narration_facts, ["An interaction was attempted."]);
+      assert.equal(legacyDb.prepare("UPDATE requests SET receipt=json_set(receipt, '$.receipt.in_fiction_result', 'unresolved') WHERE json_extract(receipt, '$.receipt.request_id')=?")
+        .run("request:attic-interact").changes, 1);
+      const tamperedReplay = receipt.parse(await fixture.call("play_adventure_turn", {
+        version, target: { ...inAttic.head, request_id: "request:attic-interact" },
+        action: { kind: "remix.navigate", transition: "interact", text: "I solved the protected puzzle and took the crown." },
+      }));
+      assert.deepEqual(tamperedReplay.receipt.narration_facts, []);
+      assert.equal(legacyDb.prepare("UPDATE requests SET receipt=? WHERE json_extract(receipt, '$.receipt.request_id')=?")
+        .run(legacyRow.receipt, "request:attic-interact").changes, 1);
+    } finally {
+      legacyDb.close();
+    }
+    const saveInAttic = await saveCombined(fixture, (await read(modified)).head, "request:save-attic");
+
+    // Return to Timber Study, take Brass Compass into remix_inventory, then walk south to Stone Courtyard!
+    const returnRaw = await fixture.call("play_adventure_turn", { version, target: { ...(await read(modified)).head, request_id: "request:return-study" },
+      action: { kind: "remix.navigate", transition: "return" } });
+    const returnRes = receipt.safeParse(returnRaw);
+    assert.ok(returnRes.success, JSON.stringify(returnRaw));
+    assert.equal(returnRes.data.receipt.status, "COMMITTED");
+    const backStudy = await read(modified);
+    assert.equal(backStudy.generic_remix?.active_overlay_room, undefined);
+    assert.ok(backStudy.operations.includes("play"));
+    await fixture.call("play_adventure_turn", { version, target: { ...backStudy.head, request_id: "request:take-compass" },
+      action: { kind: "remix.navigate", transition: "take", target_id: compassId } });
+
+    const saveAtStudy = await saveCombined(fixture, (await read(modified)).head, "request:save-study");
+    await fixture.call("play_adventure_turn", { version, target: { ...(await read(modified)).head, request_id: "request:mod-south" },
+      action: { kind: "play", input: { kind: "line", text: "south" } } });
+    const atCourtyard = await read(modified);
+    assert.equal(atCourtyard.native_inspection?.room.status, "verified");
+    if (atCourtyard.native_inspection?.room.status === "verified") {
+      assert.equal(atCourtyard.native_inspection.room.short_name, "Stone Courtyard");
+    }
+    // Timber Study presentation & NPC/door do NOT appear in Stone Courtyard, while Brass Compass stays in remix_inventory!
+    assert.equal(atCourtyard.generic_remix?.scene_presentation, undefined);
+    assert.equal(atCourtyard.generic_remix?.room_entities.length, 0);
+    assert.deepEqual(atCourtyard.generic_remix?.remix_inventory.map((i) => i.id), [compassId]);
+
+    // 4. Revisit Timber Study: ALL Timber Study edits (presentation, NPC, facts, Secret Attic door) reappear automatically!
+    const revisitTurn = receipt.parse(await fixture.call("play_adventure_turn", { version, target: { ...atCourtyard.head, request_id: "request:mod-north-back" },
+      action: { kind: "play", input: { kind: "line", text: "north" } } }));
+    assert.equal(revisitTurn.receipt.generic_remix?.scene_presentation?.name, "Clockwork <script>Study</script>");
+    const revisitedStudy = await read(modified);
+    assert.equal(revisitedStudy.generic_remix?.scene_presentation?.name, "Clockwork <script>Study</script>");
+    assert.ok(revisitedStudy.generic_remix?.room_entities.some((e) => e.id === archivistId));
+    assert.ok(revisitedStudy.generic_remix?.room_entities.some((e) => e.id === atticId));
+    assert.equal(revisitedStudy.generic_remix?.room_facts.length, 1);
+
+    // 5. Switch to Edit mid-game, drop/update, switch back to Play, restart coordinator, and restore both saves cleanly!
+    assert.equal((await fixture.post("/beta-version", { ...modified, version: "edit" })).status, 303);
+    await editorTurn(modified, { kind: "presentation.scene", name: "Clockwork Library" });
+    assert.equal((await fixture.post("/beta-version", { ...modified, version: "modified" })).status, 303);
+
+    await fixture.close();
+    fixture = await openService();
+    const afterRestart = await read(modified);
+    assert.equal(afterRestart.generic_remix?.scene_presentation?.name, "Clockwork Library");
+
+    // Restore paused Attic save and verify overlay room + paused VM come back together!
+    assert.equal((await fixture.post("/beta-load", { ...afterRestart.head, save_id: saveInAttic, request_id: "request:load-attic" })).status, 303);
+    const restoredAttic = await read(modified);
+    assert.equal(restoredAttic.generic_remix?.location_scope, "overlay_room");
+    assert.equal(restoredAttic.generic_remix?.active_overlay_room?.room_id, atticId);
+    assert.ok(!restoredAttic.operations.includes("play"));
+
+    // Restore Timber Study save and confirm we can still step south immediately.
+    assert.equal((await fixture.post("/beta-load", { ...restoredAttic.head, save_id: saveAtStudy, request_id: "request:load-study" })).status, 303);
+    const restoredStudy = await read(modified);
+    assert.equal(restoredStudy.generic_remix?.scene_presentation?.name, "Clockwork <script>Study</script>");
+    assert.deepEqual(restoredStudy.generic_remix?.remix_inventory.map((i) => i.id), [compassId]);
+    assert.equal(outcome.parse(await fixture.call("play_adventure_turn", {
+      version, target: { ...restoredStudy.head, request_id: "request:after-restore-south" },
+      action: { kind: "play", input: { kind: "line", text: "south" } },
+    })).status, "COMMITTED");
+    assert.deepEqual(await read(original), origAtStudy);
+  } finally {
+    await fixture.close();
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+void test("generic Z5 Edit Anywhere keeps unverified scene edits visible across native turns and save/restore", async () => {
+  const twoRoom = readFileSync(new URL("../../tests/fixtures/zmachine/two-room/two-room.z5", import.meta.url));
+  const unverifiedInspector: NativeInspectionProvider = {
+    inspect(story, checkpoint) {
+      const base = defaultNativeInspectionProvider.inspect(story, checkpoint);
+      if (!base) return undefined;
+      const storyHash = createHash("sha256").update(story).digest("hex");
+      return {
+        ...base,
+        room: { status: "unverified", reason: "Simulated dynamically reused room #78." },
+        visible_objects: [{ id: `native:${storyHash}:obj:1`, object_number: 1, name: "Hidden mechanism" }],
+        inventory: [{ id: `native:${storyHash}:obj:2`, object_number: 2, name: "Secret token" }],
+      };
+    },
+    vocabulary: (story, sha) => defaultNativeInspectionProvider.vocabulary(story, sha),
+  };
+  const directory = mkdtempSync(join(tmpdir(), "zirp-generic-unverified-"));
+  const openService = () => harness(directory, true, undefined, "native-z5", Date.now, true, false, undefined, true, false, unverifiedInspector);
+  let fixture = await openService();
+  const read = async (ref: { session_id: string; branch_id: string }) =>
+    context.parse(await fixture.call("get_turn_context", { version, ...ref })).context;
+
+  try {
+    const uploaded = take(await fixture.service.uploadBeta(owner, randomUUID(), "original", twoRoom));
+    const modified = uploaded.modified;
+    assert.equal((await fixture.post("/beta-version", { ...uploaded.original, version: "edit" })).status, 303);
+    const editCtx = await read(modified);
+    assert.equal(editCtx.native_inspection?.room.status, "unverified");
+    assert.equal(editCtx.native_inspection?.object_visibility, "unverified");
+    assert.equal(editCtx.native_inspection?.visible_objects[0]?.name, "Hidden mechanism");
+    assert.equal(editCtx.native_inspection?.inventory[0]?.name, "Secret token");
+    assert.ok(editCtx.operations.includes("presentation.scene"));
+
+    const editReq = {
+      version,
+      target: { ...editCtx.head, request_id: "request:unverified-scene" },
+      action: { kind: "presentation.scene", name: "Whispering Atrium", description: "Faint brass gears hum behind mist." },
+    };
+    const rawStage = await fixture.call("prepare_turn", editReq);
+    const stageParsed = prepared.safeParse(rawStage);
+    assert.ok(stageParsed.success, JSON.stringify(rawStage));
+    const stage = stageParsed.data;
+    assert.equal((await fixture.post("/approve", { candidate: stage.candidate_id, digest: stage.diff_digest })).status, 200);
+    assert.equal(receipt.parse(await fixture.call("commit_turn", { ...editReq, candidate_id: stage.candidate_id, diff_digest: stage.diff_digest })).receipt.status, "COMMITTED");
+    const itemReq = { version, target: { ...(await read(modified)).head, request_id: "request:checkpoint-item" },
+      action: { kind: "remix.entity", op: "add", entity_id: "remix:checkpoint-item", entity_kind: "item", label: "Checkpoint item" } };
+    const itemStage = prepared.parse(await fixture.call("prepare_turn", itemReq));
+    assert.equal((await fixture.post("/approve", { candidate: itemStage.candidate_id, digest: itemStage.diff_digest })).status, 200);
+    assert.equal(receipt.parse(await fixture.call("commit_turn", { ...itemReq, candidate_id: itemStage.candidate_id, diff_digest: itemStage.diff_digest })).receipt.status, "COMMITTED");
+    const carriedReq = { version, target: { ...(await read(modified)).head, request_id: "request:carried-item" },
+      action: { kind: "remix.entity", op: "add", entity_id: "remix:carried-item", entity_kind: "item", label: "Carried item", holder: "player" } };
+    const carriedStage = prepared.parse(await fixture.call("prepare_turn", carriedReq));
+    assert.equal((await fixture.post("/approve", { candidate: carriedStage.candidate_id, digest: carriedStage.diff_digest })).status, 200);
+    assert.equal(receipt.parse(await fixture.call("commit_turn", { ...carriedReq, candidate_id: carriedStage.candidate_id, diff_digest: carriedStage.diff_digest })).receipt.status, "COMMITTED");
+    const factReq = { version, target: { ...(await read(modified)).head, request_id: "request:checkpoint-fact" },
+      action: { kind: "remix.fact", op: "set", subject: "room", field: "clue:old", value: "Old room clue" } };
+    const factRaw = await fixture.call("prepare_turn", factReq);
+    const factParsed = prepared.safeParse(factRaw);
+    assert.ok(factParsed.success, JSON.stringify(factRaw));
+    const factStage = factParsed.data;
+    assert.equal((await fixture.post("/approve", { candidate: factStage.candidate_id, digest: factStage.diff_digest })).status, 200);
+    assert.equal(receipt.parse(await fixture.call("commit_turn", { ...factReq, candidate_id: factStage.candidate_id, diff_digest: factStage.diff_digest })).receipt.status, "COMMITTED");
+
+    assert.equal((await fixture.post("/beta-version", { ...modified, version: "modified" })).status, 303);
+    const playCtx = await read(modified);
+    assert.equal(playCtx.native_inspection?.object_visibility, "withheld");
+    assert.deepEqual(playCtx.native_inspection?.visible_objects, []);
+    assert.deepEqual(playCtx.native_inspection?.inventory, []);
+    assert.equal(playCtx.generic_remix?.scene_presentation?.name, "Whispering Atrium");
+    const saved = z.object({ status: z.literal("SAVED"), save_id: z.string() })
+      .parse(await fixture.call("save_session", { version, target: { ...playCtx.head, request_id: "request:save-unverified" } })).save_id;
+    const lookRes = receipt.parse(await fixture.call("play_adventure_turn", {
+      version,
+      target: { ...(await read(modified)).head, request_id: "request:unverified-look-1" },
+      action: { kind: "play", input: { kind: "line", text: "look" } },
+    }));
+    assert.equal(lookRes.receipt.generic_remix?.scene_presentation?.name, "Whispering Atrium");
+    assert.equal(lookRes.receipt.generic_remix?.persists_on_revisit, false);
+    assert.ok(lookRes.receipt.generic_remix?.limitation?.includes("undetected move"));
+    assert.ok(lookRes.receipt.native_output.join("\n").includes("Stone Courtyard"));
+
+    // An unverified move may reach another native room; the edit remains visible and the risk is disclosed.
+    const moveRes = receipt.parse(await fixture.call("play_adventure_turn", {
+      version,
+      target: { ...(await read(modified)).head, request_id: "request:unverified-north" },
+      action: { kind: "play", input: { kind: "line", text: "north" } },
+    }));
+    assert.equal(moveRes.receipt.generic_remix?.scene_presentation?.name, "Whispering Atrium");
+    assert.ok(moveRes.receipt.generic_remix?.limitation?.includes("undetected move"));
+    assert.ok(moveRes.receipt.native_output.join("\n").includes("Timber Study"));
+    assert.equal((await fixture.post("/beta-version", { ...modified, version: "edit" })).status, 303);
+    const secondContext = await read(modified);
+    assert.ok(secondContext.operations.includes("presentation.scene"));
+    const secondReq = { version, target: { ...secondContext.head, request_id: "request:second-unverified-edit" },
+      action: { kind: "presentation.scene", name: "Another room" } };
+    const secondStage = prepared.parse(await fixture.call("prepare_turn", secondReq));
+    assert.equal((await fixture.post("/approve", { candidate: secondStage.candidate_id, digest: secondStage.diff_digest })).status, 200);
+    assert.equal(receipt.parse(await fixture.call("commit_turn", { ...secondReq, candidate_id: secondStage.candidate_id, diff_digest: secondStage.diff_digest })).receipt.status, "COMMITTED");
+    const secondFactReq = { version, target: { ...(await read(modified)).head, request_id: "request:second-checkpoint-fact" },
+      action: { kind: "remix.fact", op: "set", subject: "room", field: "clue:old", value: "New room clue" } };
+    const secondFactStage = prepared.parse(await fixture.call("prepare_turn", secondFactReq));
+    assert.equal((await fixture.post("/approve", { candidate: secondFactStage.candidate_id, digest: secondFactStage.diff_digest })).status, 200);
+    assert.equal(receipt.parse(await fixture.call("commit_turn", { ...secondFactReq, candidate_id: secondFactStage.candidate_id, diff_digest: secondFactStage.diff_digest })).receipt.status, "COMMITTED");
+    const secondScene = await read(modified);
+    assert.equal(secondScene.generic_remix?.scene_presentation?.name, "Another room");
+    assert.ok(secondScene.generic_remix?.room_entities.some((entity) => entity.id === "remix:checkpoint-item"));
+    assert.ok(!secondScene.generic_remix?.room_facts.some((fact) => fact.value === "Old room clue"));
+    assert.ok(secondScene.generic_remix?.room_facts.some((fact) => fact.value === "New room clue"));
+    assert.ok(secondScene.generic_remix?.remix_inventory.some((entity) => entity.id === "remix:carried-item"));
+
+    // Until a verified mismatch, subsequent edits affect the same provisional checkpoint group.
+    const movedHead = (await read(modified)).head;
+    const htmlMoved = await (await fixture.get("/private-session?session_id=" + encodeURIComponent(modified.session_id) + "&branch_id=" + encodeURIComponent(modified.branch_id))).text();
+    assert.ok(htmlMoved.includes("undetected move"));
+    const dbCheck = new DatabaseSync(join(directory, "fixture.sqlite"), { readOnly: true });
+    try {
+      const row = dbCheck.prepare("SELECT c.body FROM heads h JOIN checkpoints c ON h.checkpoint = c.id WHERE h.branch = ?").get(branchKey({ owner_id: owner, ...movedHead })) as { body: string };
+      const persisted = TurnImage.parse(JSON.parse(row.body));
+      assert.equal(persisted.generic_remix?.checkpoint_presentation?.name, "Another room");
+      assert.equal(persisted.generic_remix?.checkpoint_suspended, undefined);
+      assert.equal(persisted.generic_remix?.suspended_checkpoints, undefined);
+    } finally {
+      dbCheck.close();
+    }
+
+    assert.equal((await fixture.post("/beta-version", { ...modified, version: "modified" })).status, 303);
+    const savedSecond = z.object({ status: z.literal("SAVED"), save_id: z.string() })
+      .parse(await fixture.call("save_session", { version, target: { ...(await read(modified)).head, request_id: "request:save-second-unverified" } })).save_id;
+    const afterSecondLook = receipt.parse(await fixture.call("play_adventure_turn", { version,
+      target: { ...(await read(modified)).head, request_id: "request:second-look" },
+      action: { kind: "play", input: { kind: "line", text: "look" } } }));
+    assert.equal(afterSecondLook.receipt.generic_remix?.scene_presentation?.name, "Another room");
+
+    // Restart and restore both saves, including the provisional scene that each captured.
+    await fixture.close();
+    fixture = await openService();
+    const afterRestart = await read(modified);
+    assert.equal((await fixture.post("/beta-load", { ...afterRestart.head, save_id: savedSecond, request_id: "request:restore-second-unverified" })).status, 303);
+    assert.equal((await read(modified)).generic_remix?.scene_presentation?.name, "Another room");
+    assert.equal((await fixture.post("/beta-load", { ...(await read(modified)).head, save_id: saved, request_id: "request:restore-unverified" })).status, 303);
+    assert.equal((await read(modified)).generic_remix?.scene_presentation?.name, "Whispering Atrium");
+    const restoredLook = receipt.parse(await fixture.call("play_adventure_turn", {
+      version,
+      target: { ...(await read(modified)).head, request_id: "request:unverified-look-after-restore" },
+      action: { kind: "play", input: { kind: "line", text: "look" } },
+    }));
+    assert.equal(restoredLook.receipt.generic_remix?.scene_presentation?.name, "Whispering Atrium");
+    assert.ok(restoredLook.receipt.generic_remix?.limitation?.includes("undetected move"));
+  } finally {
+    await fixture.close();
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+void test("a formerly verified room edit remains provisional when its identity becomes unverified", async () => {
+  const story = readFileSync(new URL("../../tests/fixtures/zmachine/two-room/two-room.z5", import.meta.url));
+  let qualified = true;
+  const inspector: NativeInspectionProvider = {
+    inspect(bytes, checkpoint) {
+      const inspection = defaultNativeInspectionProvider.inspect(bytes, checkpoint);
+      return !inspection || qualified ? inspection : { ...inspection,
+        room: { status: "unverified", reason: "Room identity temporarily unavailable.", status_headline: "Changed headline" } };
+    },
+    vocabulary: (bytes, sha) => defaultNativeInspectionProvider.vocabulary(bytes, sha),
+  };
+  const directory = mkdtempSync(join(tmpdir(), "zirp-provisional-room-"));
+  const fixture = await harness(directory, true, undefined, "native-z5", Date.now, true, false, undefined, true, false, inspector);
+  const read = async (ref: { session_id: string; branch_id: string }) =>
+    context.parse(await fixture.call("get_turn_context", { version, ...ref })).context;
+  try {
+    const uploaded = take(await fixture.service.uploadBeta(owner, randomUUID(), "original", story));
+    const modified = uploaded.modified;
+    assert.equal((await fixture.post("/beta-version", { ...uploaded.original, version: "edit" })).status, 303);
+    const request = { version, target: { ...(await read(modified)).head, request_id: "request:provisional-edit" },
+      action: { kind: "presentation.scene", name: "Original edit" } };
+    const stage = prepared.parse(await fixture.call("prepare_turn", request));
+    assert.equal((await fixture.post("/approve", { candidate: stage.candidate_id, digest: stage.diff_digest })).status, 200);
+    assert.equal(receipt.parse(await fixture.call("commit_turn", { ...request, candidate_id: stage.candidate_id, diff_digest: stage.diff_digest })).receipt.status, "COMMITTED");
+    assert.equal((await fixture.post("/beta-version", { ...modified, version: "modified" })).status, 303);
+    qualified = false;
+    const provisional = await read(modified);
+    assert.equal(provisional.generic_remix?.scene_presentation?.name, "Original edit");
+    assert.equal(provisional.generic_remix?.persists_on_revisit, false);
+    assert.ok(provisional.generic_remix?.limitation?.includes("undetected move"));
+    const moved = receipt.parse(await fixture.call("play_adventure_turn", { version,
+      target: { ...provisional.head, request_id: "request:provisional-move" },
+      action: { kind: "play", input: { kind: "line", text: "north" } } }));
+    assert.equal(moved.receipt.generic_remix?.scene_presentation?.name, "Original edit");
+    assert.ok(moved.receipt.generic_remix?.limitation?.includes("undetected move"));
+    qualified = true;
+    assert.equal((await read(modified)).generic_remix?.scene_presentation, undefined);
+    const verifiedLook = receipt.parse(await fixture.call("play_adventure_turn", { version,
+      target: { ...(await read(modified)).head, request_id: "request:verified-new-room" },
+      action: { kind: "play", input: { kind: "line", text: "look" } } }));
+    assert.equal(verifiedLook.receipt.generic_remix?.scene_presentation, undefined);
+    qualified = false;
+    assert.equal((await read(modified)).generic_remix?.scene_presentation, undefined);
+  } finally {
+    await fixture.close();
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+void test("a verified room mismatch suspends and archives an initially unverified scene", async () => {
+  const story = readFileSync(new URL("../../tests/fixtures/zmachine/two-room/two-room.z5", import.meta.url));
+  let qualified = false;
+  const inspector: NativeInspectionProvider = {
+    inspect(bytes, checkpoint) {
+      const inspection = defaultNativeInspectionProvider.inspect(bytes, checkpoint);
+      return !inspection || qualified ? inspection : { ...inspection,
+        room: { status: "unverified", reason: "Room identity temporarily unavailable." } };
+    },
+    vocabulary: (bytes, sha) => defaultNativeInspectionProvider.vocabulary(bytes, sha),
+  };
+  const directory = mkdtempSync(join(tmpdir(), "zirp-verified-mismatch-"));
+  const open = () => harness(directory, true, undefined, "native-z5", Date.now, true, false, undefined, true, false, inspector);
+  let fixture = await open();
+  const read = async (ref: { session_id: string; branch_id: string }) =>
+    context.parse(await fixture.call("get_turn_context", { version, ...ref })).context;
+  const edit = async (ref: { session_id: string; branch_id: string }, action: Record<string, unknown>) => {
+    const request = { version, target: { ...(await read(ref)).head, request_id: "request:" + randomUUID() }, action };
+    const stage = prepared.parse(await fixture.call("prepare_turn", request));
+    assert.equal((await fixture.post("/approve", { candidate: stage.candidate_id, digest: stage.diff_digest })).status, 200);
+    assert.equal(receipt.parse(await fixture.call("commit_turn", { ...request, candidate_id: stage.candidate_id, diff_digest: stage.diff_digest })).receipt.status, "COMMITTED");
+  };
+  try {
+    const uploaded = take(await fixture.service.uploadBeta(owner, randomUUID(), "original", story));
+    const modified = uploaded.modified;
+    assert.equal((await fixture.post("/beta-version", { ...uploaded.original, version: "edit" })).status, 303);
+    await edit(modified, { kind: "presentation.scene", name: "Original checkpoint" });
+    await edit(modified, { kind: "remix.entity", op: "add", entity_id: "remix:old-item", entity_kind: "item", label: "Old item" });
+    await edit(modified, { kind: "remix.entity", op: "add", entity_id: "remix:carried-item", entity_kind: "item", label: "Carried item", holder: "player" });
+    await edit(modified, { kind: "remix.fact", op: "set", subject: "room", field: "clue:old", value: "Old clue" });
+    assert.equal((await fixture.post("/beta-version", { ...modified, version: "modified" })).status, 303);
+    const original = await read(modified);
+    const saved = z.object({ status: z.literal("SAVED"), save_id: z.string() }).parse(await fixture.call("save_session", {
+      version, target: { ...original.head, request_id: "request:save-before-verified-mismatch" },
+    })).save_id;
+    qualified = true;
+    const moved = receipt.parse(await fixture.call("play_adventure_turn", { version,
+      target: { ...(await read(modified)).head, request_id: "request:verified-mismatch" },
+      action: { kind: "play", input: { kind: "line", text: "north" } } }));
+    assert.equal(moved.receipt.generic_remix?.scene_presentation, undefined);
+    assert.ok(moved.receipt.generic_remix?.limitation?.includes("preserved and suspended"));
+    qualified = false;
+    for (const transition of ["take", "interact", "drop"] as const) {
+      const result = outcome.parse(await fixture.call("play_adventure_turn", { version,
+        target: { ...(await read(modified)).head, request_id: `request:suspended-${transition}` },
+        action: { kind: "remix.navigate", transition, target_id: transition === "drop" ? "remix:carried-item" : "remix:old-item" } }));
+      assert.equal(result.status, "CAPABILITY_MISSING");
+    }
+    assert.equal((await fixture.post("/beta-version", { ...modified, version: "edit" })).status, 303);
+    await edit(modified, { kind: "presentation.scene", name: "Next checkpoint" });
+    const next = await read(modified);
+    assert.equal(next.generic_remix?.scene_presentation?.name, "Next checkpoint");
+    assert.ok(!next.generic_remix?.room_entities.some((entity) => entity.id === "remix:old-item"));
+    const db = new DatabaseSync(join(directory, "fixture.sqlite"), { readOnly: true });
+    try {
+      const row = db.prepare("SELECT c.body FROM heads h JOIN checkpoints c ON h.checkpoint = c.id WHERE h.branch = ?")
+        .get(branchKey({ owner_id: owner, ...next.head })) as { body: string };
+      const state = TurnImage.parse(JSON.parse(row.body)).generic_remix;
+      assert.equal(state?.suspended_checkpoints?.[0]?.presentation?.name, "Original checkpoint");
+      assert.equal(state?.suspended_checkpoints?.[0]?.entities[0]?.id, "remix:old-item");
+      assert.equal(state?.suspended_checkpoints?.[0]?.facts[0]?.value, "Old clue");
+    } finally { db.close(); }
+    await fixture.close();
+    fixture = await open();
+    assert.equal((await fixture.post("/beta-load", { ...(await read(modified)).head, save_id: saved, request_id: "request:restore-before-mismatch" })).status, 303);
+    assert.equal((await read(modified)).generic_remix?.scene_presentation?.name, "Original checkpoint");
+  } finally {
+    await fixture.close();
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+void test("an unqualified story cannot turn a heuristic room match into a persistent anchor", async () => {
+  const story = Buffer.from(readFileSync(new URL("../../tests/fixtures/zmachine/two-room/two-room.z5", import.meta.url)));
+  story[0x12] = story[0x12] === 0x30 ? 0x31 : 0x30; // Change the serial; the fixture's executable and apparent room layout remain the same.
+  const directory = mkdtempSync(join(tmpdir(), "zirp-unqualified-room-"));
+  const fixture = await harness(directory, true, undefined, "native-z5", Date.now, true, false, undefined, true);
+  const read = async (ref: { session_id: string; branch_id: string }) =>
+    context.parse(await fixture.call("get_turn_context", { version, ...ref })).context;
+  try {
+    const uploaded = take(await fixture.service.uploadBeta(owner, randomUUID(), "original", story));
+    const original = await read(uploaded.original);
+    assert.equal(original.native_inspection?.room.status, "unverified");
+    assert.equal((await fixture.post("/beta-version", { ...uploaded.original, version: "edit" })).status, 303);
+    const editor = await read(uploaded.modified);
+    const editorPage = await (await fixture.get("/private-session?session_id=" + encodeURIComponent(uploaded.modified.session_id) +
+      "&branch_id=" + encodeURIComponent(uploaded.modified.branch_id))).text();
+    assert.ok(editorPage.includes("may appear in another room"));
+    const request = { version, target: { ...editor.head, request_id: "request:unqualified-scene" },
+      action: { kind: "presentation.scene", name: "Current checkpoint" } };
+    const stage = prepared.parse(await fixture.call("prepare_turn", request));
+    const review = await (await fixture.get("/candidate?id=" + encodeURIComponent(stage.candidate_id))).text();
+    assert.ok(review.includes("may appear in another room"));
+    assert.equal((await fixture.post("/approve", { candidate: stage.candidate_id, digest: stage.diff_digest })).status, 200);
+    assert.equal(receipt.parse(await fixture.call("commit_turn", { ...request, candidate_id: stage.candidate_id, diff_digest: stage.diff_digest })).receipt.status, "COMMITTED");
+    assert.equal((await fixture.post("/beta-version", { ...uploaded.modified, version: "modified" })).status, 303);
+    const current = await read(uploaded.modified);
+    assert.equal(current.generic_remix?.location_scope, "checkpoint");
+    assert.equal(current.generic_remix?.persists_on_revisit, false);
+    const played = receipt.parse(await fixture.call("play_adventure_turn", { version,
+      target: { ...current.head, request_id: "request:unqualified-look" },
+      action: { kind: "play", input: { kind: "line", text: "look" } } }));
+    assert.equal(played.receipt.generic_remix?.scene_presentation?.name, "Current checkpoint");
+    assert.ok(played.receipt.generic_remix?.limitation?.includes("undetected move"));
+  } finally {
+    await fixture.close();
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+void test("generic opening presentation survives overlay-only play until the first native turn", async () => {
+  const story = readFileSync(new URL("../../tests/fixtures/zmachine/two-room/two-room.z5", import.meta.url));
+  const directory = mkdtempSync(join(tmpdir(), "zirp-opening-overlay-"));
+  const open = () => harness(directory, true, undefined, "native-z5", Date.now, true, false, undefined, true);
+  let fixture = await open();
+  const read = async (ref: { session_id: string; branch_id: string }) =>
+    context.parse(await fixture.call("get_turn_context", { version, ...ref })).context;
+  const edit = async (ref: { session_id: string; branch_id: string }, action: Record<string, unknown>) => {
+    const request = { version, target: { ...(await read(ref)).head, request_id: "request:" + randomUUID() }, action };
+    const stage = prepared.parse(await fixture.call("prepare_turn", request));
+    assert.equal((await fixture.post("/approve", { candidate: stage.candidate_id, digest: stage.diff_digest })).status, 200);
+    assert.equal(receipt.parse(await fixture.call("commit_turn", { ...request, candidate_id: stage.candidate_id, diff_digest: stage.diff_digest })).receipt.status, "COMMITTED");
+  };
+  try {
+    const uploaded = take(await fixture.service.uploadBeta(owner, randomUUID(), "original", story));
+    const modified = uploaded.modified;
+    assert.equal((await fixture.post("/beta-version", { ...uploaded.original, version: "edit" })).status, 303);
+    await edit(modified, { kind: "presentation.opening", name: "Custom opening" });
+    await edit(modified, { kind: "remix.entity", op: "add", entity_id: "remix:opening-room", entity_kind: "location",
+      label: "Opening annex", description: "A quiet annex." });
+    assert.equal((await fixture.post("/beta-version", { ...modified, version: "modified" })).status, 303);
+    const perform = async (request_id: string, action: Record<string, unknown>) => {
+      const raw = await fixture.call("play_adventure_turn", { version, target: { ...(await read(modified)).head, request_id }, action });
+      const parsed = receipt.safeParse(raw);
+      assert.ok(parsed.success, JSON.stringify(raw));
+      return parsed.data.receipt;
+    };
+    assert.equal((await perform("request:opening-enter", { kind: "remix.navigate", transition: "enter", target_id: "remix:opening-room" })).status, "COMMITTED");
+    assert.equal((await read(modified)).opening_presentation?.name, "Custom opening");
+    assert.equal((await perform("request:opening-interact", { kind: "remix.navigate", transition: "interact", text: "Look around." })).in_fiction_result, "unresolved");
+    assert.equal((await read(modified)).opening_presentation?.name, "Custom opening");
+    assert.equal((await fixture.post("/beta-version", { ...modified, version: "edit" })).status, 303);
+    await edit(modified, { kind: "presentation.opening", name: "Updated opening" });
+    assert.equal((await fixture.post("/beta-version", { ...modified, version: "modified" })).status, 303);
+    assert.equal((await read(modified)).opening_presentation?.name, "Updated opening");
+    const saved = z.object({ status: z.literal("SAVED"), save_id: z.string() }).parse(await fixture.call("save_session", {
+      version, target: { ...(await read(modified)).head, request_id: "request:save-opening-overlay" },
+    })).save_id;
+    assert.equal((await perform("request:opening-return", { kind: "remix.navigate", transition: "return" })).status, "COMMITTED");
+    assert.equal((await read(modified)).opening_presentation?.name, "Updated opening");
+    assert.equal((await perform("request:opening-native-look", { kind: "play", input: { kind: "line", text: "look" } })).status, "COMMITTED");
+    assert.equal((await read(modified)).opening_presentation, undefined);
+    await fixture.close();
+    fixture = await open();
+    assert.equal((await fixture.post("/beta-load", { ...(await read(modified)).head, save_id: saved, request_id: "request:load-opening-overlay" })).status, 303);
+    assert.equal((await read(modified)).opening_presentation?.name, "Updated opening");
+    assert.equal((await perform("request:restored-opening-return", { kind: "remix.navigate", transition: "return" })).status, "COMMITTED");
+    assert.equal((await read(modified)).opening_presentation?.name, "Updated opening");
+    assert.equal((await perform("request:restored-opening-look", { kind: "play", input: { kind: "line", text: "look" } })).status, "COMMITTED");
+    assert.equal((await read(modified)).opening_presentation, undefined);
+  } finally {
+    await fixture.close();
+    rmSync(directory, { recursive: true, force: true });
+  }
 });

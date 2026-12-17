@@ -8,6 +8,7 @@ import { contextEntity, ContextMemory, contextLimits, FactSelection, inspectionQ
 import type { Failure, Result } from "../ports.ts";
 import { failure, ok } from "../turn/contracts.ts";
 import type { TurnService } from "../turn/service.ts";
+import { GenericRemixDiffPreview } from "../turn/generic-remix-contracts.ts";
 import { uploadCancelInput, uploadChunkInput, uploadComplete, uploadFinishInput,
   uploadProgress, uploadStatusInput } from "./inline-z5-upload.ts";
 import type { inlineZ5Upload } from "./inline-z5-upload.ts";
@@ -17,7 +18,8 @@ export type Principal = { owner: z.infer<typeof HeadExpectation.shape.owner_id>;
 const version = z.literal("1.0.0");
 const ref = sessionRef.extend({ version });
 const readOptions = { expected_head: publicHead.optional(), focus_entity_id: contextEntity.optional() };
-const contextInput = ref.extend({ ...readOptions, request_id: requestId.optional(), source_ref: opaque("source").optional() });
+const contextInput = ref.extend({ ...readOptions, request_id: requestId.optional(), source_ref: opaque("source").optional(),
+  purpose: z.enum(["default", "native_vocabulary"]).optional() });
 const controlInput = ref.extend({ request_id: requestId, mode: z.enum(["PLAY", "EDITOR"]) });
 const failureView = z.strictObject({
   version,
@@ -29,11 +31,17 @@ const failureView = z.strictObject({
 const view = z.strictObject({ status: z.literal("CONTEXT"), context: fixtureContext, compiler: compilerView.optional() });
 const approvalLink = z.string().url();
 const restoreControl = z.strictObject({ status: z.literal("NEEDS_BROWSER_CONTROL"), control_url: approvalLink });
+const openingPreview = z.strictObject({
+  prior: z.strictObject({ name: z.string().optional(), description: z.string().optional() }).nullable(),
+  proposed: z.strictObject({ name: z.string().optional(), description: z.string().optional() }),
+});
 const candidatePreview = z.strictObject({
   route: z.enum(["native", "remix", "bridged"]), time: z.enum(["none", "native", "overlay"]),
   operations: z.array(z.string()).max(32),
   assignments: z.array(z.strictObject({ entity_id: z.string(), field: z.string(), value: z.string() })).max(32),
   rule_ids: z.array(z.string()).max(512),
+  opening_presentation: openingPreview.optional(),
+  generic_remix: GenericRemixDiffPreview.optional(),
 });
 const prepared = z.strictObject({ status: z.literal("PREPARED"), candidate_id: opaque("candidate"), diff_digest: digest,
   proposal_digest: digest, expires_at: z.iso.datetime(), preview: candidatePreview, approval_url: approvalLink.optional() });
@@ -74,12 +82,19 @@ const rawPlan = z.object({
 
 function previewOf(diff: string, editor: boolean) {
   const decoded: unknown = JSON.parse(diff);
-  const plan = editor ? z.object({ preview: rawPlan }).parse(decoded).preview : rawPlan.parse(decoded);
+  const diffMeta = editor
+    ? z.object({ preview: rawPlan, opening_presentation: openingPreview.optional(), generic_remix: GenericRemixDiffPreview.optional() }).parse(decoded)
+    : undefined;
+  const plan = diffMeta ? diffMeta.preview : rawPlan.parse(decoded);
+  const opening = diffMeta?.opening_presentation;
+  const genericRemix = diffMeta?.generic_remix;
   const assign = z.object({ entity_id: z.string(), field: z.string(), value: z.string() });
   return candidatePreview.parse({ route: plan.route, time: plan.time,
     operations: plan.operations.map(({ operation }) => operation.kind),
     assignments: plan.operations.flatMap(({ operation }) => operation.kind === "remix.assign" ? [assign.parse(operation)] : []),
     rule_ids: plan.amendment?.active_rules.map(({ id }) => id) ?? [],
+    ...(opening ? { opening_presentation: opening } : {}),
+    ...(genericRemix ? { generic_remix: genericRemix } : {}),
   });
 }
 
@@ -125,7 +140,7 @@ export function fixtureTools(service: TurnService, origin: string, browserAvaila
         return result.ok ? ok({ status: "CONTEXT" as const, context: result.value }) : result;
       }),
     get_turn_context: route(contextInput, view, scopes.read,
-      "Read the bounded active scene and witnessed context. Supply expected_head to require the exact revision. A browser-recorded source reference returns authorized compiler inputs.",
+      "Read the bounded active scene, generic room inspection, and witnessed context. Supply expected_head to require the exact revision. In Editor, purpose='native_vocabulary' exposes Z5 dictionary words that may contain spoilers. Withheld object lists mean visibility is unknown.",
       false, false, (who, args) => {
         const access = scoped(who, args);
         if (!args.source_ref) {
@@ -176,7 +191,7 @@ export function fixtureTools(service: TurnService, origin: string, browserAvaila
       }),
     ...(service.privateZ5Beta ? {
       play_adventure_turn: route(z.strictObject({ version, target, action: adventurePlayAction }), committed, [scopes.stage, scopes.commit],
-        "Play one bounded action on a private adventure and return its committed receipt. Forward player input to the story unchanged.", true, false,
+        "Play one bounded native or overlay remix action on a private adventure and return its committed receipt.", true, false,
         async (who, args) => {
           const result = await service.playBeta(scoped(who, args.target), args.target, args.action);
           return result.ok ? ok(committedView(service.viewFixtureReceipt(result.value))) : result;

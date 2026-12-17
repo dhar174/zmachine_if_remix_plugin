@@ -4,7 +4,7 @@ import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { z } from "zod";
 import { canonicalDigest } from "../src/contracts.ts";
-import { nativeStory } from "../src/native/checkpoint.ts";
+import { nativeIdentity, nativeStory } from "../src/native/checkpoint.ts";
 
 const worker = fileURLToPath(new URL("../src/native/worker.ts", import.meta.url));
 const run = (request: unknown) => spawnSync(process.execPath, [worker], {
@@ -45,4 +45,5 @@ void test("native worker requires clean recovery and rejects a mismatched checkp
   const replay = response.parse(JSON.parse(restored.stdout));
   assert.equal(replay.fingerprint, original.fingerprint);
   assert.equal(canonicalDigest(z.json().parse(replay.checkpoint)), digest);
+  assert.equal(nativeIdentity().adapter_build, "f8ccf3c44e51676f70fa1df351821b973300bc03d19ac867a20653229bcea7f9");
 });

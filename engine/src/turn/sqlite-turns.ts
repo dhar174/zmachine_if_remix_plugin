@@ -205,6 +205,20 @@ export class SQLiteTurns {
     return ids.map((id) => z.json().parse(parseJson(z.string().parse(stored.get(id)))));
   }
 
+  /** The published revision-zero root of a branch, when it is unique and its digest is intact. */
+  initialRoot(scope: Access): TurnImage | undefined {
+    const rows = this.db.prepare("SELECT c.id,c.body,c.digest FROM checkpoint_links l JOIN checkpoints c ON c.id=l.id " +
+      "WHERE l.branch=? AND l.parent IS NULL AND l.origin IS NULL AND l.revision=0 AND c.published=1 LIMIT 2").all(branchKey(scope));
+    const row = rows.length === 1 ? rows[0] : undefined;
+    if (typeof row?.body !== "string") return undefined;
+    try {
+      const image = TurnImage.parse(parseJson(row.body));
+      return image.checkpoint.checkpoint_id === row.id && canonicalDigest(image) === row.digest &&
+        image.checkpoint.revision === 0 && image.snapshot.head.expected_revision === 0 &&
+        branchKey(image.snapshot.head) === branchKey(scope) ? image : undefined;
+    } catch { return undefined; }
+  }
+
   draft(scope: Access): TurnImage | undefined {
     const row = this.db.prepare("SELECT body,digest FROM fixture_drafts WHERE branch=?").get(branchKey(scope));
     if (!row) return undefined;
@@ -666,7 +680,7 @@ export class SQLiteTurns {
 }
 
 /** Synchronous atomic storage boundary for one active coordinator per database. */
-export type TurnStore = Pick<SQLiteTurns, "transaction" | "close" | "authority" | "head" | "initialize" |
+export type TurnStore = Pick<SQLiteTurns, "transaction" | "close" | "authority" | "head" | "initialRoot" | "initialize" |
   "receiptTransition" | "draft" | "initializeDraft" | "fixtureRecord" | "saveFixtureRecord" | "fixtureReceipts" | "hasCheckpoint" | "request" | "bind" | "claim" |
   "cancel" | "insertCheckpoint" | "publish" | "collect" | "isAncestor" | "restoreOrigin" | "checkpointHistoryValid" |
   "savedSession" | "savedImage" | "insertSave" | "recoveryRequest" | "restoreKey" | "bindRecovery" | "approveRestore" |
