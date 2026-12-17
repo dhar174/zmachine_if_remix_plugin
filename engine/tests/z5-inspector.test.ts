@@ -383,3 +383,89 @@ void test("generic remix rejects notes-only overlay presentation edits and prese
     checkpoint_presentation: { name: "Old checkpoint", updated_at_revision: 1 } };
   assert.equal(legacyGenericRemixNativeAdvanceConsistent(checkpointOnly, undefined), true);
 });
+
+void test("generic remix bounds derived exit labels, fences suspended transitions directly, and detects verified mismatch across unverified turns", () => {
+  const storySha = "a".repeat(64);
+  const room1 = `native:${storySha}:room:1`;
+  const room2 = `native:${storySha}:room:2`;
+  const baseCheckpoint = {
+    story_sha256: storySha,
+    revision: 2,
+    checkpoint_format: "format:ifvms-generic-v1",
+    native_state: { pending_input: { kind: "line" as const }, payload_sha256: "b".repeat(64) },
+    clocks: { policy: "native_running" as const },
+  };
+  const checkpointPlanning = { location_scope: "checkpoint" as const, anchor_id: "checkpoint" as const, persists_on_revisit: false };
+
+  // Issue #1b: default exit_label trims trailing whitespace after 128-char truncation.
+  const paddedLongLabel = `${"A".repeat(127)} Hallway`;
+  const added = applyGenericRemixTransition(
+    { checkpoint: baseCheckpoint },
+    { kind: "remix.entity", op: "add", entity_kind: "location", label: paddedLongLabel, description: "A long-named annex." },
+    checkpointPlanning,
+    "c".repeat(64),
+  );
+  assert.equal(added.ok, true);
+  if (added.ok) {
+    const loc = added.value.nextState?.entities[0];
+    assert.equal(loc?.kind, "location");
+    if (loc?.kind === "location") {
+      assert.equal(loc.exit_label, "A".repeat(127));
+    }
+  }
+
+  // Issue #2: applyGenericRemixTransition directly fences take, drop, and checkpoint-anchored interact when suspended.
+  const suspendedState: GenericRemixState = {
+    version: "1.0.0",
+    rooms: {},
+    checkpoint_presentation: { name: "Old Scene", updated_at_revision: 1 },
+    checkpoint_suspended: true,
+    dynamic_rooms: [],
+    entities: [
+      { id: "remix:old-item", kind: "item", label: "Old Key", location_id: "checkpoint" },
+      { id: "remix:carried-item", kind: "item", label: "Carried Coin", location_id: "remix:player" },
+    ],
+    facts: [],
+  };
+  for (const action of [
+    { kind: "remix.navigate" as const, transition: "take" as const, target_id: "remix:old-item" },
+    { kind: "remix.navigate" as const, transition: "drop" as const, target_id: "remix:carried-item" },
+    { kind: "remix.navigate" as const, transition: "interact" as const, target_id: "remix:old-item", text: "Inspect old key." },
+  ]) {
+    const blocked = applyGenericRemixTransition({ checkpoint: baseCheckpoint, generic_remix: suspendedState },
+      action, checkpointPlanning, "d".repeat(64));
+    assert.equal(blocked.ok, false);
+    if (!blocked.ok) assert.equal(blocked.error.status, "CAPABILITY_MISSING");
+  }
+  const carriedInteract = applyGenericRemixTransition({ checkpoint: baseCheckpoint, generic_remix: suspendedState },
+    { kind: "remix.navigate", transition: "interact", target_id: "remix:carried-item", text: "Flip coin." },
+    checkpointPlanning, "e".repeat(64));
+  assert.equal(carriedInteract.ok, true);
+
+  // Issue #3: a verified room change across an intervening unverified turn still suspends checkpoint edits and clears provisional_room.
+  const unverified = {
+    compiler: "inform6" as const, object_count: 10, vocabulary_count: 20,
+    room: { status: "unverified" as const, reason: "transient unverified turn" },
+    visible_objects: [], inventory: [],
+  };
+  const verifiedRoom2 = {
+    compiler: "inform6" as const, object_count: 10, vocabulary_count: 20,
+    room: { status: "verified" as const, id: room2, object_number: 2, short_name: "Garden", player_object: 3 },
+    visible_objects: [], inventory: [],
+  };
+  const priorVerifiedWithCheckpoint: GenericRemixState = {
+    version: "1.0.0",
+    rooms: { [room1]: { name: "Hall", updated_at_revision: 1 } },
+    checkpoint_presentation: { name: "Transient Note", updated_at_revision: 2 },
+    last_verified_room: room1,
+    dynamic_rooms: [],
+    entities: [],
+    facts: [],
+  };
+  const afterReturnToVerified = advanceGenericRemixOnNativePlay(priorVerifiedWithCheckpoint, unverified, verifiedRoom2);
+  assert.ok(afterReturnToVerified);
+  assert.equal(afterReturnToVerified.checkpoint_suspended, true);
+  assert.equal(afterReturnToVerified.last_verified_room, room2);
+  assert.equal(genericRemixNativeAdvanceConsistent(priorVerifiedWithCheckpoint, afterReturnToVerified), true);
+  assert.equal(resolveCurrentAnchor(afterReturnToVerified, verifiedRoom2).anchor_id, room2);
+});

@@ -281,7 +281,7 @@ export function applyGenericRemixTransition(before: GenericTransitionSource, act
       }
       const created: GenericRemixEntity = action.entity_kind === "location"
         ? { id, kind: "location", label: action.label!, description: action.description!,
-          anchor_id, exit_label: action.exit_label ?? action.label!.slice(0, 128) }
+          anchor_id, exit_label: action.exit_label ?? action.label!.slice(0, 128).trimEnd() }
         : action.entity_kind === "item"
           ? { id, kind: "item", label: action.label!, ...(action.description ? { description: action.description } : {}),
             location_id: action.holder === "player" ? genericRemixPlayer : anchor_id }
@@ -463,6 +463,9 @@ export function applyGenericRemixTransition(before: GenericTransitionSource, act
   }
 
   if (action.transition === "take" || action.transition === "drop") {
+    if (semantics !== "legacy" && anchor_id === "checkpoint" && base.checkpoint_suspended) {
+      return failure("CAPABILITY_MISSING", "The earlier checkpoint's entities are suspended and cannot be accessed from this scene.");
+    }
     const item = base.entities.find((entity) => entity.kind === "item" && entity.id === action.target_id);
     if (!item || item.kind !== "item") return failure("VALIDATION_FAILED", "Target remix item does not exist.");
     const expectedFrom = action.transition === "take" ? anchor_id : genericRemixPlayer;
@@ -488,6 +491,10 @@ export function applyGenericRemixTransition(before: GenericTransitionSource, act
     ? base.entities.find((entity) => entity.id === action.target_id && entity.kind !== "location" &&
       (entity.location_id === anchor_id || (entity.kind === "item" && entity.location_id === genericRemixPlayer)))
     : undefined;
+  if (semantics !== "legacy" && anchor_id === "checkpoint" && base.checkpoint_suspended &&
+      target && target.kind !== "location" && target.location_id === "checkpoint") {
+    return failure("CAPABILITY_MISSING", "The earlier checkpoint's entities are suspended and cannot be accessed from this scene.");
+  }
   if (action.target_id && !target) return failure("CAPABILITY_MISSING", "That remix item or character is not present here.");
   return ok({
     nextState: before.generic_remix,
@@ -521,7 +528,8 @@ export function advanceGenericRemixOnNativePlay(before: GenericRemixState | unde
 
   const beforeRoom = beforeInspection?.room.status === "verified" ? beforeInspection.room.id : undefined;
   const afterRoom = afterInspection?.room.status === "verified" ? afterInspection.room.id : undefined;
-  const verifiedMismatch = beforeRoom !== undefined && afterRoom !== undefined && beforeRoom !== afterRoom;
+  const priorVerifiedRoom = beforeRoom ?? before.last_verified_room;
+  const verifiedMismatch = priorVerifiedRoom !== undefined && afterRoom !== undefined && priorVerifiedRoom !== afterRoom;
   const nextSuspended = hasCheckpointArtifacts(before) && (before.checkpoint_suspended || verifiedMismatch) ? true : undefined;
   const lastVerifiedRoom = afterRoom ?? beforeRoom ?? before.last_verified_room;
   const provisionalRoom = verifiedMismatch ? undefined : before.provisional_room ??
@@ -706,7 +714,7 @@ export function projectGenericRemixContext(image: TurnImage, inspection: Generic
   if (activeOverlayEntity && activeOverlayEntity.kind === "location" && activeOverlayEntity.anchor_id.startsWith("remix:")) {
     const parentLoc = entities.find((e) => e.id === activeOverlayEntity.anchor_id && e.kind === "location");
     if (parentLoc && parentLoc.kind === "location") {
-      roomEntities.push({ ...parentLoc, exit_label: `Back to ${parentLoc.label}` });
+      roomEntities.push({ ...parentLoc, exit_label: `Back to ${parentLoc.label}`.slice(0, 128).trimEnd() });
     }
   }
 
