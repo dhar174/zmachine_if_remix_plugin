@@ -1,9 +1,10 @@
 import { z } from "zod";
-import { RequestIdentity } from "../contracts.ts";
+import { RequestIdentity, canonicalJson } from "../contracts.ts";
 import { WorldNote } from "../world/projection.ts";
 
 export const contextLimits = Object.freeze({ bytes: 16 * 1024, facts: 32, memories: 16, recent: 10, recentEvents: 32, protections: 128 });
-export const maxGroundedClaims = 33; // Up to 32 world effects and one receipt outcome.
+export const maxGroundedClaims = 64; // World effects, receipt outcome, remix navigation, and chunked native output claims.
+export const maxTranscriptBytes = 32 * 1024;
 const version = z.literal("1.0.0");
 const id = z.string().min(1).max(256);
 const field = z.string().min(1).max(256);
@@ -61,17 +62,22 @@ export const TranscriptEntry = z.strictObject({
   generation_id: RequestIdentity.shape.generation_id,
   request_id: RequestIdentity.shape.request_id.nullable(),
   kind: z.enum(["opening", "native", "remix_only"]),
-  input: z.string().max(4096).nullable(),
-  native_output: z.array(z.string()),
+  input: z.string().max(32000).nullable(),
+  native_output: z.array(z.string().max(maxTranscriptBytes)).max(64),
   remix_events: z.array(z.string()).max(32),
   in_fiction_result: z.enum(["success", "failure", "unresolved"]).optional(),
   warnings: z.array(z.string()).max(32),
+  partial: z.boolean().optional(),
 });
 export const NativeTranscript = z.strictObject({
   entries: z.array(TranscriptEntry).max(64),
   truncated: z.boolean(),
   next_from_revision: revision.nullable(),
+  next_output_offset: z.int().nonnegative().nullable().optional(),
   total_entries: z.int().nonnegative(),
+  skipped_malformed: z.int().nonnegative().optional(),
+}).refine((value) => Buffer.byteLength(canonicalJson(value), "utf8") <= maxTranscriptBytes, {
+  message: "Transcript page exceeds 32 KiB cap.",
 });
 
 export const inspectionQuery = z.discriminatedUnion("kind", [
@@ -85,6 +91,7 @@ export const inspectionQuery = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("history"), limit: z.int().min(1).max(contextLimits.recent).optional() }),
   z.strictObject({ kind: z.literal("receipt"), ...receiptKey }),
   z.strictObject({ kind: z.literal("transcript"), from_revision: revision.optional(),
+    output_offset: z.int().nonnegative().optional(),
     limit: z.int().min(1).max(64).optional(), include_opening: z.boolean().optional() }),
   z.strictObject({ kind: z.literal("narration"), ...receiptKey,
     claims: z.array(z.strictObject({ evidence_id: id.nullable(), claim: submittedClaim })).max(16) }),

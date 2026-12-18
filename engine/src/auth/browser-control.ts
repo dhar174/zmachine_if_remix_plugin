@@ -102,24 +102,40 @@ export function browserControl(authority: Pick<Authority, "display" | "confirm" 
         if (from !== null && !/^(0|[1-9][0-9]*)$/u.test(from)) return reply(400, { error: "INVALID_CONTROL" });
         const fromRevision = from === null ? 0 : Number(from);
         if (!Number.isSafeInteger(fromRevision)) return reply(400, { error: "INVALID_CONTROL" });
-        const inspected = fixture.inspectFixture(access, { kind: "transcript", limit: 64, from_revision: fromRevision });
+        const offsetParam = url.searchParams.get("output_offset");
+        if (offsetParam !== null && !/^(0|[1-9][0-9]*)$/u.test(offsetParam)) return reply(400, { error: "INVALID_CONTROL" });
+        const outputOffset = offsetParam === null ? 0 : Number(offsetParam);
+        if (!Number.isSafeInteger(outputOffset)) return reply(400, { error: "INVALID_CONTROL" });
+        const inspected = fixture.inspectFixture(access, {
+          kind: "transcript", limit: 64, from_revision: fromRevision,
+          ...(outputOffset > 0 ? { output_offset: outputOffset } : {}),
+        });
         if (!inspected.ok || !inspected.value.transcript) return reply(404, { error: "UNAVAILABLE" });
-        const { entries, truncated, total_entries, next_from_revision } = inspected.value.transcript;
+        const { entries, truncated, total_entries, next_from_revision, next_output_offset } = inspected.value.transcript;
         const backHref = "/private-session?" + new URLSearchParams(scope.data).toString();
         const items = entries.map((entry) => {
           const label = entry.kind === "opening" ? "Opening" : `Revision ${entry.revision}`;
           const cmd = entry.input !== null ? `<p><strong>Input:</strong> <code>${escaped(entry.input)}</code></p>` : "";
           const text = entry.native_output.length > 0
             ? `<pre>${escaped(entry.native_output.join("\n"))}</pre>`
-            : "<p><em>No native output on this turn (remix-only action).</em></p>";
+            : entry.kind === "remix_only"
+              ? "<p><em>No native output on this turn (remix-only action).</em></p>"
+              : "<p><em>No native output produced on this turn.</em></p>";
+          const partialNote = entry.partial ? "<p><small>Continued on next page.</small></p>" : "";
           const remixNote = entry.remix_events.length > 0
             ? `<p><small>Remix events: ${escaped(entry.remix_events.join(", "))}</small></p>` : "";
-          return `<li><h3>${escaped(label)}</h3>${cmd}${text}${remixNote}</li>`;
+          return `<li><h3>${escaped(label)}</h3>${cmd}${text}${partialNote}${remixNote}</li>`;
         }).join("");
+        const nextParams = next_from_revision !== null ? new URLSearchParams({
+          ...scope.data,
+          from_revision: String(next_from_revision),
+          ...(next_output_offset !== null && next_output_offset !== undefined && next_output_offset > 0
+            ? { output_offset: String(next_output_offset) } : {}),
+        }) : undefined;
         page("Exact native transcript", `<p><a href="${escaped(backHref)}">Back to adventure</a></p>` +
           `<p>Showing ${entries.length} of ${total_entries} entries in this lineage slice${truncated ? " (more available)" : ""}.</p>` +
           (items ? `<ol>${items}</ol>` : "<p>No committed native output recorded yet.</p>") +
-          (next_from_revision !== null ? `<p><a href="${escaped("/private-session/transcript?" + new URLSearchParams({ ...scope.data, from_revision: String(next_from_revision) }).toString())}">Next page</a></p>` : ""));
+          (nextParams ? `<p><a href="${escaped("/private-session/transcript?" + nextParams.toString())}">Next page</a></p>` : ""));
         return;
       }
       if (fixture?.privateStories && request.method === "GET" && url.pathname === "/private-session") {
@@ -451,7 +467,7 @@ export function browserControl(authority: Pick<Authority, "display" | "confirm" 
       if (!session.csrf || (csrf ?? request.headers["x-csrf-token"]) !== session.csrf) {
         return reply(403, { error: "CONTROL_CSRF" });
       }
-      if (fixture?.privateZ5Beta && url.pathname === "/presentation-preference") {
+      if (fixture?.privateStories && fixture?.privateZ5Beta && url.pathname === "/presentation-preference") {
         const parsed = sessionRef.extend({ show_original_alongside: z.literal("yes").optional() }).safeParse(data);
         if (!parsed.success) return reply(400, { error: "INVALID_CONTROL" });
         const { show_original_alongside, ...reference } = parsed.data;

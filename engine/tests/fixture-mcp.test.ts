@@ -14,11 +14,13 @@ import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
 import { z } from "zod";
 import { Authority } from "../src/auth/authority.ts";
-import { OwnerId, canonicalDigest, canonicalJson } from "../src/contracts.ts";
+import { OwnerId, RequestIdentity, canonicalDigest, canonicalJson } from "../src/contracts.ts";
 import { decodePortable, encodePortable, importedSession } from "../src/fixture/portable-session.ts";
 import { compilerView, fixtureContext, receiptView } from "../src/fixture/session-contracts.ts";
-import { ContextMemory, FactSelection, NarrationCheck, NativeTranscript, ReadExplanation } from "../src/fixture/read-contracts.ts";
-import { createFixtureExecutor } from "../src/fixture/synthetic-world.ts";
+import { publicReference, redactPlayerWarnings } from "../src/fixture/context.ts";
+import { checkNarration, groundedReceipt } from "../src/fixture/narration.ts";
+import { ContextMemory, FactSelection, NarrationCheck, NativeTranscript, ReadExplanation, maxTranscriptBytes } from "../src/fixture/read-contracts.ts";
+import { createFixtureExecutor, fixtureImage } from "../src/fixture/synthetic-world.ts";
 import { fixtureServer } from "../src/mcp/server.ts";
 import { createDemoTrace } from "../src/mcp/demo-trace.ts";
 import { chunkBytes, inlineZ5Upload, pickerResourceUri, uploadComplete, uploadProgress } from "../src/mcp/inline-z5-upload.ts";
@@ -29,11 +31,11 @@ import { genericView, runGeneric } from "../src/native/generic.ts";
 import { lookupFixtureCapability } from "../src/native/inspector.ts";
 import { createNativeFixtureExecutor, openNativeFixture } from "../src/native/executor.ts";
 import { previewPolicy } from "../src/policy/policy-resolver.ts";
-import { TurnImage, failure } from "../src/turn/contracts.ts";
+import { DurableReceipt, TurnImage, failure } from "../src/turn/contracts.ts";
 import type { Access, FaultPoint, TurnExecutor } from "../src/turn/contracts.ts";
 import { TurnService } from "../src/turn/service.ts";
 import { defaultNativeInspectionProvider, type NativeInspectionProvider } from "../src/turn/z5-inspector.ts";
-import { branchKey } from "../src/turn/sqlite-turns.ts";
+import { branchKey, buildTranscriptPage } from "../src/turn/sqlite-turns.ts";
 import { atPedestal, bridgeContext } from "../src/turn/extension-bridge.ts";
 import { persistedTransitionValid } from "../src/world/history.ts";
 import { remixStateRef } from "../src/world/model.ts";
@@ -4987,6 +4989,214 @@ void test("#120 preserves lineage-aware exact native transcript, authenticated b
       },
     })).narration;
     assert.equal(missing.status, "UNRESOLVED");
+  } finally {
+    await fixture.close();
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+void test("#120 review regressions: transcript byte pagination, surrogate chunking, warnings redaction, and unresolved fallback", () => {
+  // 1. Oversized opening (> 32 KiB) and oversized committed turn with surrogate pairs paginate verbatim within 32 KiB.
+  const hugeOpening = "A".repeat(35_000) + "\uD83D\uDE00" + "B".repeat(5_000);
+  const hugeTurn = "X".repeat(34_000) + "\uD83D\uDE00" + "Y".repeat(6_000);
+  const genId = RequestIdentity.shape.generation_id.parse("generation:1");
+  const reqId = RequestIdentity.shape.request_id.parse("request:big-1");
+  const candidates = [
+    {
+      revision: 0, generation_id: genId, request_id: null, kind: "opening" as const,
+      input: null, native_output: [hugeOpening], remix_events: [], warnings: [],
+    },
+    {
+      revision: 1, generation_id: genId, request_id: reqId, kind: "native" as const,
+      input: "look", native_output: [hugeTurn], remix_events: [], in_fiction_result: "success" as const, warnings: [],
+    },
+  ];
+  const collect = (rev: number) => {
+    let offset: number | undefined = 0;
+    const parts: string[] = [];
+    let pages = 0;
+    while (pages < 10) {
+      pages += 1;
+      const slice = candidates.filter((entry) => entry.revision >= rev);
+      const page = buildTranscriptPage(slice, { limit: 32, outputOffset: offset, totalEntries: candidates.length });
+      assert.ok(Buffer.byteLength(canonicalJson(page), "utf8") <= maxTranscriptBytes);
+      const current = page.entries.find((entry) => entry.revision === rev);
+      assert.ok(current);
+      if (offset && offset > 0) assert.equal(current.input, null);
+      for (const seg of current.native_output) {
+        assert.ok(!/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/u.test(seg));
+        parts.push(seg);
+      }
+      if (page.next_from_revision === rev && page.next_output_offset !== null && page.next_output_offset !== undefined) {
+        assert.equal(current.partial, true);
+        offset = page.next_output_offset;
+        continue;
+      }
+      break;
+    }
+    assert.ok(pages >= 2);
+    return parts.join("");
+  };
+  assert.equal(collect(0), hugeOpening);
+  assert.equal(collect(1), hugeTurn);
+
+  // 2. Long native.output (> 4096 chars with surrogate pair at boundary 4095) chunks cleanly and grounds tail.
+  const longNative = "L".repeat(4095) + "\uD83D\uDE00" + "TAIL_MARKER";
+  const dummyRec = DurableReceipt.parse({
+    version: "1.0.0", rule_ids: [], capability_ids: ["native.play"],
+    input: "look " + "z".repeat(5000),
+    generic_remix: {
+      anchor: { location_scope: "checkpoint", anchor_id: "checkpoint", persists_on_revisit: false },
+      semantics: "archive-v2",
+      proposal: {
+        version: "1.0.0", owner_id: owner, session_id: "session:1", branch_id: "branch:1", generation_id: "generation:1",
+        request_id: "request:nav-tail", expected_revision: 0, expected_policy_revision: 0, mode: "PLAY",
+        operations: [
+          { kind: "native.line", text: "look" },
+          { kind: "remix.navigate", transition: "enter", target_id: "remix:alcove" },
+        ],
+        declared_effects: [], amendment: null,
+      },
+    },
+    recovery: { retry: "same_request", checkpoint: "checkpoint:1" },
+    receipt: {
+      version: "1.0.0", owner_id: owner, session_id: "session:1", branch_id: "branch:1", generation_id: "generation:1",
+      request_id: "request:nav-tail", status: "COMMITTED", revision: 1, policy_revision: 0,
+      pre_checkpoint: "checkpoint:0", post_checkpoint: "checkpoint:1",
+      native_output: [longNative], event_ids: [], narration_facts: [], time_cost: 1,
+      in_fiction_result: "success", visibility: "player", warnings: [],
+    },
+  });
+  assert.equal(dummyRec.input?.length, 5005);
+  const dummyImage = fixtureImage(owner);
+  const grounded = groundedReceipt(dummyRec, { image: dummyImage, worldChanged: false });
+  const nativeChunks = grounded.claims.filter((c) => c.claim.kind === "native.output");
+  assert.ok(nativeChunks.length >= 2);
+  assert.equal(nativeChunks.map((c) => c.claim.kind === "native.output" ? c.claim.text : "").join(""), longNative);
+  for (const chunk of nativeChunks) {
+    if (chunk.claim.kind === "native.output") {
+      assert.ok(!/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/u.test(chunk.claim.text));
+    }
+  }
+  assert.ok(grounded.claims.some((c) => c.claim.kind === "remix.navigate" && c.claim.transition === "enter" && c.claim.target_id === "remix:alcove"));
+
+  // 3. UNRESOLVED narration preserves receipt.native_output and softens empty-output summary.
+  const unresolvedWithOutput = checkNarration(receiptView.parse({
+    version: "1.0.0", session_id: "session:1", branch_id: "branch:1", generation_id: "generation:1", request_id: "request:unres",
+    status: "COMMITTED", revision: 1, policy_revision: 0, native_output: ["Exact native output."], event_ids: [],
+    narration_facts: [], time_cost: 1, in_fiction_result: "unresolved", warnings: [], rule_ids: [], capability_ids: [],
+  }), []);
+  assert.equal(unresolvedWithOutput.status, "UNRESOLVED");
+  assert.deepEqual(unresolvedWithOutput.fallback.native_output, ["Exact native output."]);
+  const unresolvedEmpty = checkNarration(undefined, []);
+  assert.equal(unresolvedEmpty.status, "UNRESOLVED");
+  assert.ok(!unresolvedEmpty.fallback.summary.includes("exact native output"));
+
+  // 4. Player warnings redact internal rule IDs.
+  const redacted = redactPlayerWarnings(["Best-effort judgment: rule:secret-1", "Plain warning"]);
+  assert.equal(redacted[0], "Best-effort judgment: " + publicReference("rule", "rule:secret-1"));
+  assert.equal(redacted[1], "Plain warning");
+});
+
+void test("#120 review regressions: presentation gate, legacy receipts, malformed degradation, and AC2 coverage", async () => {
+  const story = readFileSync(new URL("../../tests/fixtures/zmachine/two-room/two-room.z5", import.meta.url));
+  const directory = mkdtempSync(join(tmpdir(), "zirp-issue-120-reg-"));
+  const fixture = await harness(directory, true, undefined, "native-z5", Date.now, true, false, undefined, true);
+  const read = async (ref: { session_id: string; branch_id: string }) =>
+    context.parse(await fixture.call("get_turn_context", { version, ...ref })).context;
+  const transcriptResult = z.object({ transcript: NativeTranscript });
+  const narrationResult = z.object({ narration: NarrationCheck });
+  try {
+    const uploaded = take(await fixture.service.uploadBeta(owner, randomUUID(), "original", story));
+    const modified = uploaded.modified;
+    assert.equal((await fixture.post("/beta-version", { ...uploaded.original, version: "edit" })).status, 303);
+
+    // 1. /presentation-preference rejects unknown fields (400) and rejects Original branch (404).
+    assert.equal((await fixture.post("/presentation-preference", { ...modified, show_original_alongside: "yes", extra: "nope" })).status, 400);
+    assert.equal((await fixture.post("/presentation-preference", { ...uploaded.original, show_original_alongside: "yes" })).status, 404);
+
+    // 2. Owner-only edit receipt is excluded from player transcript.
+    const addItemReq = {
+      version,
+      target: { ...(await read(modified)).head, request_id: "request:owner-only-edit" },
+      action: { kind: "remix.entity", op: "add", entity_id: "remix:lantern", entity_kind: "item", label: "Brass Lantern", description: "A warm lantern." },
+    };
+    const stage = prepared.parse(await fixture.call("prepare_turn", addItemReq));
+    assert.equal((await fixture.post("/approve", { candidate: stage.candidate_id, digest: stage.diff_digest })).status, 200);
+    assert.equal(receipt.parse(await fixture.call("commit_turn", { ...addItemReq, candidate_id: stage.candidate_id, diff_digest: stage.diff_digest })).receipt.status, "COMMITTED");
+    assert.equal((await fixture.post("/beta-version", { ...modified, version: "modified" })).status, 303);
+
+    const playTurn = async (request_id: string, action: Record<string, unknown>) =>
+      receipt.parse(await fixture.call("play_adventure_turn", { version, target: { ...(await read(modified)).head, request_id }, action })).receipt;
+
+    // 3. AC2: failed/unsupported generic native command records exact native refusal.
+    const refused = await playTurn("request:xyzzy-refusal", { kind: "play", input: { kind: "line", text: "xyzzy" } });
+    // 4. Interact turn + legacy interact=success normalization check.
+    const interactTurn = await playTurn("request:interact-lantern", { kind: "remix.navigate", transition: "interact", target_id: "remix:lantern", text: "polish lantern" });
+    assert.equal(interactTurn.in_fiction_result, "unresolved");
+    // 5. Additional committed native turn to verify malformed-receipt degradation.
+    const lookTurn = await playTurn("request:long-input", { kind: "play", input: { kind: "line", text: "look" } });
+    assert.equal(lookTurn.status, "COMMITTED");
+
+    // Mutate stored receipts directly in SQLite to simulate: (a) legacy interact=success, (b) legacy empty-output native receipt without input, (c) malformed receipt.
+    const db = new DatabaseSync(join(directory, "fixture.sqlite"));
+    try {
+      const interactRow = db.prepare("SELECT id, receipt FROM requests WHERE json_extract(receipt, '$.receipt.request_id')=?").get("request:interact-lantern");
+      assert.ok(typeof interactRow?.id === "string" && typeof interactRow.receipt === "string");
+      const rawInteract = JSON.parse(interactRow.receipt) as Record<string, unknown> & { receipt: Record<string, unknown> };
+      rawInteract.receipt.in_fiction_result = "success";
+      db.prepare("UPDATE requests SET receipt=? WHERE id=?").run(JSON.stringify(rawInteract), interactRow.id);
+
+      const legacyRow = db.prepare("SELECT id, receipt FROM requests WHERE json_extract(receipt, '$.receipt.request_id')=?").get("request:xyzzy-refusal");
+      assert.ok(typeof legacyRow?.id === "string" && typeof legacyRow.receipt === "string");
+      const rawLegacy = JSON.parse(legacyRow.receipt) as Record<string, unknown> & { receipt: Record<string, unknown> };
+      delete rawLegacy.input;
+      rawLegacy.receipt.native_output = [];
+      db.prepare("UPDATE requests SET receipt=? WHERE id=?").run(JSON.stringify(rawLegacy), legacyRow.id);
+    } finally {
+      db.close();
+    }
+
+    // Legacy interact=success is normalized to unresolved and does not ground an outcome:success claim.
+    const interactEvidence = interactTurn.grounded_claims?.[0]?.evidence_id ?? "receipt:0";
+    const interactCheck = narrationResult.parse(await fixture.call("inspect_session", {
+      version, ...modified,
+      query: {
+        kind: "narration", generation_id: interactTurn.generation_id, request_id: interactTurn.request_id,
+        claims: [{ evidence_id: interactEvidence, claim: { kind: "outcome", result: "success" } }],
+      },
+    })).narration;
+    assert.equal(interactCheck.status, "FALLBACK");
+    assert.equal(interactCheck.defects[0]?.code, "UNSUPPORTED_CLAIM");
+    assert.ok(!interactCheck.fallback.claims.some((c) => c.claim.kind === "outcome"));
+
+    // Transcript excludes owner-only edit, classifies legacy empty-output native receipt as kind:"native", and renders kind-aware HTML.
+    const tr = transcriptResult.parse(await fixture.call("inspect_session", {
+      version, ...modified, query: { kind: "transcript" },
+    })).transcript;
+    assert.ok(!tr.entries.some((entry) => entry.request_id === "request:owner-only-edit"));
+    const legacyEntry = tr.entries.find((entry) => entry.request_id === "request:xyzzy-refusal");
+    assert.equal(legacyEntry?.kind, "native");
+    assert.equal(legacyEntry?.input, null);
+    assert.ok(refused.native_output.length > 0);
+    const queryStr = "session_id=" + encodeURIComponent(modified.session_id) + "&branch_id=" + encodeURIComponent(modified.branch_id);
+    const html = await (await fixture.get("/private-session/transcript?" + queryStr)).text();
+    assert.ok(html.includes("No native output produced on this turn."));
+
+    // Corrupt one receipt row to verify graceful degradation (skipped_malformed) without failing the whole transcript.
+    const db2 = new DatabaseSync(join(directory, "fixture.sqlite"));
+    try {
+      const badRow = db2.prepare("SELECT id FROM requests WHERE json_extract(receipt, '$.receipt.request_id')=?").get("request:long-input");
+      assert.ok(typeof badRow?.id === "string");
+      db2.prepare("UPDATE requests SET receipt=? WHERE id=?").run("{\"receipt\":{\"visibility\":\"player\"}}", badRow.id);
+    } finally {
+      db2.close();
+    }
+    const degraded = transcriptResult.parse(await fixture.call("inspect_session", {
+      version, ...modified, query: { kind: "transcript" },
+    })).transcript;
+    assert.equal(degraded.skipped_malformed, 1);
+    assert.ok(!degraded.entries.some((entry) => entry.request_id === "request:long-input"));
   } finally {
     await fixture.close();
     rmSync(directory, { recursive: true, force: true });

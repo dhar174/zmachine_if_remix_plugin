@@ -6,7 +6,8 @@ import type { CanonicalValue } from "../contracts.ts";
 import type { AuthorityRecords, AuthorityTables } from "../auth/authority.ts";
 import { DurableReceipt, Stage, TurnImage } from "./contracts.ts";
 import type { Access } from "./contracts.ts";
-import { NativeTranscript } from "../fixture/read-contracts.ts";
+import { redactPlayerWarnings } from "../fixture/context.ts";
+import { NativeTranscript, maxTranscriptBytes } from "../fixture/read-contracts.ts";
 import type { TranscriptEntry } from "../fixture/read-contracts.ts";
 import { recoveryResult, restoreIntent, savedSession } from "../fixture/recovery-contracts.ts";
 import type { RestoreIntent, RestoreResult, SavedSession } from "../fixture/recovery-contracts.ts";
@@ -28,6 +29,148 @@ const recoveryRow = z.object({
   digest: z.string(), intent: z.string().nullable(), approved: z.union([z.literal(0), z.literal(1)]),
   claim: z.string().nullable(), result: z.string().nullable(),
 });
+
+const isHighSurrogate = (code: number) => code >= 0xd800 && code <= 0xdbff;
+const isLowSurrogate = (code: number) => code >= 0xdc00 && code <= 0xdfff;
+const clampStart = (text: string, offset: number) =>
+  offset > 0 && offset < text.length && isLowSurrogate(text.charCodeAt(offset)) && isHighSurrogate(text.charCodeAt(offset - 1))
+    ? offset + 1 : Math.min(Math.max(offset, 0), text.length);
+const safeEnd = (text: string, start: number, end: number) =>
+  end > start && end < text.length && isHighSurrogate(text.charCodeAt(end - 1)) && isLowSurrogate(text.charCodeAt(end))
+    ? end - 1 : Math.min(Math.max(end, start), text.length);
+
+export function buildTranscriptPage(
+  candidates: z.infer<typeof TranscriptEntry>[],
+  options: { limit: number; outputOffset?: number; totalEntries: number; skippedMalformed?: number },
+): z.infer<typeof NativeTranscript> {
+  const limit = Math.min(Math.max(options.limit, 1), 64);
+  const outputOffset = Math.max(options.outputOffset ?? 0, 0);
+  const totalEntries = Math.max(options.totalEntries, 0);
+  const skippedMalformed = Math.max(options.skippedMalformed ?? 0, 0);
+
+  const build = (
+    entries: z.infer<typeof TranscriptEntry>[],
+    truncated: boolean,
+    nextFromRevision: number | null,
+    nextOutputOffset: number | null,
+  ) => ({
+    entries,
+    truncated,
+    next_from_revision: nextFromRevision,
+    next_output_offset: nextOutputOffset,
+    total_entries: totalEntries,
+    ...(skippedMalformed > 0 ? { skipped_malformed: skippedMalformed } : {}),
+  });
+  const fits = (
+    entries: z.infer<typeof TranscriptEntry>[],
+    truncated: boolean,
+    nextFromRevision: number | null,
+    nextOutputOffset: number | null,
+  ) => Buffer.byteLength(canonicalJson(build(entries, truncated, nextFromRevision, nextOutputOffset)), "utf8") <= maxTranscriptBytes;
+
+  if (candidates.length === 0) return NativeTranscript.parse(build([], false, null, null));
+
+  const entries: z.infer<typeof TranscriptEntry>[] = [];
+  let startIndex = 0;
+  const first = candidates[0]!;
+  const hasMoreAfterFirst = candidates.length > 1;
+  const firstFitsWhole = outputOffset === 0 &&
+    first.native_output.length <= 64 &&
+    fits([first], hasMoreAfterFirst, hasMoreAfterFirst ? candidates[1]!.revision : null, null);
+
+  if (firstFitsWhole) {
+    entries.push(first);
+    startIndex = 1;
+  } else {
+    const totalOutputChars = first.native_output.reduce((sum, seg) => sum + seg.length, 0);
+    if (outputOffset > 0 && outputOffset >= totalOutputChars) {
+      return buildTranscriptPage(candidates.slice(1), { limit, outputOffset: 0, totalEntries, skippedMalformed });
+    }
+    let baseEntry: z.infer<typeof TranscriptEntry> = outputOffset > 0
+      ? { ...first, input: null, native_output: [], partial: true }
+      : { ...first, native_output: [] };
+    if (outputOffset === 0 && baseEntry.input !== null) {
+      const reserve = first.native_output.length > 0 ? 2048 : 0;
+      const inputFits = (text: string) =>
+        Buffer.byteLength(canonicalJson(build([{ ...baseEntry, input: text, partial: true }], true, first.revision, totalOutputChars)), "utf8")
+        <= maxTranscriptBytes - reserve;
+      if (!inputFits(baseEntry.input)) {
+        let lo = 0;
+        let hi = baseEntry.input.length;
+        let best = 0;
+        while (lo <= hi) {
+          const mid = Math.floor((lo + hi) / 2);
+          const end = safeEnd(baseEntry.input, 0, mid);
+          if (inputFits(baseEntry.input.slice(0, end))) { best = end; lo = mid + 1; } else { hi = mid - 1; }
+        }
+        baseEntry = { ...baseEntry, input: baseEntry.input.slice(0, best), partial: true };
+      }
+    }
+    const slicedOutput: string[] = [];
+    let segStart = 0;
+    let consumed = outputOffset;
+    let hitLimit = false;
+    for (const seg of first.native_output) {
+      const segEnd = segStart + seg.length;
+      if (segEnd <= outputOffset) { segStart = segEnd; continue; }
+      const localStart = clampStart(seg, Math.max(0, outputOffset - segStart));
+      if (localStart >= seg.length) { segStart = segEnd; continue; }
+      if (slicedOutput.length >= 64) { hitLimit = true; break; }
+      const whole = seg.slice(localStart);
+      if (fits([{ ...baseEntry, native_output: [...slicedOutput, whole], partial: true }], true, first.revision, segEnd)) {
+        slicedOutput.push(whole);
+        consumed = segEnd;
+        segStart = segEnd;
+        continue;
+      }
+      let lo = localStart;
+      let hi = seg.length;
+      let best = localStart;
+      while (lo <= hi) {
+        const mid = Math.floor((lo + hi) / 2);
+        const end = safeEnd(seg, localStart, mid);
+        if (end <= localStart) { lo = mid + 1; continue; }
+        const piece = seg.slice(localStart, end);
+        if (fits([{ ...baseEntry, native_output: [...slicedOutput, piece], partial: true }], true, first.revision, segStart + end)) {
+          best = end;
+          lo = mid + 1;
+        } else {
+          hi = mid - 1;
+        }
+      }
+      if (best > localStart) {
+        slicedOutput.push(seg.slice(localStart, best));
+        consumed = segStart + best;
+      }
+      hitLimit = true;
+      break;
+    }
+    if (hitLimit && consumed < totalOutputChars) {
+      return NativeTranscript.parse(build(
+        [{ ...baseEntry, native_output: slicedOutput, partial: true }],
+        true,
+        first.revision,
+        consumed,
+      ));
+    }
+    entries.push({ ...baseEntry, native_output: slicedOutput, ...(outputOffset > 0 || baseEntry.partial ? { partial: true } : {}) });
+    startIndex = 1;
+  }
+
+  for (let i = startIndex; i < candidates.length; i++) {
+    const candidate = candidates[i]!;
+    if (entries.length >= limit) {
+      return NativeTranscript.parse(build(entries, true, candidate.revision, null));
+    }
+    const moreAfter = i + 1 < candidates.length;
+    const nextRev = moreAfter ? candidates[i + 1]!.revision : null;
+    if (candidate.native_output.length > 64 || !fits([...entries, candidate], moreAfter, nextRev, null)) {
+      return NativeTranscript.parse(build(entries, true, candidate.revision, null));
+    }
+    entries.push(candidate);
+  }
+  return NativeTranscript.parse(build(entries, false, null, null));
+}
 
 export class SQLiteTurns {
   private readonly db: DatabaseSync;
@@ -92,6 +235,7 @@ export class SQLiteTurns {
           "modified TEXT NOT NULL, upload_request TEXT NOT NULL, upload_digest TEXT NOT NULL, edit_open INTEGER NOT NULL DEFAULT 0, " +
           "PRIMARY KEY(owner,session), UNIQUE(owner,upload_request)) STRICT;" +
           "CREATE TABLE IF NOT EXISTS beta_browser_sessions (id TEXT PRIMARY KEY, owner TEXT NOT NULL, csrf TEXT NOT NULL, until INTEGER NOT NULL) STRICT;" +
+          "CREATE UNIQUE INDEX IF NOT EXISTS turn_request_checkpoint_unique ON requests(checkpoint) WHERE checkpoint IS NOT NULL;" +
           "PRAGMA user_version=5;",
         );
         this.db.prepare("INSERT INTO coordinator VALUES(1,?) ON CONFLICT(id) DO UPDATE SET token=excluded.token").run(this.token);
@@ -261,26 +405,33 @@ export class SQLiteTurns {
     return { records, scanLimited: rows[0]?.scan_limited === 1 };
   }
 
-  lineageTranscript(checkpoint: string, options: { fromRevision?: number; limit?: number; includeOpening?: boolean; playerOnly?: boolean } = {}) {
+  lineageTranscript(checkpoint: string, options: {
+    fromRevision?: number; outputOffset?: number; limit?: number; includeOpening?: boolean; playerOnly?: boolean;
+  } = {}) {
     const fromRevision = options.fromRevision ?? 0;
+    const outputOffset = options.outputOffset ?? 0;
     const limit = Math.min(Math.max(options.limit ?? 32, 1), 64);
     const includeOpening = options.includeOpening !== false;
     const playerOnly = options.playerOnly === true;
-    const maxBytes = 32 * 1024;
-    const rows = this.db.prepare(lineage + `
-      SELECT l.revision,c.body,r.receipt
-      FROM ancestry a JOIN checkpoint_links l ON l.id=a.id JOIN checkpoints c ON c.id=a.id
-      LEFT JOIN requests r ON r.checkpoint=a.id
-      ORDER BY l.revision ASC
-    `).all(checkpoint);
     const openingSchema = z.object({ opening: z.object({ output: z.array(z.string()) }) });
-    const all: z.infer<typeof TranscriptEntry>[] = [];
-    if (includeOpening && fromRevision === 0 && rows.length > 0) {
-      const firstBody = rows[0]?.body;
-      const parsedImg = typeof firstBody === "string" ? TurnImage.safeParse(parseJson(firstBody)) : undefined;
+    const countRow = this.db.prepare(lineage + `
+      SELECT COUNT(DISTINCT a.id) AS total
+      FROM ancestry a JOIN checkpoint_links l ON l.id=a.id JOIN requests r ON r.checkpoint=a.id
+      WHERE r.receipt IS NOT NULL AND l.revision>=?
+        AND (?=0 OR json_extract(r.receipt, '$.receipt.visibility')='player')
+    `).get(checkpoint, fromRevision, Number(playerOnly));
+    let totalEntries = typeof countRow?.total === "number" ? countRow.total : 0;
+    const candidates: z.infer<typeof TranscriptEntry>[] = [];
+    if (includeOpening && fromRevision === 0) {
+      const firstRow = this.db.prepare(lineage + `
+        SELECT c.body FROM ancestry a JOIN checkpoint_links l ON l.id=a.id JOIN checkpoints c ON c.id=a.id
+        ORDER BY l.revision ASC LIMIT 1
+      `).get(checkpoint);
+      const parsedImg = typeof firstRow?.body === "string" ? TurnImage.safeParse(parseJson(firstRow.body)) : undefined;
       const parsedOpening = parsedImg?.success ? openingSchema.safeParse(parsedImg.data.native) : undefined;
       if (parsedImg?.success && parsedOpening?.success && parsedOpening.data.opening.output.length > 0) {
-        all.push({
+        totalEntries += 1;
+        candidates.push({
           revision: 0,
           generation_id: parsedImg.data.checkpoint.generation_id,
           request_id: null,
@@ -292,45 +443,55 @@ export class SQLiteTurns {
         });
       }
     }
+    const receiptLimit = Math.max(1, limit - candidates.length + 1);
+    const rows = this.db.prepare(lineage + `
+      SELECT l.id,l.revision,r.receipt
+      FROM ancestry a JOIN checkpoint_links l ON l.id=a.id JOIN requests r ON r.checkpoint=a.id
+      WHERE r.receipt IS NOT NULL AND l.revision>=?
+        AND (?=0 OR json_extract(r.receipt, '$.receipt.visibility')='player')
+      ORDER BY l.revision ASC LIMIT ?
+    `).all(checkpoint, fromRevision, Number(playerOnly), receiptLimit);
+    const seen = new Set<string>();
+    let skippedMalformed = 0;
     for (const row of rows) {
-      if (row.receipt === null) continue;
-      const record = DurableReceipt.parse(parseJson(z.string().parse(row.receipt)));
+      const ckptId = typeof row.id === "string" ? row.id : "";
+      if (ckptId && seen.has(ckptId)) continue;
+      if (ckptId) seen.add(ckptId);
+      if (typeof row.receipt !== "string") { skippedMalformed += 1; continue; }
+      let parsedReceipt: ReturnType<typeof DurableReceipt.safeParse>;
+      try {
+        parsedReceipt = DurableReceipt.safeParse(parseJson(row.receipt));
+      } catch {
+        skippedMalformed += 1;
+        continue;
+      }
+      if (!parsedReceipt.success) { skippedMalformed += 1; continue; }
+      const record = parsedReceipt.data;
       if (record.receipt.revision < fromRevision) continue;
       if (playerOnly && record.receipt.visibility !== "player") continue;
       const input = record.input ?? null;
-      const isRemixTurn = record.generic_remix !== undefined || record.bridge !== undefined ||
-        (record.receipt.native_output.length === 0 && input === null);
+      const isNativeTurn = record.receipt.native_output.length > 0 || input !== null ||
+        record.generic_native_advance !== undefined ||
+        record.capability_ids.some((cap) => cap.includes("native"));
+      const isRemixTurn = record.generic_remix !== undefined || record.bridge !== undefined || !isNativeTurn;
       const remixEvents = isRemixTurn
         ? (record.receipt.event_ids.length > 0 ? record.receipt.event_ids.slice(0, 32)
-          : record.generic_remix ? [record.generic_remix.proposal.operations[0]?.kind ?? "remix"] : [])
+          : record.generic_remix ? record.generic_remix.proposal.operations.map((op) => op.kind).slice(0, 32) : [])
         : [];
-      all.push({
+      const rawWarnings = record.receipt.warnings.slice(0, 32);
+      candidates.push({
         revision: record.receipt.revision,
         generation_id: record.receipt.generation_id,
         request_id: record.receipt.request_id,
-        kind: record.receipt.native_output.length > 0 || input !== null ? "native" : "remix_only",
+        kind: isNativeTurn ? "native" : "remix_only",
         input,
         native_output: record.receipt.native_output,
         remix_events: remixEvents,
         in_fiction_result: record.receipt.in_fiction_result,
-        warnings: record.receipt.warnings.slice(0, 32),
+        warnings: playerOnly ? redactPlayerWarnings(rawWarnings) : rawWarnings,
       });
     }
-    const entries: z.infer<typeof TranscriptEntry>[] = [];
-    let usedBytes = 0;
-    let truncated = false;
-    let nextFromRevision: number | null = null;
-    for (const entry of all) {
-      const size = Buffer.byteLength(canonicalJson(entry), "utf8");
-      if (entries.length >= limit || (entries.length > 0 && usedBytes + size > maxBytes)) {
-        truncated = true;
-        nextFromRevision = entry.revision;
-        break;
-      }
-      entries.push(entry);
-      usedBytes += size;
-    }
-    return NativeTranscript.parse({ entries, truncated, next_from_revision: nextFromRevision, total_entries: all.length });
+    return buildTranscriptPage(candidates, { limit, outputOffset, totalEntries, skippedMalformed });
   }
 
   isAncestor(checkpoint: string, historical: string): boolean {

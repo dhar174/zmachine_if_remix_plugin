@@ -4,7 +4,7 @@ import { adventurePlayAction, capture, compilationRecord, compilerView, fixtureC
   receiptView, requestAction, sessionRef, sourceRecord, subset, target } from "../fixture/session-contracts.ts";
 import { fixtureGuards, fixtureImage, fixtureNativeWrite, fixtureRoom, fixtureStory, rulesFixtureImage } from "../fixture/synthetic-world.ts";
 import type { FixtureProfile } from "../fixture/synthetic-world.ts";
-import { activeRules, buildRetrieval, FixtureContextIndex, publicReference, recentKnowledge, readSources, ruleSummary, selectFact,
+import { activeRules, buildRetrieval, FixtureContextIndex, publicReference, recentKnowledge, redactPlayerWarnings, readSources, ruleSummary, selectFact,
   visibleRules } from "../fixture/context.ts";
 import { checkNarration, groundedReceipt } from "../fixture/narration.ts";
 import { contextLimits } from "../fixture/read-contracts.ts";
@@ -45,7 +45,7 @@ import { brassKeyRelocation, observeRelocation, relocationCoverage, relocationDe
 import { BridgeAction, isBridgeAction, pedestalAnchor, pedestalCapability } from "./bridge-contracts.ts";
 import { atPedestal, bridgeContext, bridgeReceipt, publicBridge } from "./extension-bridge.ts";
 import { worldInspection } from "../world/projection.ts";
-import { SQLiteTurns, branchKey } from "./sqlite-turns.ts";
+import { SQLiteTurns, branchKey, buildTranscriptPage } from "./sqlite-turns.ts";
 import type { TurnStore } from "./sqlite-turns.ts";
 import { saveId } from "../fixture/recovery-contracts.ts";
 import { FixtureRecovery } from "../fixture/recovery.ts";
@@ -773,6 +773,8 @@ export class TurnService {
   setPresentationPreference(access: Access, showOriginal: boolean): Result<void> {
     return this.atomic(() => {
       if (!this.fixtureBase(access)) return invalid();
+      const beta = this.store.betaAdventure(access);
+      if (!beta || access.branch_id !== beta.modified) return invalid();
       this.store.saveFixtureRecord("presentation", branchKey(access), showOriginal);
       return ok(undefined);
     });
@@ -1144,14 +1146,17 @@ export class TurnService {
                 const parsed = nativePayload.safeParse(image.native);
                 return parsed.success && parsed.data.opening.output.length > 0 ? parsed.data.opening.output : undefined;
               })() : undefined;
-            view.transcript = {
-              entries: opening ? [{ revision: image.checkpoint.revision, generation_id: image.checkpoint.generation_id,
-                request_id: null, kind: "opening", input: null, native_output: opening, remix_events: [], warnings: [] }] : [],
-              truncated: false, next_from_revision: null, total_entries: opening ? 1 : 0,
-            };
+            const candidates = opening ? [{ revision: image.checkpoint.revision, generation_id: image.checkpoint.generation_id,
+              request_id: null, kind: "opening" as const, input: null, native_output: opening, remix_events: [], warnings: [] }] : [];
+            view.transcript = buildTranscriptPage(candidates, {
+              limit: query.limit ?? 32,
+              ...(query.output_offset !== undefined ? { outputOffset: query.output_offset } : {}),
+              totalEntries: candidates.length,
+            });
           } else {
             view.transcript = this.store.lineageTranscript(checkpoint_id, {
               ...(query.from_revision !== undefined ? { fromRevision: query.from_revision } : {}),
+              ...(query.output_offset !== undefined ? { outputOffset: query.output_offset } : {}),
               ...(query.limit !== undefined ? { limit: query.limit } : {}),
               ...(query.include_opening !== undefined ? { includeOpening: query.include_opening } : {}),
               playerOnly: true,
@@ -1206,7 +1211,8 @@ export class TurnService {
         nativePayload.parse(validTransition.image.native).checkpoint, brassKeyRelocation) : undefined;
     const event = relocation?.ok && NativeRelocationEvent.safeParse(relocation.value.events[0]);
     const rule_ids = editor ? record.rule_ids : record.rule_ids.map((id) => publicReference("rule", id));
-    return receiptView.parse({ ...base, native_output, event_ids, narration_facts: facts, warnings,
+    const visibleWarnings = editor ? warnings : redactPlayerWarnings(warnings);
+    return receiptView.parse({ ...base, native_output, event_ids, narration_facts: facts, warnings: visibleWarnings,
       rule_ids, capability_ids: record.capability_ids,
       ...(event && event.success ? { native_relocation: { item_id: event.data.item_id, from_id: event.data.from_id,
         to_id: event.data.to_id, pre_checkpoint: record.receipt.pre_checkpoint, post_checkpoint: record.receipt.post_checkpoint } } : {}),
@@ -1603,10 +1609,12 @@ export class TurnService {
       const candidate = next.value;
       const events = executed.value.events.map((event) => jsonEvent.parse(event));
       const bridge = bridgeReceipt(image, candidate, crossing?.kind);
-      const nativeInputOp = stage.proposal.operations.find((op) => op.kind === "native.line" || op.kind === "native.character");
+      const nativeInputOps = stage.proposal.operations.filter((op) => op.kind === "native.line" || op.kind === "native.character");
+      if (nativeInputOps.length > 1) return invalid();
+      const nativeInputOp = nativeInputOps[0];
       const nativeInput = nativeInputOp?.kind === "native.line" ? nativeInputOp.text
         : nativeInputOp?.kind === "native.character" ? nativeInputOp.value : undefined;
-      const receipt = DurableReceipt.parse({
+      const parsedReceipt = DurableReceipt.safeParse({
         version: "1.0.0", rule_ids: plan.trace.rule_ids, capability_ids: plan.trace.capability_ids,
         ...(crossing || plan.world_mode && (candidate.checkpoint.bridge?.owner === "remix" || candidate.snapshot.world?.version === "2.0.0") ?
           { world_proposal: stage.proposal } : {}),
@@ -1627,6 +1635,8 @@ export class TurnService {
           warnings: plan.trace.semantic.filter(({ outcome }) => outcome === "best_effort").map(({ rule_id }) => "Best-effort judgment: " + rule_id),
         },
       });
+      if (!parsedReceipt.success) return invalid();
+      const receipt = parsedReceipt.data;
       this.fault("before_checkpoint");
       const staged = this.atomic(() => {
         if (expired()) return timedOut();
