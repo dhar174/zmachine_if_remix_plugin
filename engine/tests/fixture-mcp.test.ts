@@ -20,6 +20,7 @@ import { compilerView, fixtureContext, receiptView } from "../src/fixture/sessio
 import { publicReference, redactPlayerWarnings } from "../src/fixture/context.ts";
 import { checkNarration, groundedReceipt } from "../src/fixture/narration.ts";
 import { ContextMemory, FactSelection, NarrationCheck, NativeTranscript, ReadExplanation, maxTranscriptBytes } from "../src/fixture/read-contracts.ts";
+import { restoreIntent, restoreResult } from "../src/fixture/recovery-contracts.ts";
 import { createFixtureExecutor, fixtureImage } from "../src/fixture/synthetic-world.ts";
 import { fixtureServer } from "../src/mcp/server.ts";
 import { createDemoTrace } from "../src/mcp/demo-trace.ts";
@@ -35,7 +36,7 @@ import { DurableReceipt, TurnImage, failure } from "../src/turn/contracts.ts";
 import type { Access, FaultPoint, TurnExecutor } from "../src/turn/contracts.ts";
 import { TurnService } from "../src/turn/service.ts";
 import { defaultNativeInspectionProvider, type NativeInspectionProvider } from "../src/turn/z5-inspector.ts";
-import { SQLiteTurns, branchKey, buildTranscriptPage } from "../src/turn/sqlite-turns.ts";
+import { SQLiteTurns, activeLineageBackfillBatch, branchKey, buildTranscriptPage } from "../src/turn/sqlite-turns.ts";
 import { atPedestal, bridgeContext } from "../src/turn/extension-bridge.ts";
 import { persistedTransitionValid } from "../src/world/history.ts";
 import { remixStateRef } from "../src/world/model.ts";
@@ -5245,7 +5246,7 @@ void test("#120 re-review regressions: lossless multibyte input pagination, boun
   assert.equal(inParts.join(""), longMultiByteInput);
   assert.equal(outParts.join(""), hugeOutput);
 
-  // 2. Bounded DB work on a 300-turn lineage + malformed/invalid JSON continuation with limit=1.
+  // 2. Bounded incremental backfill for an existing unindexed 300-turn lineage + schema-invalid & invalid JSON rebuild + publishRestore.
   const directory = mkdtempSync(join(tmpdir(), "zirp-issue-120-long-"));
   const dbPath = join(directory, "turns.sqlite");
   const store = new SQLiteTurns(dbPath);
@@ -5255,13 +5256,12 @@ void test("#120 re-review regressions: lossless multibyte input pagination, boun
     store.initialize(baseImg);
     const db = new DatabaseSync(dbPath);
     try {
-      // Populate 300 revisions in checkpoints, checkpoint_links, requests, active_lineage, active_lineage_meta.
+      // Populate 300 revisions in checkpoints, checkpoint_links, requests ONLY (simulate an existing unindexed DB).
       const totalTurns = 300;
       let prevCkpt: string = baseImg.checkpoint.checkpoint_id;
       const insertCkpt = db.prepare("INSERT INTO checkpoints(id,digest,body,published,claim) VALUES(?,?,?,1,NULL)");
       const insertLink = db.prepare("INSERT INTO checkpoint_links(id,parent,generation,branch,revision,origin) VALUES(?,?,?,?,?,NULL)");
       const insertReq = db.prepare("INSERT INTO requests(id,envelope,receipt,checkpoint) VALUES(?,?,?,?)");
-      const insertActive = db.prepare("INSERT INTO active_lineage(branch,revision,checkpoint,is_player) VALUES(?,?,?,1)");
       db.exec("BEGIN");
       for (let rev = 1; rev <= totalTurns; rev++) {
         const ckptId = `checkpoint:long-${rev}`;
@@ -5281,12 +5281,46 @@ void test("#120 re-review regressions: lossless multibyte input pagination, boun
         insertCkpt.run(ckptId, "0".repeat(64), "{}");
         insertLink.run(ckptId, prevCkpt, baseImg.snapshot.head.generation_id, branch, rev);
         insertReq.run(reqKey, "", canonicalJson(rec), ckptId);
-        insertActive.run(branch, rev, ckptId);
         prevCkpt = ckptId;
       }
       db.prepare("UPDATE heads SET checkpoint=? WHERE branch=?").run(prevCkpt, branch);
-      db.prepare("UPDATE active_lineage_meta SET head=?,player_count=?,all_count=? WHERE branch=?").run(prevCkpt, totalTurns, totalTurns, branch);
+      // Clear active_lineage & active_lineage_meta so production ensureActiveLineage() must backfill from scratch.
+      db.prepare("DELETE FROM active_lineage WHERE branch=?").run(branch);
+      db.prepare("DELETE FROM active_lineage_meta WHERE branch=?").run(branch);
+      // Corrupt rev 151 (syntactically invalid JSON), rev 152 (schema-invalid JSON without visibility),
+      // and rev 153 (schema-invalid JSON with visibility) between valid turns 150 and 154.
+      db.prepare("UPDATE requests SET receipt=? WHERE checkpoint=?").run("{not valid json", "checkpoint:long-151");
+      db.prepare("UPDATE requests SET receipt=? WHERE checkpoint=?").run("{\"broken\":true}", "checkpoint:long-152");
+      db.prepare("UPDATE requests SET receipt=? WHERE checkpoint=?").run("{\"receipt\":{\"visibility\":\"player\"}}", "checkpoint:long-153");
       db.exec("COMMIT");
+
+      const indexedCount = () => Number((db.prepare("SELECT COUNT(*) AS n FROM active_lineage WHERE branch=?").get(branch) as { n: number }).n);
+      const backfillCkpt = () => (db.prepare("SELECT backfill_checkpoint FROM active_lineage_meta WHERE branch=?").get(branch) as { backfill_checkpoint: string | null } | undefined)?.backfill_checkpoint ?? null;
+
+      // First read on unindexed 300-turn lineage must perform bounded work (<= activeLineageBackfillBatch rows).
+      const firstPage = store.lineageTranscript(prevCkpt, { fromRevision: 150, limit: 1, includeOpening: false, playerOnly: true });
+      assert.ok(indexedCount() <= activeLineageBackfillBatch, `expected bounded first step <= ${activeLineageBackfillBatch}, got ${indexedCount()}`);
+      assert.notEqual(backfillCkpt(), null, "backfill should still be in progress after first bounded step");
+      assert.deepEqual(firstPage.entries, []);
+      assert.equal(firstPage.truncated, true);
+      assert.equal(firstPage.next_from_revision, 150);
+
+      // Follow continuation through bounded backfill and across all 3 malformed rows (invalid + schema-invalid JSON).
+      const seenRevs: number[] = [];
+      let totalSkipped = firstPage.skipped_malformed ?? 0;
+      let fromRev = firstPage.next_from_revision;
+      for (let step = 0; step < 12 && seenRevs.length < 4; step++) {
+        const p = store.lineageTranscript(prevCkpt, { fromRevision: fromRev, limit: 1, includeOpening: false, playerOnly: true });
+        for (const e of p.entries) seenRevs.push(e.revision);
+        totalSkipped += p.skipped_malformed ?? 0;
+        assert.equal(p.truncated, true);
+        assert.ok(p.next_from_revision !== null);
+        fromRev = p.next_from_revision;
+      }
+      assert.deepEqual(seenRevs, [150, 154, 155, 156]);
+      assert.ok(totalSkipped >= 3, `expected >= 3 skipped malformed rows across rebuild, got ${totalSkipped}`);
+      assert.equal(backfillCkpt(), null, "backfill should complete after bounded steps");
+      assert.equal(indexedCount(), totalTurns + 1);
 
       // Verify EXPLAIN QUERY PLAN uses the indexed active_lineage_player range scan (no recursive CTE or full scan).
       const plan = db.prepare(`
@@ -5299,24 +5333,69 @@ void test("#120 re-review regressions: lossless multibyte input pagination, boun
       assert.ok(plan.includes("active_lineage_player"), plan);
       assert.ok(!plan.includes("SCAN active_lineage"), plan);
 
-      // Corrupt revisions 151 (syntactically invalid JSON) and 152 (schema-invalid JSON) between valid turns 150 and 153.
-      db.prepare("UPDATE requests SET receipt=? WHERE checkpoint=?").run("{not valid json", "checkpoint:long-151");
-      db.prepare("UPDATE requests SET receipt=? WHERE checkpoint=?").run("{\"receipt\":{\"visibility\":\"player\"}}", "checkpoint:long-152");
+      // 3. Exercise actual publishRestore() production path: fast-path restore (<= 128 abandoned) and bounded long-jump restore (> 128 abandoned).
+      const runRestore = (recId: string, baseCkpt: string, baseRev: number, saveCkpt: string, saveRev: number, newRev: number) => {
+        const claim = `claim:${recId}`;
+        const newGen = `generation:restore-${newRev}`;
+        const saveIdVal = `save:${randomUUID()}`;
+        const restoreIdVal = `restore:${randomUUID()}`;
+        const restoredImg = TurnImage.parse({
+          ...baseImg,
+          checkpoint: {
+            ...baseImg.checkpoint, generation_id: newGen, revision: newRev,
+            checkpoint_id: `checkpoint:restore-${newRev}`, history_ref: `history:restore-${newRev}`,
+          },
+          snapshot: {
+            ...baseImg.snapshot, mode: "PLAY",
+            head: { ...baseImg.snapshot.head, generation_id: newGen, expected_revision: newRev },
+          },
+        });
+        const intent = restoreIntent.parse({
+          id: restoreIdVal,
+          target: {
+            session_id: baseImg.snapshot.head.session_id, branch_id: baseImg.snapshot.head.branch_id,
+            generation_id: baseImg.snapshot.head.generation_id, expected_revision: baseRev,
+            expected_policy_revision: 0, request_id: `request:${recId}`,
+          },
+          base: baseCkpt,
+          base_digest: "0".repeat(64),
+          save: {
+            version: "1.0.0", save_id: saveIdVal, checkpoint: saveCkpt, digest: "0".repeat(64),
+            head: {
+              owner_id: owner, session_id: baseImg.snapshot.head.session_id, branch_id: baseImg.snapshot.head.branch_id,
+              generation_id: baseImg.snapshot.head.generation_id, expected_revision: saveRev, expected_policy_revision: 0,
+            },
+          },
+          epoch: 1,
+          expires: Date.now() + 60_000,
+        });
+        const result = restoreResult.parse({
+          status: "RESTORED", save_id: saveIdVal, request_id: intent.target.request_id,
+          head: { session_id: restoredImg.snapshot.head.session_id, branch_id: restoredImg.snapshot.head.branch_id, generation_id: newGen, expected_revision: newRev, expected_policy_revision: 0 },
+          restored_from: { session_id: baseImg.snapshot.head.session_id, branch_id: baseImg.snapshot.head.branch_id, generation_id: baseImg.snapshot.head.generation_id, expected_revision: saveRev, expected_policy_revision: 0 },
+          previous_head: { session_id: baseImg.snapshot.head.session_id, branch_id: baseImg.snapshot.head.branch_id, generation_id: baseImg.snapshot.head.generation_id, expected_revision: baseRev, expected_policy_revision: 0 },
+        });
+        db.prepare("INSERT INTO recovery_requests(id,digest,approval_id,intent,approved,claim,result) VALUES(?,?,?,?,1,?,NULL)")
+          .run(recId, "0".repeat(64), `approval:${recId}`, canonicalJson(intent), claim);
+        store.insertCheckpoint(restoredImg, claim);
+        store.publishRestore(recId, claim, intent, restoredImg, result);
+        return restoredImg.checkpoint.checkpoint_id;
+      };
 
-      // Paginate with limit=1 across the malformed gap: must never throw and must continue to 153 and 154.
-      const seenRevs: number[] = [];
-      let totalSkipped = 0;
-      let fromRev = 150;
-      for (let step = 0; step < 4; step++) {
-        const p = store.lineageTranscript(prevCkpt, { fromRevision: fromRev, limit: 1, includeOpening: false, playerOnly: true });
-        for (const e of p.entries) seenRevs.push(e.revision);
-        totalSkipped += p.skipped_malformed ?? 0;
-        assert.equal(p.truncated, true);
-        assert.ok(p.next_from_revision !== null);
-        fromRev = p.next_from_revision;
-      }
-      assert.deepEqual(seenRevs, [150, 153, 154, 155]);
-      assert.ok(totalSkipped >= 2);
+      // 3a. Fast-path restore: rewind 10 turns (rev 300 -> rev 290) without walking full ancestry.
+      const fastRestoredHead = runRestore("rec-fast", prevCkpt, 300, "checkpoint:long-290", 290, 301);
+      assert.equal(backfillCkpt(), null, "fast-path restore should preserve complete index");
+      const fastPage = store.lineageTranscript(fastRestoredHead, { fromRevision: 289, limit: 10, includeOpening: false, playerOnly: true });
+      assert.deepEqual(fastPage.entries.map((e) => e.revision), [289, 290]);
+      assert.equal(fastPage.truncated, false);
+
+      // 3b. Bounded long-jump restore: rewind > 128 turns (rev 301 -> rev 140) must seed at most activeLineageBackfillBatch rows.
+      const longRestoredHead = runRestore("rec-long", fastRestoredHead, 301, "checkpoint:long-140", 140, 302);
+      assert.ok(indexedCount() <= activeLineageBackfillBatch, `expected bounded restore seed <= ${activeLineageBackfillBatch}, got ${indexedCount()}`);
+      assert.notEqual(backfillCkpt(), null, "long-jump restore should leave older ancestry for bounded backfill");
+      const longTailPage = store.lineageTranscript(longRestoredHead, { fromRevision: 138, limit: 10, includeOpening: false, playerOnly: true });
+      assert.deepEqual(longTailPage.entries.map((e) => e.revision), [138, 139, 140]);
+      assert.equal(longTailPage.truncated, false);
     } finally {
       db.close();
     }
