@@ -313,15 +313,26 @@ export class SQLiteTurns {
           const details = duplicateCkpts.map((row) => `${String(row.checkpoint)} (${String(row.n)} rows)`).join(", ");
           throw new Error(`Cannot migrate turn database: duplicate non-null requests.checkpoint values found: ${details}.`);
         }
-        const activeCols = this.db.prepare("PRAGMA table_info(active_lineage)").all();
-        if (version < 6 || (activeCols.length > 0 && !activeCols.some((col) => col.name === "index_gen"))) {
+        const expectedActiveLineageCols = [
+          "branch", "index_gen", "revision", "checkpoint", "is_player", "is_valid", "is_valid_player", "ord_all", "ord_player",
+        ];
+        const expectedActiveLineageMetaCols = [
+          "branch", "index_gen", "head", "has_opening", "player_count", "all_count", "backfill_checkpoint",
+          "indexed_count", "min_revision", "head_ord_all", "head_ord_player", "backfill_ord_all", "backfill_ord_player", "has_stale",
+        ];
+        const activeCols = new Set(this.db.prepare("PRAGMA table_info(active_lineage)").all().map((col) => String(col.name)));
+        const metaCols = new Set(this.db.prepare("PRAGMA table_info(active_lineage_meta)").all().map((col) => String(col.name)));
+        const activeSchemaMismatch = activeCols.size > 0 && expectedActiveLineageCols.some((name) => !activeCols.has(name));
+        const metaSchemaMismatch = metaCols.size > 0 && expectedActiveLineageMetaCols.some((name) => !metaCols.has(name));
+        if (version < 6 || activeSchemaMismatch || metaSchemaMismatch) {
           this.db.exec("DROP TABLE IF EXISTS active_lineage; DROP TABLE IF EXISTS active_lineage_meta;");
         }
         this.db.exec(
-          "CREATE TABLE IF NOT EXISTS active_lineage (branch TEXT NOT NULL, index_gen INTEGER NOT NULL DEFAULT 1, revision INTEGER NOT NULL, checkpoint TEXT NOT NULL REFERENCES checkpoints(id), is_player INTEGER NOT NULL DEFAULT 0, is_valid INTEGER NOT NULL DEFAULT 0, is_valid_player INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(branch,index_gen,revision)) STRICT;" +
+          "CREATE TABLE IF NOT EXISTS active_lineage (branch TEXT NOT NULL, index_gen INTEGER NOT NULL DEFAULT 1, revision INTEGER NOT NULL, checkpoint TEXT NOT NULL REFERENCES checkpoints(id), is_player INTEGER NOT NULL DEFAULT 0, is_valid INTEGER NOT NULL DEFAULT 0, is_valid_player INTEGER NOT NULL DEFAULT 0, ord_all INTEGER NOT NULL DEFAULT 0, ord_player INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(branch,index_gen,revision)) STRICT;" +
           "CREATE INDEX IF NOT EXISTS active_lineage_player ON active_lineage(branch,index_gen,is_player,revision);" +
           "CREATE INDEX IF NOT EXISTS active_lineage_checkpoint ON active_lineage(branch,index_gen,checkpoint);" +
-          "CREATE TABLE IF NOT EXISTS active_lineage_meta (branch TEXT PRIMARY KEY, index_gen INTEGER NOT NULL DEFAULT 1, head TEXT NOT NULL REFERENCES checkpoints(id), has_opening INTEGER NOT NULL DEFAULT 0, player_count INTEGER NOT NULL DEFAULT 0, all_count INTEGER NOT NULL DEFAULT 0, backfill_checkpoint TEXT) STRICT;" +
+          "CREATE TABLE IF NOT EXISTS active_lineage_meta (branch TEXT PRIMARY KEY, index_gen INTEGER NOT NULL DEFAULT 1, head TEXT NOT NULL REFERENCES checkpoints(id), has_opening INTEGER NOT NULL DEFAULT 0, player_count INTEGER NOT NULL DEFAULT 0, all_count INTEGER NOT NULL DEFAULT 0, backfill_checkpoint TEXT, indexed_count INTEGER NOT NULL DEFAULT 0, min_revision INTEGER, head_ord_all INTEGER NOT NULL DEFAULT 0, head_ord_player INTEGER NOT NULL DEFAULT 0, backfill_ord_all INTEGER NOT NULL DEFAULT 0, backfill_ord_player INTEGER NOT NULL DEFAULT 0, has_stale INTEGER NOT NULL DEFAULT 0) STRICT;" +
+          "CREATE INDEX IF NOT EXISTS active_lineage_meta_stale ON active_lineage_meta(has_stale) WHERE has_stale=1;" +
           "CREATE UNIQUE INDEX IF NOT EXISTS turn_request_checkpoint_unique ON requests(checkpoint) WHERE checkpoint IS NOT NULL;" +
           "PRAGMA user_version=6;",
         );
@@ -524,20 +535,29 @@ export class SQLiteTurns {
     return { hasReceipt: true, isPlayer: 1, isValid: 0, isValidPlayer: 0 };
   }
 
-  private pruneStaleActiveLineage(branch: string, activeGen: number, maxRows = activeLineageBackfillBatch): void {
-    this.db.prepare(
-      "DELETE FROM active_lineage WHERE rowid IN (SELECT rowid FROM active_lineage WHERE branch=? AND index_gen<>? LIMIT ?)",
-    ).run(branch, activeGen, Math.max(1, maxRows));
+  private pruneStaleActiveLineage(branch: string, activeGen: number, maxRows = activeLineageBackfillBatch): number {
+    const bound = Math.max(1, maxRows);
+    const deleted = this.db.prepare(
+      "DELETE FROM active_lineage WHERE rowid IN (SELECT rowid FROM active_lineage WHERE branch=? AND index_gen<? ORDER BY index_gen ASC, revision ASC LIMIT ?)",
+    ).run(branch, activeGen, bound);
+    const removed = Number(deleted.changes);
+    if (removed < bound) {
+      this.db.prepare("UPDATE active_lineage_meta SET has_stale=0 WHERE branch=? AND index_gen=?").run(branch, activeGen);
+    }
+    return removed;
   }
 
   private readActiveLineageMeta(branch: string): {
     indexGen: number; hasOpening: boolean; playerCount: number; allCount: number; backfillComplete: boolean;
+    indexedCount: number; minRevision: number | null; headOrdAll: number; headOrdPlayer: number; hasStale: boolean;
   } | undefined {
     const meta = this.db.prepare(
-      "SELECT index_gen,head,has_opening,player_count,all_count,backfill_checkpoint FROM active_lineage_meta WHERE branch=?",
+      "SELECT index_gen,head,has_opening,player_count,all_count,backfill_checkpoint,indexed_count,min_revision,head_ord_all,head_ord_player,has_stale FROM active_lineage_meta WHERE branch=?",
     ).get(branch);
     if (!meta || typeof meta.index_gen !== "number" || typeof meta.has_opening !== "number" ||
-        typeof meta.player_count !== "number" || typeof meta.all_count !== "number") {
+        typeof meta.player_count !== "number" || typeof meta.all_count !== "number" ||
+        typeof meta.indexed_count !== "number" || typeof meta.head_ord_all !== "number" ||
+        typeof meta.head_ord_player !== "number" || typeof meta.has_stale !== "number") {
       return undefined;
     }
     return {
@@ -546,16 +566,24 @@ export class SQLiteTurns {
       playerCount: meta.player_count,
       allCount: meta.all_count,
       backfillComplete: meta.backfill_checkpoint === null || meta.backfill_checkpoint === undefined,
+      indexedCount: meta.indexed_count,
+      minRevision: typeof meta.min_revision === "number" ? meta.min_revision : null,
+      headOrdAll: meta.head_ord_all,
+      headOrdPlayer: meta.head_ord_player,
+      hasStale: meta.has_stale === 1,
     };
   }
 
   private stepActiveLineageBackfill(branch: string, maxSteps = activeLineageBackfillBatch): {
     indexGen: number; hasOpening: boolean; playerCount: number; allCount: number; backfillComplete: boolean;
+    indexedCount: number; minRevision: number | null; headOrdAll: number; headOrdPlayer: number; hasStale: boolean;
   } {
     const bound = Math.max(1, maxSteps);
     this.db.exec("SAVEPOINT active_lineage_backfill");
     try {
-      const meta = this.db.prepare("SELECT index_gen,backfill_checkpoint FROM active_lineage_meta WHERE branch=?").get(branch);
+      const meta = this.db.prepare(
+        "SELECT index_gen,backfill_checkpoint,backfill_ord_all,backfill_ord_player,has_stale FROM active_lineage_meta WHERE branch=?",
+      ).get(branch);
       const activeGen = typeof meta?.index_gen === "number" ? meta.index_gen : 1;
       const start = typeof meta?.backfill_checkpoint === "string" ? meta.backfill_checkpoint : null;
       if (start !== null) {
@@ -572,10 +600,14 @@ export class SQLiteTurns {
           ORDER BY c.depth ASC
         `).all(start, bound);
         const insert = this.db.prepare(
-          "INSERT OR IGNORE INTO active_lineage(branch,index_gen,revision,checkpoint,is_player,is_valid,is_valid_player) VALUES(?,?,?,?,?,?,?)",
+          "INSERT OR IGNORE INTO active_lineage(branch,index_gen,revision,checkpoint,is_player,is_valid,is_valid_player,ord_all,ord_player) VALUES(?,?,?,?,?,?,?,?,?)",
         );
+        let curOrdAll = typeof meta?.backfill_ord_all === "number" ? meta.backfill_ord_all : 0;
+        let curOrdPlayer = typeof meta?.backfill_ord_player === "number" ? meta.backfill_ord_player : 0;
         let playerDelta = 0;
         let allDelta = 0;
+        let rowsInserted = 0;
+        let minRev: number | null = null;
         let lastRow: Record<string, unknown> | undefined;
         for (const row of rows) {
           const ckptId = typeof row.id === "string" ? row.id : "";
@@ -583,10 +615,16 @@ export class SQLiteTurns {
           if (!ckptId) continue;
           lastRow = row;
           const classified = this.classifyIndexedReceipt(row.receipt);
-          const inserted = insert.run(branch, activeGen, rev, ckptId, classified.isPlayer, classified.isValid, classified.isValidPlayer);
+          const inserted = insert.run(
+            branch, activeGen, rev, ckptId, classified.isPlayer, classified.isValid, classified.isValidPlayer, curOrdAll, curOrdPlayer,
+          );
           if (inserted.changes === 1) {
             allDelta += classified.isValid;
             playerDelta += classified.isValidPlayer;
+            curOrdAll -= classified.isValid;
+            curOrdPlayer -= classified.isValidPlayer;
+            rowsInserted += 1;
+            if (minRev === null || rev < minRev) minRev = rev;
           }
         }
         const nextBackfill = typeof lastRow?.parent === "string" ? lastRow.parent : null;
@@ -599,35 +637,45 @@ export class SQLiteTurns {
             hasOpening = Boolean(parsedImg?.success && this.imageHasOpening(parsedImg.data));
           }
           this.db.prepare(
-            "UPDATE active_lineage_meta SET has_opening=?,player_count=player_count+?,all_count=all_count+?,backfill_checkpoint=NULL WHERE branch=?",
-          ).run(Number(hasOpening), playerDelta, allDelta, branch);
+            "UPDATE active_lineage_meta SET has_opening=?,player_count=player_count+?,all_count=all_count+?,indexed_count=indexed_count+?," +
+            "min_revision=CASE WHEN ? IS NULL THEN min_revision WHEN min_revision IS NULL OR ?<min_revision THEN ? ELSE min_revision END," +
+            "backfill_ord_all=?,backfill_ord_player=?,backfill_checkpoint=NULL WHERE branch=?",
+          ).run(Number(hasOpening), playerDelta, allDelta, rowsInserted, minRev, minRev, minRev, curOrdAll, curOrdPlayer, branch);
         } else {
           this.db.prepare(
-            "UPDATE active_lineage_meta SET player_count=player_count+?,all_count=all_count+?,backfill_checkpoint=? WHERE branch=?",
-          ).run(playerDelta, allDelta, nextBackfill, branch);
+            "UPDATE active_lineage_meta SET player_count=player_count+?,all_count=all_count+?,indexed_count=indexed_count+?," +
+            "min_revision=CASE WHEN ? IS NULL THEN min_revision WHEN min_revision IS NULL OR ?<min_revision THEN ? ELSE min_revision END," +
+            "backfill_ord_all=?,backfill_ord_player=?,backfill_checkpoint=? WHERE branch=?",
+          ).run(playerDelta, allDelta, rowsInserted, minRev, minRev, minRev, curOrdAll, curOrdPlayer, nextBackfill, branch);
         }
       }
-      this.pruneStaleActiveLineage(branch, activeGen, bound);
+      if (meta?.has_stale === 1) this.pruneStaleActiveLineage(branch, activeGen, bound);
       this.db.exec("RELEASE SAVEPOINT active_lineage_backfill");
     } catch (error) {
       this.db.exec("ROLLBACK TO SAVEPOINT active_lineage_backfill");
       this.db.exec("RELEASE SAVEPOINT active_lineage_backfill");
       throw error;
     }
-    return this.readActiveLineageMeta(branch) ?? { indexGen: 1, hasOpening: false, playerCount: 0, allCount: 0, backfillComplete: true };
+    return this.readActiveLineageMeta(branch) ?? {
+      indexGen: 1, hasOpening: false, playerCount: 0, allCount: 0, backfillComplete: true,
+      indexedCount: 0, minRevision: null, headOrdAll: 0, headOrdPlayer: 0, hasStale: false,
+    };
   }
 
   private seedActiveLineageBackfill(branch: string, checkpoint: string, maxSteps = activeLineageBackfillBatch): {
     indexGen: number; hasOpening: boolean; playerCount: number; allCount: number; backfillComplete: boolean;
+    indexedCount: number; minRevision: number | null; headOrdAll: number; headOrdPlayer: number; hasStale: boolean;
   } {
     this.db.exec("SAVEPOINT active_lineage_seed");
     try {
       const prev = this.db.prepare("SELECT index_gen FROM active_lineage_meta WHERE branch=?").get(branch);
-      const nextGen = (typeof prev?.index_gen === "number" ? prev.index_gen : 0) + 1;
+      const prevGen = typeof prev?.index_gen === "number" ? prev.index_gen : 0;
+      const nextGen = prevGen + 1;
+      const hasStale = prevGen > 0 || this.db.prepare("SELECT 1 FROM active_lineage WHERE branch=? AND index_gen<? LIMIT 1").get(branch, nextGen) !== undefined ? 1 : 0;
       this.db.prepare(
-        "INSERT INTO active_lineage_meta(branch,index_gen,head,has_opening,player_count,all_count,backfill_checkpoint) VALUES(?,?,?,0,0,0,?) " +
-        "ON CONFLICT(branch) DO UPDATE SET index_gen=excluded.index_gen,head=excluded.head,has_opening=0,player_count=0,all_count=0,backfill_checkpoint=excluded.backfill_checkpoint",
-      ).run(branch, nextGen, checkpoint, checkpoint);
+        "INSERT INTO active_lineage_meta(branch,index_gen,head,has_opening,player_count,all_count,backfill_checkpoint,indexed_count,min_revision,head_ord_all,head_ord_player,backfill_ord_all,backfill_ord_player,has_stale) VALUES(?,?,?,0,0,0,?,0,NULL,0,0,0,0,?) " +
+        "ON CONFLICT(branch) DO UPDATE SET index_gen=excluded.index_gen,head=excluded.head,has_opening=0,player_count=0,all_count=0,backfill_checkpoint=excluded.backfill_checkpoint,indexed_count=0,min_revision=NULL,head_ord_all=0,head_ord_player=0,backfill_ord_all=0,backfill_ord_player=0,has_stale=excluded.has_stale",
+      ).run(branch, nextGen, checkpoint, checkpoint, hasStale);
       const result = this.stepActiveLineageBackfill(branch, maxSteps);
       this.db.exec("RELEASE SAVEPOINT active_lineage_seed");
       return result;
@@ -640,24 +688,36 @@ export class SQLiteTurns {
 
   private ensureActiveLineage(branch: string, checkpoint: string): {
     indexGen: number; hasOpening: boolean; playerCount: number; allCount: number; backfillComplete: boolean;
+    indexedCount: number; minRevision: number | null; headOrdAll: number; headOrdPlayer: number; hasStale: boolean;
   } | undefined {
     const headRow = this.db.prepare("SELECT checkpoint FROM heads WHERE branch=?").get(branch);
     if (headRow?.checkpoint !== checkpoint) return undefined;
     const meta = this.db.prepare(
-      "SELECT index_gen,head,has_opening,player_count,all_count,backfill_checkpoint FROM active_lineage_meta WHERE branch=?",
+      "SELECT index_gen,head,has_opening,player_count,all_count,backfill_checkpoint,indexed_count,min_revision,head_ord_all,head_ord_player,has_stale FROM active_lineage_meta WHERE branch=?",
     ).get(branch);
     if (meta && meta.head === checkpoint && typeof meta.index_gen === "number" && typeof meta.has_opening === "number" &&
-        typeof meta.player_count === "number" && typeof meta.all_count === "number") {
+        typeof meta.player_count === "number" && typeof meta.all_count === "number" &&
+        typeof meta.indexed_count === "number" && typeof meta.head_ord_all === "number" &&
+        typeof meta.head_ord_player === "number" && typeof meta.has_stale === "number") {
       if (typeof meta.backfill_checkpoint === "string") {
         return this.stepActiveLineageBackfill(branch, activeLineageBackfillBatch);
       }
-      this.pruneStaleActiveLineage(branch, meta.index_gen, activeLineageBackfillBatch);
+      let hasStale = meta.has_stale === 1;
+      if (hasStale) {
+        const removed = this.pruneStaleActiveLineage(branch, meta.index_gen, activeLineageBackfillBatch);
+        if (removed < activeLineageBackfillBatch) hasStale = false;
+      }
       return {
         indexGen: meta.index_gen,
         hasOpening: meta.has_opening === 1,
         playerCount: meta.player_count,
         allCount: meta.all_count,
         backfillComplete: true,
+        indexedCount: meta.indexed_count,
+        minRevision: typeof meta.min_revision === "number" ? meta.min_revision : null,
+        headOrdAll: meta.head_ord_all,
+        headOrdPlayer: meta.head_ord_player,
+        hasStale,
       };
     }
     return this.seedActiveLineageBackfill(branch, checkpoint, activeLineageBackfillBatch);
@@ -680,12 +740,9 @@ export class SQLiteTurns {
     let totalEntries = 0;
     if (indexedMeta && branch) {
       if (!indexedMeta.backfillComplete) {
-        const statsRow = this.db.prepare(
-          "SELECT MIN(revision) AS min_rev, COUNT(*) AS indexed_count FROM active_lineage WHERE branch=? AND index_gen=?",
-        ).get(branch, indexedMeta.indexGen);
-        const minIndexedRevision = typeof statsRow?.min_rev === "number" ? statsRow.min_rev : undefined;
-        const indexedEntries = typeof statsRow?.indexed_count === "number" ? statsRow.indexed_count : 0;
-        if (minIndexedRevision === undefined || fromRevision < minIndexedRevision || (includeOpening && fromRevision === 0)) {
+        const minIndexedRevision = indexedMeta.minRevision;
+        const indexedEntries = indexedMeta.indexedCount;
+        if (minIndexedRevision === null || fromRevision < minIndexedRevision || (includeOpening && fromRevision === 0)) {
           return buildTranscriptPage([], {
             limit,
             inputOffset,
@@ -695,7 +752,7 @@ export class SQLiteTurns {
             backfill: {
               inProgress: true,
               indexedEntries,
-              minRevision: minIndexedRevision ?? null,
+              minRevision: minIndexedRevision,
             },
             moreAvailable: {
               nextFromRevision: fromRevision,
@@ -708,11 +765,17 @@ export class SQLiteTurns {
       if (fromRevision === 0) {
         totalEntries = (playerOnly ? indexedMeta.playerCount : indexedMeta.allCount) + (includeOpening && indexedMeta.hasOpening ? 1 : 0);
       } else {
-        const sliceRow = this.db.prepare(`
-          SELECT COUNT(*) AS total FROM active_lineage
-          WHERE branch=? AND index_gen=? AND revision>=? AND ${playerOnly ? "is_valid_player=1" : "is_valid=1"}
-        `).get(branch, indexedMeta.indexGen, fromRevision);
-        totalEntries = typeof sliceRow?.total === "number" ? sliceRow.total : 0;
+        const firstInSlice = this.db.prepare(
+          "SELECT ord_all, ord_player, is_valid, is_valid_player FROM active_lineage WHERE branch=? AND index_gen=? AND revision>=? ORDER BY revision ASC LIMIT 1",
+        ).get(branch, indexedMeta.indexGen, fromRevision);
+        if (firstInSlice && typeof firstInSlice.ord_all === "number" && typeof firstInSlice.ord_player === "number" &&
+            typeof firstInSlice.is_valid === "number" && typeof firstInSlice.is_valid_player === "number") {
+          totalEntries = Math.max(0, playerOnly
+            ? indexedMeta.headOrdPlayer - firstInSlice.ord_player + firstInSlice.is_valid_player
+            : indexedMeta.headOrdAll - firstInSlice.ord_all + firstInSlice.is_valid);
+        } else {
+          totalEntries = 0;
+        }
       }
       if (includeOpening && fromRevision === 0 && indexedMeta.hasOpening) {
         const firstRow = this.db.prepare(`
@@ -1173,12 +1236,14 @@ export class SQLiteTurns {
     this.db.prepare("INSERT INTO heads VALUES(?,?)").run(branch, image.checkpoint.checkpoint_id);
     this.appendLineage(image, null);
     const prev = this.db.prepare("SELECT index_gen FROM active_lineage_meta WHERE branch=?").get(branch);
-    const nextGen = (typeof prev?.index_gen === "number" ? prev.index_gen : 0) + 1;
-    this.db.prepare("INSERT OR REPLACE INTO active_lineage(branch,index_gen,revision,checkpoint,is_player,is_valid,is_valid_player) VALUES(?,?,?,?,0,0,0)")
+    const prevGen = typeof prev?.index_gen === "number" ? prev.index_gen : 0;
+    const nextGen = prevGen + 1;
+    const hasStale = prevGen > 0 ? 1 : 0;
+    this.db.prepare("INSERT OR REPLACE INTO active_lineage(branch,index_gen,revision,checkpoint,is_player,is_valid,is_valid_player,ord_all,ord_player) VALUES(?,?,?,?,0,0,0,0,0)")
       .run(branch, nextGen, image.checkpoint.revision, image.checkpoint.checkpoint_id);
-    this.db.prepare("INSERT INTO active_lineage_meta(branch,index_gen,head,has_opening,player_count,all_count,backfill_checkpoint) VALUES(?,?,?,?,0,0,NULL) " +
-      "ON CONFLICT(branch) DO UPDATE SET index_gen=excluded.index_gen,head=excluded.head,has_opening=excluded.has_opening,player_count=0,all_count=0,backfill_checkpoint=NULL")
-      .run(branch, nextGen, image.checkpoint.checkpoint_id, Number(this.imageHasOpening(image)));
+    this.db.prepare("INSERT INTO active_lineage_meta(branch,index_gen,head,has_opening,player_count,all_count,backfill_checkpoint,indexed_count,min_revision,head_ord_all,head_ord_player,backfill_ord_all,backfill_ord_player,has_stale) VALUES(?,?,?,?,0,0,NULL,1,?,0,0,0,0,?) " +
+      "ON CONFLICT(branch) DO UPDATE SET index_gen=excluded.index_gen,head=excluded.head,has_opening=excluded.has_opening,player_count=0,all_count=0,backfill_checkpoint=NULL,indexed_count=1,min_revision=excluded.min_revision,head_ord_all=0,head_ord_player=0,backfill_ord_all=0,backfill_ord_player=0,has_stale=excluded.has_stale")
+      .run(branch, nextGen, image.checkpoint.checkpoint_id, Number(this.imageHasOpening(image)), image.checkpoint.revision, hasStale);
   }
 
   request(id: string) {
@@ -1236,20 +1301,27 @@ export class SQLiteTurns {
     const isPlayer = receipt.receipt.visibility === "player" ? 1 : 0;
     if (draft) {
       const prev = this.db.prepare("SELECT index_gen FROM active_lineage_meta WHERE branch=?").get(branch);
-      const nextGen = (typeof prev?.index_gen === "number" ? prev.index_gen : 0) + 1;
-      this.db.prepare("INSERT OR REPLACE INTO active_lineage(branch,index_gen,revision,checkpoint,is_player,is_valid,is_valid_player) VALUES(?,?,?,?,?,1,?)")
-        .run(branch, nextGen, image.checkpoint.revision, value, isPlayer, isPlayer);
-      this.db.prepare("INSERT INTO active_lineage_meta(branch,index_gen,head,has_opening,player_count,all_count,backfill_checkpoint) VALUES(?,?,?,?,?,1,NULL) " +
-        "ON CONFLICT(branch) DO UPDATE SET index_gen=excluded.index_gen,head=excluded.head,has_opening=excluded.has_opening,player_count=excluded.player_count,all_count=1,backfill_checkpoint=NULL")
-        .run(branch, nextGen, value, Number(this.imageHasOpening(image)), isPlayer);
-      this.pruneStaleActiveLineage(branch, nextGen, activeLineageBackfillBatch);
+      const prevGen = typeof prev?.index_gen === "number" ? prev.index_gen : 0;
+      const nextGen = prevGen + 1;
+      const hasStale = prevGen > 0 ? 1 : 0;
+      this.db.prepare("INSERT OR REPLACE INTO active_lineage(branch,index_gen,revision,checkpoint,is_player,is_valid,is_valid_player,ord_all,ord_player) VALUES(?,?,?,?,?,1,?,1,?)")
+        .run(branch, nextGen, image.checkpoint.revision, value, isPlayer, isPlayer, isPlayer);
+      this.db.prepare("INSERT INTO active_lineage_meta(branch,index_gen,head,has_opening,player_count,all_count,backfill_checkpoint,indexed_count,min_revision,head_ord_all,head_ord_player,backfill_ord_all,backfill_ord_player,has_stale) VALUES(?,?,?,?,?,1,NULL,1,?,1,?,0,0,?) " +
+        "ON CONFLICT(branch) DO UPDATE SET index_gen=excluded.index_gen,head=excluded.head,has_opening=excluded.has_opening,player_count=excluded.player_count,all_count=1,backfill_checkpoint=NULL,indexed_count=1,min_revision=excluded.min_revision,head_ord_all=1,head_ord_player=excluded.head_ord_player,backfill_ord_all=0,backfill_ord_player=0,has_stale=excluded.has_stale")
+        .run(branch, nextGen, value, Number(this.imageHasOpening(image)), isPlayer, image.checkpoint.revision, isPlayer, hasStale);
+      if (hasStale === 1) this.pruneStaleActiveLineage(branch, nextGen, activeLineageBackfillBatch);
     } else {
-      const meta = this.db.prepare("SELECT index_gen,head FROM active_lineage_meta WHERE branch=?").get(branch);
-      if (meta && meta.head === old.checkpoint.checkpoint_id && typeof meta.index_gen === "number") {
-        this.db.prepare("INSERT OR REPLACE INTO active_lineage(branch,index_gen,revision,checkpoint,is_player,is_valid,is_valid_player) VALUES(?,?,?,?,?,1,?)")
-          .run(branch, meta.index_gen, image.checkpoint.revision, value, isPlayer, isPlayer);
-        this.db.prepare("UPDATE active_lineage_meta SET head=?,player_count=player_count+?,all_count=all_count+1 WHERE branch=?")
-          .run(value, isPlayer, branch);
+      const meta = this.db.prepare("SELECT index_gen,head,head_ord_all,head_ord_player FROM active_lineage_meta WHERE branch=?").get(branch);
+      if (meta && meta.head === old.checkpoint.checkpoint_id && typeof meta.index_gen === "number" &&
+          typeof meta.head_ord_all === "number" && typeof meta.head_ord_player === "number") {
+        const newOrdAll = meta.head_ord_all + 1;
+        const newOrdPlayer = meta.head_ord_player + isPlayer;
+        this.db.prepare("INSERT OR REPLACE INTO active_lineage(branch,index_gen,revision,checkpoint,is_player,is_valid,is_valid_player,ord_all,ord_player) VALUES(?,?,?,?,?,1,?,?,?)")
+          .run(branch, meta.index_gen, image.checkpoint.revision, value, isPlayer, isPlayer, newOrdAll, newOrdPlayer);
+        this.db.prepare(
+          "UPDATE active_lineage_meta SET head=?,player_count=player_count+?,all_count=all_count+1,indexed_count=indexed_count+1," +
+          "min_revision=CASE WHEN min_revision IS NULL OR ?<min_revision THEN ? ELSE min_revision END,head_ord_all=?,head_ord_player=? WHERE branch=?",
+        ).run(value, isPlayer, image.checkpoint.revision, image.checkpoint.revision, newOrdAll, newOrdPlayer, branch);
       }
     }
   }
@@ -1275,12 +1347,13 @@ export class SQLiteTurns {
       .run(value, branch, intent.base);
     if (head.changes !== 1) throw new Error("Committed head changed.");
     this.appendLineage(image, intent.save.checkpoint, result.restored_from);
-    const meta = this.db.prepare("SELECT index_gen,head FROM active_lineage_meta WHERE branch=?").get(branch);
+    const meta = this.db.prepare("SELECT index_gen,head,head_ord_all,head_ord_player FROM active_lineage_meta WHERE branch=?").get(branch);
     const activeGen = typeof meta?.index_gen === "number" ? meta.index_gen : undefined;
     const saveRow = activeGen !== undefined
       ? this.db.prepare("SELECT revision FROM active_lineage WHERE branch=? AND index_gen=? AND checkpoint=?").get(branch, activeGen, intent.save.checkpoint)
       : undefined;
-    if (meta && meta.head === intent.base && activeGen !== undefined && typeof saveRow?.revision === "number") {
+    if (meta && meta.head === intent.base && activeGen !== undefined && typeof saveRow?.revision === "number" &&
+        typeof meta.head_ord_all === "number" && typeof meta.head_ord_player === "number") {
       const abandoned = this.db.prepare(`
         SELECT is_valid, is_valid_player
         FROM active_lineage
@@ -1294,12 +1367,14 @@ export class SQLiteTurns {
           if (typeof row.is_valid === "number") allRemoved += row.is_valid;
           if (typeof row.is_valid_player === "number") playerRemoved += row.is_valid_player;
         }
+        const newHeadOrdAll = meta.head_ord_all - allRemoved;
+        const newHeadOrdPlayer = meta.head_ord_player - playerRemoved;
         this.db.prepare("DELETE FROM active_lineage WHERE branch=? AND index_gen=? AND revision>?").run(branch, activeGen, saveRow.revision);
-        this.db.prepare("INSERT OR REPLACE INTO active_lineage(branch,index_gen,revision,checkpoint,is_player,is_valid,is_valid_player) VALUES(?,?,?,?,0,0,0)")
-          .run(branch, activeGen, image.checkpoint.revision, value);
+        this.db.prepare("INSERT OR REPLACE INTO active_lineage(branch,index_gen,revision,checkpoint,is_player,is_valid,is_valid_player,ord_all,ord_player) VALUES(?,?,?,?,0,0,0,?,?)")
+          .run(branch, activeGen, image.checkpoint.revision, value, newHeadOrdAll, newHeadOrdPlayer);
         this.db.prepare(
-          "UPDATE active_lineage_meta SET head=?,player_count=MAX(0,player_count-?),all_count=MAX(0,all_count-?) WHERE branch=?",
-        ).run(value, playerRemoved, allRemoved, branch);
+          "UPDATE active_lineage_meta SET head=?,player_count=MAX(0,player_count-?),all_count=MAX(0,all_count-?),indexed_count=MAX(1,indexed_count-?+1),head_ord_all=?,head_ord_player=? WHERE branch=?",
+        ).run(value, playerRemoved, allRemoved, abandoned.length, newHeadOrdAll, newHeadOrdPlayer, branch);
       } else {
         this.seedActiveLineageBackfill(branch, value, activeLineageBackfillBatch);
       }
@@ -1310,9 +1385,16 @@ export class SQLiteTurns {
   }
 
   collect(now: number): number {
-    this.db.prepare(
-      "DELETE FROM active_lineage WHERE rowid IN (SELECT al.rowid FROM active_lineage al LEFT JOIN active_lineage_meta m ON m.branch=al.branch WHERE m.branch IS NULL OR al.index_gen<>m.index_gen LIMIT ?)",
-    ).run(activeLineageBackfillBatch);
+    const staleBranches = this.db.prepare(
+      "SELECT branch, index_gen FROM active_lineage_meta WHERE has_stale=1 LIMIT 16",
+    ).all();
+    let staleBudget = activeLineageBackfillBatch;
+    for (const row of staleBranches) {
+      if (staleBudget <= 0) break;
+      if (typeof row.branch === "string" && typeof row.index_gen === "number") {
+        staleBudget -= this.pruneStaleActiveLineage(row.branch, row.index_gen, staleBudget);
+      }
+    }
     this.db.prepare("DELETE FROM beta_browser_sessions WHERE until<=?").run(now);
     this.db.prepare("DELETE FROM private_uploads WHERE expires<=?").run(now);
     this.db.prepare("DELETE FROM private_downloads WHERE expires<=?").run(now);

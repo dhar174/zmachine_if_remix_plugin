@@ -3158,7 +3158,7 @@ void test("v1 store upgrade preserves the prior head and stored receipt", async 
       assert.ok(take(migrated.issueFixtureLaunch(owner)).startsWith("launch:"));
       const observed = new DatabaseSync(path, { readOnly: true });
       try {
-        assert.equal(observed.prepare("PRAGMA user_version").get()?.user_version, 5);
+        assert.equal(observed.prepare("PRAGMA user_version").get()?.user_version, 6);
         assert.deepEqual(observed.prepare("SELECT parent FROM checkpoint_links WHERE id=?")
           .get(committed.receipt.post_checkpoint)?.parent, committed.receipt.pre_checkpoint);
         assert.equal(observed.prepare("SELECT COUNT(*) AS total FROM heads").get()?.total, 1);
@@ -3353,7 +3353,7 @@ for (const profile of ["fixture-line", "fixture-character", "heidi"] as const) {
       assert.equal(into.checkpoint.adapter_build, priorFixtureAdapter);
       const legacy = new DatabaseSync(join(sourceDir, "fixture.sqlite"), { readOnly: true });
       try {
-        assert.equal(legacy.prepare("PRAGMA user_version").get()?.user_version, 5);
+        assert.equal(legacy.prepare("PRAGMA user_version").get()?.user_version, 6);
       } finally { legacy.close(); }
     }
     const check = createNativeFixtureExecutor();
@@ -5417,7 +5417,7 @@ void test("#120 re-review regressions: lossless multibyte input pagination, boun
       assert.ok(recent.records.some((r) => r.receipt.revision === 155));
       assert.ok(recent.records.some((r) => r.receipt.revision === 150));
 
-      // Verify EXPLAIN QUERY PLAN uses both active_lineage_player and active_lineage_checkpoint indexes.
+      // Verify EXPLAIN QUERY PLAN uses indexed seeks for page fetch, 1-row ordinal slice count, restore lookup, stale prune, and collect().
       const plan = db.prepare(`
         EXPLAIN QUERY PLAN
         SELECT al.checkpoint AS id, al.revision, r.receipt
@@ -5427,11 +5427,29 @@ void test("#120 re-review regressions: lossless multibyte input pagination, boun
       `).all(branch, activeGen(), 150, 8).map((row) => String(row.detail)).join(" | ");
       assert.ok(plan.includes("active_lineage_player"), plan);
       assert.ok(!plan.includes("SCAN active_lineage"), plan);
+      const sliceOrdPlan = db.prepare(`
+        EXPLAIN QUERY PLAN
+        SELECT ord_all, ord_player, is_valid, is_valid_player
+        FROM active_lineage WHERE branch=? AND index_gen=? AND revision>=? ORDER BY revision ASC LIMIT 1
+      `).all(branch, activeGen(), 150).map((row) => String(row.detail)).join(" | ");
+      assert.ok(sliceOrdPlan.includes("SEARCH active_lineage"), sliceOrdPlan);
+      assert.ok(!sliceOrdPlan.includes("SCAN active_lineage"), sliceOrdPlan);
       const restorePlan = db.prepare(`
         EXPLAIN QUERY PLAN
         SELECT revision FROM active_lineage WHERE branch=? AND index_gen=? AND checkpoint=?
       `).all(branch, activeGen(), "checkpoint:long-290").map((row) => String(row.detail)).join(" | ");
       assert.ok(restorePlan.includes("active_lineage_checkpoint"), restorePlan);
+      const stalePrunePlan = db.prepare(`
+        EXPLAIN QUERY PLAN
+        SELECT rowid FROM active_lineage WHERE branch=? AND index_gen<? ORDER BY index_gen ASC, revision ASC LIMIT ?
+      `).all(branch, activeGen(), activeLineageBackfillBatch).map((row) => String(row.detail)).join(" | ");
+      assert.ok(stalePrunePlan.includes("SEARCH active_lineage"), stalePrunePlan);
+      assert.ok(!stalePrunePlan.includes("TEMP B-TREE"), stalePrunePlan);
+      const collectStalePlan = db.prepare(`
+        EXPLAIN QUERY PLAN
+        SELECT branch, index_gen FROM active_lineage_meta WHERE has_stale=1 LIMIT 16
+      `).all().map((row) => String(row.detail)).join(" | ");
+      assert.ok(collectStalePlan.includes("active_lineage_meta_stale"), collectStalePlan);
 
       // 3. Exercise actual publishRestore() production path: fast-path restore (<= 128 abandoned) and bounded generational long-jump restore (> 128 abandoned).
       const runRestore = (recId: string, baseCkpt: string, baseRev: number, saveCkpt: string, saveRev: number, newRev: number) => {
@@ -5487,22 +5505,37 @@ void test("#120 re-review regressions: lossless multibyte input pagination, boun
       assert.equal(backfillCkpt(), null, "fast-path restore should preserve complete index");
       const fastPage = store.lineageTranscript(fastRestoredHead, { fromRevision: 289, limit: 10, includeOpening: false, playerOnly: true });
       assert.deepEqual(fastPage.entries.map((e) => e.revision), [289, 290]);
+      assert.equal(fastPage.total_entries, 2);
       assert.equal(fastPage.truncated, false);
+      const fastSlicePage = store.lineageTranscript(fastRestoredHead, { fromRevision: 150, limit: 1, includeOpening: false, playerOnly: true });
+      assert.equal(fastSlicePage.total_entries, 138); // revs 150..290 (141 rows) minus 3 malformed (151,152,153) = 138
+      assert.equal(fastSlicePage.entries.map((e) => e.revision)[0], 150);
 
       // 3b. Bounded generational long-jump restore: rewind > 128 turns (rev 301 -> rev 140) on an already-indexed 292-row lineage
-      // must switch generation, seed <= 128 rows, and prune <= 128 stale rows (leaving staleCount > 0 instead of deleting all old rows at once).
+      // must switch generation, seed <= 128 rows, set has_stale=1, and prune <= 128 stale rows.
+      const hasStaleFlag = () => Number((db.prepare("SELECT has_stale FROM active_lineage_meta WHERE branch=?").get(branch) as { has_stale: number }).has_stale);
       const longRestoredHead = runRestore("rec-long", fastRestoredHead, 301, "checkpoint:long-140", 140, 302);
       assert.ok(indexedCount() <= activeLineageBackfillBatch, `expected bounded restore seed <= ${activeLineageBackfillBatch}, got ${indexedCount()}`);
       assert.ok(staleCount() > 0, "expected bounded incremental stale cleanup rather than full-branch DELETE in restore transaction");
+      assert.equal(hasStaleFlag(), 1, "has_stale should be 1 while stale rows remain");
       assert.notEqual(backfillCkpt(), null, "long-jump restore should leave older ancestry for bounded backfill");
       const longTailPage = store.lineageTranscript(longRestoredHead, { fromRevision: 138, limit: 10, includeOpening: false, playerOnly: true });
       assert.deepEqual(longTailPage.entries.map((e) => e.revision), [138, 139, 140]);
+      assert.equal(longTailPage.total_entries, 3);
       assert.equal(longTailPage.truncated, false);
-      // Subsequent calls drain remaining stale rows to 0.
-      for (let i = 0; i < 4 && staleCount() > 0; i++) {
+      // Subsequent calls drain remaining stale rows to 0 and flip has_stale to 0.
+      for (let i = 0; i < 4 && (staleCount() > 0 || hasStaleFlag() === 1); i++) {
         store.lineageTranscript(longRestoredHead, { fromRevision: 138, limit: 1, includeOpening: false, playerOnly: true });
       }
       assert.equal(staleCount(), 0, "stale generation rows should drain to 0 incrementally");
+      assert.equal(hasStaleFlag(), 0, "has_stale should flip to 0 once stale rows are drained");
+      // Once has_stale=0 and backfill is complete, a limit:1 page performs zero writes (no stale-prune DELETE) and returns exact slice total_entries.
+      const dataVerBefore = Number((db.prepare("PRAGMA data_version").get() as { data_version: number }).data_version);
+      const steadyPage = store.lineageTranscript(longRestoredHead, { fromRevision: 100, limit: 1, includeOpening: false, playerOnly: true });
+      const dataVerAfter = Number((db.prepare("PRAGMA data_version").get() as { data_version: number }).data_version);
+      assert.equal(dataVerAfter, dataVerBefore, "steady-state limit:1 read with has_stale=0 should perform zero writes");
+      assert.equal(steadyPage.entries.map((e) => e.revision)[0], 100);
+      assert.equal(steadyPage.total_entries, 41); // revs 100..140 inclusive = 41 valid player entries
 
       // 4. Grounded-claims cap/dedupe (claims_omitted) and ambiguous-input disambiguation prompt grounding.
       const ambigReceipt = DurableReceipt.parse({
