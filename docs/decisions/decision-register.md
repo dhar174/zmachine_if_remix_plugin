@@ -227,7 +227,7 @@ The November 12 packet authorized reconciliation and closure of #4 after evidenc
 
 ## D18 addendum — owner-approved presentation defaults (2026-12-17)
 
-**Provenance:** Approved and authored by the project owner in PR #124 (`7092a77`, 2026-12-17), superseding the original [#10 comment](https://github.com/dhar174/zmachine_if_remix_plugin/issues/10#issuecomment-6333477832) default.
+**Provenance:** Approved and authored by the project owner in [PR #124](https://github.com/dhar174/zmachine_if_remix_plugin/pull/124) (commit `7092a77`, 2026-12-17; owner authorship in PR #124 constitutes the approval record), superseding the original [#10 comment](https://github.com/dhar174/zmachine_if_remix_plugin/issues/10#issuecomment-6333477832) default.
 
 This addendum supersedes D18's former rewrite-authorization default. Original Play shows every committed native output verbatim, in order, including prompts and refusals, under a distinct **Game output** boundary. Compatible host introductions or explanations may appear separately under **Host note**; they do not modify the output or state. Modified Play defaults to a cohesive **Adventure** rewrite from the committed receipt and permitted current native and remix context. An owner-controlled, per-adventure-branch preference, `show_original_alongside`, defaults to false, persists independently of checkpoints and saves, and when enabled instructs the host to show the exact same turn's native output in a separate **Original game output** section. The owner can change it in the authenticated private-session page; Original always displays native output regardless of preference. The branch-scoped preference is removed with the branch and is not part of portable saves. Existing sessions default to false.
 

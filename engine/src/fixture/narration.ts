@@ -66,8 +66,12 @@ export function groundedReceipt(record: DurableReceipt, transition: { image: Tur
       distinct.set(canonicalJson(created), created);
     }
   }
-  const claims = [...outcome, ...distinct.values()].slice(0, maxGroundedClaims);
-  return { claims, notes: notes.map(({ claim }) => canonicalJson(claim)) };
+  // grounded_claims is a deduplicated allowlist for narration checks, never a verbatim reconstruction source
+  // (receipt.native_output is the authoritative archive). Report claimsOmitted when the 64-claim cap drops tail claims.
+  const allClaims = [...outcome, ...distinct.values()];
+  const claims = allClaims.slice(0, maxGroundedClaims);
+  const claimsOmitted = Math.max(0, allClaims.length - claims.length);
+  return { claims, claimsOmitted, notes: notes.map(({ claim }) => canonicalJson(claim)) };
 }
 
 function summary(receipt: Receipt, claims: Claim[]): string {
@@ -98,5 +102,10 @@ export function checkNarration(receipt: Receipt | undefined, proposed: Request["
   const keys = new Set(allowed.map(canonicalJson));
   const defects = proposed.flatMap((entry, index) => keys.has(canonicalJson(entry)) ? [] : [{ index, code: "UNSUPPORTED_CLAIM" as const }]);
   return { status: proposed.length === 0 || defects.length > 0 ? "FALLBACK" : "GROUNDED", defects,
-    fallback: { summary: summary(receipt, allowed), native_output: receipt.native_output, claims: allowed } };
+    fallback: {
+      summary: summary(receipt, allowed),
+      native_output: receipt.native_output,
+      claims: allowed,
+      ...(receipt.claims_omitted && receipt.claims_omitted > 0 ? { claims_omitted: receipt.claims_omitted } : {}),
+    } };
 }

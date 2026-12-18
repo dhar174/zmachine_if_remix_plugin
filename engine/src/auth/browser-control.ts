@@ -116,7 +116,10 @@ export function browserControl(authority: Pick<Authority, "display" | "confirm" 
           ...(outputOffset > 0 ? { output_offset: outputOffset } : {}),
         });
         if (!inspected.ok || !inspected.value.transcript) return reply(404, { error: "UNAVAILABLE" });
-        const { entries, truncated, total_entries, next_from_revision, next_input_offset, next_output_offset } = inspected.value.transcript;
+        const {
+          entries, truncated, total_entries, next_from_revision, next_input_offset, next_output_offset,
+          backfill_in_progress, backfill_indexed_entries, backfill_min_revision,
+        } = inspected.value.transcript;
         const backHref = "/private-session?" + new URLSearchParams(scope.data).toString();
         const items = entries.map((entry) => {
           const label = entry.kind === "opening" ? "Opening" : `Revision ${entry.revision}`;
@@ -139,10 +142,18 @@ export function browserControl(authority: Pick<Authority, "display" | "confirm" 
           ...(next_output_offset !== null && next_output_offset !== undefined && next_output_offset > 0
             ? { output_offset: String(next_output_offset) } : {}),
         }) : undefined;
+        const summaryLine = backfill_in_progress
+          ? `<p>Indexing transcript history (${backfill_indexed_entries ?? 0} checkpoints indexed so far${backfill_min_revision !== null && backfill_min_revision !== undefined ? `, down to revision ${backfill_min_revision}` : ""}).</p>`
+          : `<p>Showing ${entries.length} of ${total_entries} entries in this lineage slice${truncated ? " (more available)" : ""}.</p>`;
+        const bodyHtml = items
+          ? `<ol>${items}</ol>`
+          : backfill_in_progress
+            ? "<p>Transcript index backfill is still in progress. Continue to index the next batch.</p>"
+            : "<p>No committed native output recorded yet.</p>";
+        const nextLabel = backfill_in_progress ? "Continue indexing transcript" : "Next page";
         page("Exact native transcript", `<p><a href="${escaped(backHref)}">Back to adventure</a></p>` +
-          `<p>Showing ${entries.length} of ${total_entries} entries in this lineage slice${truncated ? " (more available)" : ""}.</p>` +
-          (items ? `<ol>${items}</ol>` : "<p>No committed native output recorded yet.</p>") +
-          (nextParams ? `<p><a href="${escaped("/private-session/transcript?" + nextParams.toString())}">Next page</a></p>` : ""));
+          summaryLine + bodyHtml +
+          (nextParams ? `<p><a href="${escaped("/private-session/transcript?" + nextParams.toString())}">${nextLabel}</a></p>` : ""));
         return;
       }
       if (fixture?.privateStories && request.method === "GET" && url.pathname === "/private-session") {
@@ -520,7 +531,7 @@ export function browserControl(authority: Pick<Authority, "display" | "confirm" 
         if (!authorization.ok) return result(authorization);
         const fields = Object.entries(parsed.data).map(([name, value]) => hidden(name, value)).join("");
         page("Download combined save", `<p>This combined package includes saved story text and user content.
-          Keep it private. Recovery requires a compatible engine and the matching story. Native-only saves cannot recover this session.</p>
+          Keep it private. Recovery requires a compatible engine (supporting receipt input fields) and the matching story. Native-only saves cannot recover this session.</p>
           <form method="post" action="/private-export">${csrfField}${fields}
           ${hidden("download", authorization.value)}<button>Download private combined save</button></form>`);
         return;
