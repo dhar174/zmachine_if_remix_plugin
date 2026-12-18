@@ -41,22 +41,29 @@ const safeEnd = (text: string, start: number, end: number) =>
 
 export function buildTranscriptPage(
   candidates: z.infer<typeof TranscriptEntry>[],
-  options: { limit: number; outputOffset?: number; totalEntries: number; skippedMalformed?: number },
+  options: {
+    limit: number; inputOffset?: number; outputOffset?: number; totalEntries: number;
+    skippedMalformed?: number; moreAvailable?: { nextFromRevision: number } | undefined;
+  },
 ): z.infer<typeof NativeTranscript> {
   const limit = Math.min(Math.max(options.limit, 1), 64);
+  const inputOffset = Math.max(options.inputOffset ?? 0, 0);
   const outputOffset = Math.max(options.outputOffset ?? 0, 0);
   const totalEntries = Math.max(options.totalEntries, 0);
   const skippedMalformed = Math.max(options.skippedMalformed ?? 0, 0);
+  const moreAvailable = options.moreAvailable;
 
   const build = (
     entries: z.infer<typeof TranscriptEntry>[],
     truncated: boolean,
     nextFromRevision: number | null,
+    nextInputOffset: number | null,
     nextOutputOffset: number | null,
   ) => ({
     entries,
     truncated,
     next_from_revision: nextFromRevision,
+    next_input_offset: nextInputOffset,
     next_output_offset: nextOutputOffset,
     total_entries: totalEntries,
     ...(skippedMalformed > 0 ? { skipped_malformed: skippedMalformed } : {}),
@@ -65,46 +72,78 @@ export function buildTranscriptPage(
     entries: z.infer<typeof TranscriptEntry>[],
     truncated: boolean,
     nextFromRevision: number | null,
+    nextInputOffset: number | null,
     nextOutputOffset: number | null,
-  ) => Buffer.byteLength(canonicalJson(build(entries, truncated, nextFromRevision, nextOutputOffset)), "utf8") <= maxTranscriptBytes;
+  ) => Buffer.byteLength(canonicalJson(build(entries, truncated, nextFromRevision, nextInputOffset, nextOutputOffset)), "utf8") <= maxTranscriptBytes;
 
-  if (candidates.length === 0) return NativeTranscript.parse(build([], false, null, null));
+  if (candidates.length === 0) {
+    return NativeTranscript.parse(build(
+      [],
+      moreAvailable !== undefined,
+      moreAvailable?.nextFromRevision ?? null,
+      null,
+      null,
+    ));
+  }
 
   const entries: z.infer<typeof TranscriptEntry>[] = [];
   let startIndex = 0;
   const first = candidates[0]!;
-  const hasMoreAfterFirst = candidates.length > 1;
-  const firstFitsWhole = outputOffset === 0 &&
+  const hasMoreAfterFirst = candidates.length > 1 || moreAvailable !== undefined;
+  const nextAfterFirst = candidates.length > 1 ? candidates[1]!.revision : (moreAvailable?.nextFromRevision ?? null);
+  const firstFitsWhole = inputOffset === 0 && outputOffset === 0 &&
     first.native_output.length <= 64 &&
-    fits([first], hasMoreAfterFirst, hasMoreAfterFirst ? candidates[1]!.revision : null, null);
+    fits([first], hasMoreAfterFirst, nextAfterFirst, null, null);
 
   if (firstFitsWhole) {
     entries.push(first);
     startIndex = 1;
   } else {
+    const fullInput = first.input;
+    const totalInputChars = fullInput === null ? 0 : fullInput.length;
     const totalOutputChars = first.native_output.reduce((sum, seg) => sum + seg.length, 0);
-    if (outputOffset > 0 && outputOffset >= totalOutputChars) {
-      return buildTranscriptPage(candidates.slice(1), { limit, outputOffset: 0, totalEntries, skippedMalformed });
+    const inputDone = fullInput === null || inputOffset >= totalInputChars;
+    const outputDone = outputOffset >= totalOutputChars;
+    if ((inputOffset > 0 || outputOffset > 0) && inputDone && outputDone) {
+      return buildTranscriptPage(candidates.slice(1), {
+        limit, inputOffset: 0, outputOffset: 0, totalEntries, skippedMalformed, moreAvailable,
+      });
     }
-    let baseEntry: z.infer<typeof TranscriptEntry> = outputOffset > 0
-      ? { ...first, input: null, native_output: [], partial: true }
-      : { ...first, native_output: [] };
-    if (outputOffset === 0 && baseEntry.input !== null) {
-      const reserve = first.native_output.length > 0 ? 2048 : 0;
-      const inputFits = (text: string) =>
-        Buffer.byteLength(canonicalJson(build([{ ...baseEntry, input: text, partial: true }], true, first.revision, totalOutputChars)), "utf8")
-        <= maxTranscriptBytes - reserve;
-      if (!inputFits(baseEntry.input)) {
-        let lo = 0;
-        let hi = baseEntry.input.length;
-        let best = 0;
+    let baseEntry: z.infer<typeof TranscriptEntry> = { ...first, input: null, native_output: [] };
+    let inputConsumed = totalInputChars;
+    if (fullInput !== null && inputOffset < totalInputChars) {
+      const safeInputStart = clampStart(fullInput, inputOffset);
+      const remainingInput = fullInput.slice(safeInputStart);
+      const trialEntry: z.infer<typeof TranscriptEntry> = { ...first, input: remainingInput, native_output: [], partial: true };
+      if (!fits([trialEntry], true, first.revision, totalInputChars, outputOffset)) {
+        let lo = safeInputStart;
+        let hi = totalInputChars;
+        let best = safeInputStart;
         while (lo <= hi) {
           const mid = Math.floor((lo + hi) / 2);
-          const end = safeEnd(baseEntry.input, 0, mid);
-          if (inputFits(baseEntry.input.slice(0, end))) { best = end; lo = mid + 1; } else { hi = mid - 1; }
+          const end = safeEnd(fullInput, safeInputStart, mid);
+          if (end <= safeInputStart) { lo = mid + 1; continue; }
+          const piece = fullInput.slice(safeInputStart, end);
+          if (fits([{ ...first, input: piece, native_output: [], partial: true }], true, first.revision, end, outputOffset)) {
+            best = end;
+            lo = mid + 1;
+          } else {
+            hi = mid - 1;
+          }
         }
-        baseEntry = { ...baseEntry, input: baseEntry.input.slice(0, best), partial: true };
+        const sliced = fullInput.slice(safeInputStart, best);
+        return NativeTranscript.parse(build(
+          [{ ...first, input: sliced, native_output: [], partial: true }],
+          true,
+          first.revision,
+          best,
+          outputOffset,
+        ));
       }
+      baseEntry = { ...first, input: remainingInput, native_output: [], ...(inputOffset > 0 ? { partial: true } : {}) };
+      inputConsumed = totalInputChars;
+    } else if (inputOffset > 0 || outputOffset > 0) {
+      baseEntry = { ...first, input: null, native_output: [], partial: true };
     }
     const slicedOutput: string[] = [];
     let segStart = 0;
@@ -117,7 +156,8 @@ export function buildTranscriptPage(
       if (localStart >= seg.length) { segStart = segEnd; continue; }
       if (slicedOutput.length >= 64) { hitLimit = true; break; }
       const whole = seg.slice(localStart);
-      if (fits([{ ...baseEntry, native_output: [...slicedOutput, whole], partial: true }], true, first.revision, segEnd)) {
+      const nextIn = fullInput !== null ? inputConsumed : null;
+      if (fits([{ ...baseEntry, native_output: [...slicedOutput, whole], partial: true }], true, first.revision, nextIn, segEnd)) {
         slicedOutput.push(whole);
         consumed = segEnd;
         segStart = segEnd;
@@ -131,7 +171,7 @@ export function buildTranscriptPage(
         const end = safeEnd(seg, localStart, mid);
         if (end <= localStart) { lo = mid + 1; continue; }
         const piece = seg.slice(localStart, end);
-        if (fits([{ ...baseEntry, native_output: [...slicedOutput, piece], partial: true }], true, first.revision, segStart + end)) {
+        if (fits([{ ...baseEntry, native_output: [...slicedOutput, piece], partial: true }], true, first.revision, nextIn, segStart + end)) {
           best = end;
           lo = mid + 1;
         } else {
@@ -150,26 +190,33 @@ export function buildTranscriptPage(
         [{ ...baseEntry, native_output: slicedOutput, partial: true }],
         true,
         first.revision,
+        fullInput !== null ? inputConsumed : null,
         consumed,
       ));
     }
-    entries.push({ ...baseEntry, native_output: slicedOutput, ...(outputOffset > 0 || baseEntry.partial ? { partial: true } : {}) });
+    entries.push({ ...baseEntry, native_output: slicedOutput, ...(inputOffset > 0 || outputOffset > 0 || baseEntry.partial ? { partial: true } : {}) });
     startIndex = 1;
   }
 
   for (let i = startIndex; i < candidates.length; i++) {
     const candidate = candidates[i]!;
     if (entries.length >= limit) {
-      return NativeTranscript.parse(build(entries, true, candidate.revision, null));
+      return NativeTranscript.parse(build(entries, true, candidate.revision, null, null));
     }
-    const moreAfter = i + 1 < candidates.length;
-    const nextRev = moreAfter ? candidates[i + 1]!.revision : null;
-    if (candidate.native_output.length > 64 || !fits([...entries, candidate], moreAfter, nextRev, null)) {
-      return NativeTranscript.parse(build(entries, true, candidate.revision, null));
+    const moreAfter = i + 1 < candidates.length || moreAvailable !== undefined;
+    const nextRev = i + 1 < candidates.length ? candidates[i + 1]!.revision : (moreAvailable?.nextFromRevision ?? null);
+    if (candidate.native_output.length > 64 || !fits([...entries, candidate], moreAfter, nextRev, null, null)) {
+      return NativeTranscript.parse(build(entries, true, candidate.revision, null, null));
     }
     entries.push(candidate);
   }
-  return NativeTranscript.parse(build(entries, false, null, null));
+  return NativeTranscript.parse(build(
+    entries,
+    moreAvailable !== undefined,
+    moreAvailable?.nextFromRevision ?? null,
+    null,
+    null,
+  ));
 }
 
 export class SQLiteTurns {
@@ -235,6 +282,9 @@ export class SQLiteTurns {
           "modified TEXT NOT NULL, upload_request TEXT NOT NULL, upload_digest TEXT NOT NULL, edit_open INTEGER NOT NULL DEFAULT 0, " +
           "PRIMARY KEY(owner,session), UNIQUE(owner,upload_request)) STRICT;" +
           "CREATE TABLE IF NOT EXISTS beta_browser_sessions (id TEXT PRIMARY KEY, owner TEXT NOT NULL, csrf TEXT NOT NULL, until INTEGER NOT NULL) STRICT;" +
+          "CREATE TABLE IF NOT EXISTS active_lineage (branch TEXT NOT NULL, revision INTEGER NOT NULL, checkpoint TEXT NOT NULL REFERENCES checkpoints(id), is_player INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(branch,revision)) STRICT;" +
+          "CREATE INDEX IF NOT EXISTS active_lineage_player ON active_lineage(branch,is_player,revision);" +
+          "CREATE TABLE IF NOT EXISTS active_lineage_meta (branch TEXT PRIMARY KEY, head TEXT NOT NULL REFERENCES checkpoints(id), has_opening INTEGER NOT NULL DEFAULT 0, player_count INTEGER NOT NULL DEFAULT 0, all_count INTEGER NOT NULL DEFAULT 0) STRICT;" +
           "CREATE UNIQUE INDEX IF NOT EXISTS turn_request_checkpoint_unique ON requests(checkpoint) WHERE checkpoint IS NOT NULL;" +
           "PRAGMA user_version=5;",
         );
@@ -405,93 +455,211 @@ export class SQLiteTurns {
     return { records, scanLimited: rows[0]?.scan_limited === 1 };
   }
 
+  private imageHasOpening(image: TurnImage): boolean {
+    const openingSchema = z.object({ opening: z.object({ output: z.array(z.string()) }) });
+    const parsed = openingSchema.safeParse(image.native);
+    return parsed.success && parsed.data.opening.output.length > 0;
+  }
+
+  private rebuildActiveLineage(branch: string, checkpoint: string): { hasOpening: boolean; playerCount: number; allCount: number } {
+    this.db.prepare("DELETE FROM active_lineage WHERE branch=?").run(branch);
+    const rows = this.db.prepare(lineage + `
+      SELECT l.id,l.revision,r.receipt
+      FROM ancestry a JOIN checkpoint_links l ON l.id=a.id LEFT JOIN requests r ON r.checkpoint=a.id
+      ORDER BY l.revision ASC
+    `).all(checkpoint);
+    const insert = this.db.prepare("INSERT OR REPLACE INTO active_lineage(branch,revision,checkpoint,is_player) VALUES(?,?,?,?)");
+    let playerCount = 0;
+    let allCount = 0;
+    let rootCheckpoint: string | undefined;
+    for (const row of rows) {
+      const ckptId = typeof row.id === "string" ? row.id : "";
+      const rev = typeof row.revision === "number" ? row.revision : 0;
+      if (!ckptId) continue;
+      if (rootCheckpoint === undefined) rootCheckpoint = ckptId;
+      let isPlayer = 0;
+      if (typeof row.receipt === "string") {
+        allCount += 1;
+        try {
+          const parsed = DurableReceipt.safeParse(parseJson(row.receipt));
+          if (parsed.success && parsed.data.receipt.visibility === "player") {
+            isPlayer = 1;
+            playerCount += 1;
+          }
+        } catch {
+          // Malformed JSON receipt: keep indexed as player-visible candidate so transcript skips & reports it.
+          isPlayer = 1;
+        }
+      }
+      insert.run(branch, rev, ckptId, isPlayer);
+    }
+    let hasOpening = false;
+    if (rootCheckpoint) {
+      const firstBody = this.db.prepare("SELECT body FROM checkpoints WHERE id=?").get(rootCheckpoint);
+      const parsedImg = typeof firstBody?.body === "string" ? TurnImage.safeParse(parseJson(firstBody.body)) : undefined;
+      hasOpening = Boolean(parsedImg?.success && this.imageHasOpening(parsedImg.data));
+    }
+    this.db.prepare("INSERT INTO active_lineage_meta(branch,head,has_opening,player_count,all_count) VALUES(?,?,?,?,?) " +
+      "ON CONFLICT(branch) DO UPDATE SET head=excluded.head,has_opening=excluded.has_opening,player_count=excluded.player_count,all_count=excluded.all_count")
+      .run(branch, checkpoint, Number(hasOpening), playerCount, allCount);
+    return { hasOpening, playerCount, allCount };
+  }
+
+  private ensureActiveLineage(branch: string, checkpoint: string): { hasOpening: boolean; playerCount: number; allCount: number } | undefined {
+    const headRow = this.db.prepare("SELECT checkpoint FROM heads WHERE branch=?").get(branch);
+    if (headRow?.checkpoint !== checkpoint) return undefined;
+    const meta = this.db.prepare("SELECT head,has_opening,player_count,all_count FROM active_lineage_meta WHERE branch=?").get(branch);
+    if (meta && meta.head === checkpoint && typeof meta.has_opening === "number" &&
+        typeof meta.player_count === "number" && typeof meta.all_count === "number") {
+      return { hasOpening: meta.has_opening === 1, playerCount: meta.player_count, allCount: meta.all_count };
+    }
+    return this.rebuildActiveLineage(branch, checkpoint);
+  }
+
   lineageTranscript(checkpoint: string, options: {
-    fromRevision?: number; outputOffset?: number; limit?: number; includeOpening?: boolean; playerOnly?: boolean;
+    fromRevision?: number; inputOffset?: number; outputOffset?: number; limit?: number; includeOpening?: boolean; playerOnly?: boolean;
   } = {}) {
     const fromRevision = options.fromRevision ?? 0;
+    const inputOffset = options.inputOffset ?? 0;
     const outputOffset = options.outputOffset ?? 0;
     const limit = Math.min(Math.max(options.limit ?? 32, 1), 64);
     const includeOpening = options.includeOpening !== false;
     const playerOnly = options.playerOnly === true;
     const openingSchema = z.object({ opening: z.object({ output: z.array(z.string()) }) });
-    const countRow = this.db.prepare(lineage + `
-      SELECT COUNT(DISTINCT a.id) AS total
-      FROM ancestry a JOIN checkpoint_links l ON l.id=a.id JOIN requests r ON r.checkpoint=a.id
-      WHERE r.receipt IS NOT NULL AND l.revision>=?
-        AND (?=0 OR json_extract(r.receipt, '$.receipt.visibility')='player')
-    `).get(checkpoint, fromRevision, Number(playerOnly));
-    let totalEntries = typeof countRow?.total === "number" ? countRow.total : 0;
+    const linkRow = this.db.prepare("SELECT branch FROM checkpoint_links WHERE id=?").get(checkpoint);
+    const branch = typeof linkRow?.branch === "string" ? linkRow.branch : undefined;
+    const indexedMeta = branch ? this.ensureActiveLineage(branch, checkpoint) : undefined;
     const candidates: z.infer<typeof TranscriptEntry>[] = [];
-    if (includeOpening && fromRevision === 0) {
-      const firstRow = this.db.prepare(lineage + `
-        SELECT c.body FROM ancestry a JOIN checkpoint_links l ON l.id=a.id JOIN checkpoints c ON c.id=a.id
-        ORDER BY l.revision ASC LIMIT 1
-      `).get(checkpoint);
-      const parsedImg = typeof firstRow?.body === "string" ? TurnImage.safeParse(parseJson(firstRow.body)) : undefined;
-      const parsedOpening = parsedImg?.success ? openingSchema.safeParse(parsedImg.data.native) : undefined;
-      if (parsedImg?.success && parsedOpening?.success && parsedOpening.data.opening.output.length > 0) {
-        totalEntries += 1;
-        candidates.push({
-          revision: 0,
-          generation_id: parsedImg.data.checkpoint.generation_id,
-          request_id: null,
-          kind: "opening",
-          input: null,
-          native_output: parsedOpening.data.opening.output,
-          remix_events: [],
-          warnings: [],
-        });
+    let totalEntries = 0;
+    if (indexedMeta && branch) {
+      totalEntries = (playerOnly ? indexedMeta.playerCount : indexedMeta.allCount) + (includeOpening && indexedMeta.hasOpening ? 1 : 0);
+      if (includeOpening && fromRevision === 0 && indexedMeta.hasOpening) {
+        const firstRow = this.db.prepare(`
+          SELECT c.body FROM active_lineage al JOIN checkpoints c ON c.id=al.checkpoint
+          WHERE al.branch=? ORDER BY al.revision ASC LIMIT 1
+        `).get(branch);
+        const parsedImg = typeof firstRow?.body === "string" ? TurnImage.safeParse(parseJson(firstRow.body)) : undefined;
+        const parsedOpening = parsedImg?.success ? openingSchema.safeParse(parsedImg.data.native) : undefined;
+        if (parsedImg?.success && parsedOpening?.success && parsedOpening.data.opening.output.length > 0) {
+          candidates.push({
+            revision: 0,
+            generation_id: parsedImg.data.checkpoint.generation_id,
+            request_id: null,
+            kind: "opening",
+            input: null,
+            native_output: parsedOpening.data.opening.output,
+            remix_events: [],
+            warnings: [],
+          });
+        }
+      }
+    } else {
+      const countRow = this.db.prepare(lineage + `
+        SELECT COUNT(DISTINCT a.id) AS total
+        FROM ancestry a JOIN checkpoint_links l ON l.id=a.id JOIN requests r ON r.checkpoint=a.id
+        WHERE r.receipt IS NOT NULL AND l.revision>=?
+          AND (?=0 OR (json_valid(r.receipt) AND json_extract(r.receipt, '$.receipt.visibility')='player') OR NOT json_valid(r.receipt))
+      `).get(checkpoint, fromRevision, Number(playerOnly));
+      totalEntries = typeof countRow?.total === "number" ? countRow.total : 0;
+      if (includeOpening && fromRevision === 0) {
+        const firstRow = this.db.prepare(lineage + `
+          SELECT c.body FROM ancestry a JOIN checkpoint_links l ON l.id=a.id JOIN checkpoints c ON c.id=a.id
+          ORDER BY l.revision ASC LIMIT 1
+        `).get(checkpoint);
+        const parsedImg = typeof firstRow?.body === "string" ? TurnImage.safeParse(parseJson(firstRow.body)) : undefined;
+        const parsedOpening = parsedImg?.success ? openingSchema.safeParse(parsedImg.data.native) : undefined;
+        if (parsedImg?.success && parsedOpening?.success && parsedOpening.data.opening.output.length > 0) {
+          totalEntries += 1;
+          candidates.push({
+            revision: 0,
+            generation_id: parsedImg.data.checkpoint.generation_id,
+            request_id: null,
+            kind: "opening",
+            input: null,
+            native_output: parsedOpening.data.opening.output,
+            remix_events: [],
+            warnings: [],
+          });
+        }
       }
     }
-    const receiptLimit = Math.max(1, limit - candidates.length + 1);
-    const rows = this.db.prepare(lineage + `
+    const targetCandidates = limit + 1;
+    const maxRowsScanned = 256;
+    const seen = new Set<string>();
+    let skippedMalformed = 0;
+    let cursorRevision = fromRevision;
+    let scanned = 0;
+    let moreAvailable: { nextFromRevision: number } | undefined;
+    const indexedStmt = indexedMeta && branch ? this.db.prepare(`
+      SELECT al.checkpoint AS id, al.revision, r.receipt
+      FROM active_lineage al JOIN requests r ON r.checkpoint=al.checkpoint
+      WHERE al.branch=? AND al.revision>=?${playerOnly ? " AND al.is_player=1" : ""} AND r.receipt IS NOT NULL
+      ORDER BY al.revision ASC LIMIT ?
+    `) : undefined;
+    const fallbackStmt = !indexedStmt ? this.db.prepare(lineage + `
       SELECT l.id,l.revision,r.receipt
       FROM ancestry a JOIN checkpoint_links l ON l.id=a.id JOIN requests r ON r.checkpoint=a.id
       WHERE r.receipt IS NOT NULL AND l.revision>=?
-        AND (?=0 OR json_extract(r.receipt, '$.receipt.visibility')='player')
+        AND (?=0 OR (json_valid(r.receipt) AND json_extract(r.receipt, '$.receipt.visibility')='player') OR NOT json_valid(r.receipt))
       ORDER BY l.revision ASC LIMIT ?
-    `).all(checkpoint, fromRevision, Number(playerOnly), receiptLimit);
-    const seen = new Set<string>();
-    let skippedMalformed = 0;
-    for (const row of rows) {
-      const ckptId = typeof row.id === "string" ? row.id : "";
-      if (ckptId && seen.has(ckptId)) continue;
-      if (ckptId) seen.add(ckptId);
-      if (typeof row.receipt !== "string") { skippedMalformed += 1; continue; }
-      let parsedReceipt: ReturnType<typeof DurableReceipt.safeParse>;
-      try {
-        parsedReceipt = DurableReceipt.safeParse(parseJson(row.receipt));
-      } catch {
-        skippedMalformed += 1;
-        continue;
+    `) : undefined;
+    while (candidates.length < targetCandidates && scanned < maxRowsScanned) {
+      const needed = targetCandidates - candidates.length;
+      const batchLimit = Math.min(Math.max(needed, 8), maxRowsScanned - scanned);
+      const rows = indexedStmt && branch
+        ? indexedStmt.all(branch, cursorRevision, batchLimit)
+        : fallbackStmt!.all(checkpoint, cursorRevision, Number(playerOnly), batchLimit);
+      if (rows.length === 0) break;
+      let lastRev = cursorRevision;
+      for (const row of rows) {
+        scanned += 1;
+        const rev = typeof row.revision === "number" ? row.revision : cursorRevision;
+        if (rev >= lastRev) lastRev = rev;
+        const ckptId = typeof row.id === "string" ? row.id : "";
+        if (ckptId && seen.has(ckptId)) continue;
+        if (ckptId) seen.add(ckptId);
+        if (typeof row.receipt !== "string") { skippedMalformed += 1; continue; }
+        let parsedReceipt: ReturnType<typeof DurableReceipt.safeParse>;
+        try {
+          parsedReceipt = DurableReceipt.safeParse(parseJson(row.receipt));
+        } catch {
+          skippedMalformed += 1;
+          continue;
+        }
+        if (!parsedReceipt.success) { skippedMalformed += 1; continue; }
+        const record = parsedReceipt.data;
+        if (record.receipt.revision < fromRevision) continue;
+        if (playerOnly && record.receipt.visibility !== "player") continue;
+        const input = record.input ?? null;
+        const isNativeTurn = record.receipt.native_output.length > 0 || input !== null ||
+          record.generic_native_advance !== undefined ||
+          record.capability_ids.some((cap) => cap.includes("native"));
+        const isRemixTurn = record.generic_remix !== undefined || record.bridge !== undefined || !isNativeTurn;
+        const remixEvents = isRemixTurn
+          ? (record.receipt.event_ids.length > 0 ? record.receipt.event_ids.slice(0, 32)
+            : record.generic_remix ? record.generic_remix.proposal.operations.map((op) => op.kind).slice(0, 32) : [])
+          : [];
+        const rawWarnings = record.receipt.warnings.slice(0, 32);
+        candidates.push({
+          revision: record.receipt.revision,
+          generation_id: record.receipt.generation_id,
+          request_id: record.receipt.request_id,
+          kind: isNativeTurn ? "native" : "remix_only",
+          input,
+          native_output: record.receipt.native_output,
+          remix_events: remixEvents,
+          in_fiction_result: record.receipt.in_fiction_result,
+          warnings: playerOnly ? redactPlayerWarnings(rawWarnings) : rawWarnings,
+        });
+        if (candidates.length >= targetCandidates) break;
       }
-      if (!parsedReceipt.success) { skippedMalformed += 1; continue; }
-      const record = parsedReceipt.data;
-      if (record.receipt.revision < fromRevision) continue;
-      if (playerOnly && record.receipt.visibility !== "player") continue;
-      const input = record.input ?? null;
-      const isNativeTurn = record.receipt.native_output.length > 0 || input !== null ||
-        record.generic_native_advance !== undefined ||
-        record.capability_ids.some((cap) => cap.includes("native"));
-      const isRemixTurn = record.generic_remix !== undefined || record.bridge !== undefined || !isNativeTurn;
-      const remixEvents = isRemixTurn
-        ? (record.receipt.event_ids.length > 0 ? record.receipt.event_ids.slice(0, 32)
-          : record.generic_remix ? record.generic_remix.proposal.operations.map((op) => op.kind).slice(0, 32) : [])
-        : [];
-      const rawWarnings = record.receipt.warnings.slice(0, 32);
-      candidates.push({
-        revision: record.receipt.revision,
-        generation_id: record.receipt.generation_id,
-        request_id: record.receipt.request_id,
-        kind: isNativeTurn ? "native" : "remix_only",
-        input,
-        native_output: record.receipt.native_output,
-        remix_events: remixEvents,
-        in_fiction_result: record.receipt.in_fiction_result,
-        warnings: playerOnly ? redactPlayerWarnings(rawWarnings) : rawWarnings,
-      });
+      cursorRevision = lastRev + 1;
+      if (rows.length < batchLimit) break;
+      if (candidates.length < targetCandidates && scanned >= maxRowsScanned) {
+        moreAvailable = { nextFromRevision: cursorRevision };
+      }
     }
-    return buildTranscriptPage(candidates, { limit, outputOffset, totalEntries, skippedMalformed });
+    return buildTranscriptPage(candidates, { limit, inputOffset, outputOffset, totalEntries, skippedMalformed, moreAvailable });
   }
 
   isAncestor(checkpoint: string, historical: string): boolean {
@@ -723,6 +891,7 @@ export class SQLiteTurns {
     this.db.prepare("UPDATE checkpoints SET published=1 WHERE id=?").run(imported.checkpoint.checkpoint_id);
     this.appendLineage(imported, parent, origin);
     this.db.prepare("INSERT INTO heads VALUES(?,?)").run(branchKey(scope), imported.checkpoint.checkpoint_id);
+    this.rebuildActiveLineage(branchKey(scope), imported.checkpoint.checkpoint_id);
     this.saveFixtureRecord("session", branchKey(scope), true);
     this.retainStory(scope, story);
     const result = importedSession.parse({ status: "IMPORTED", head: publicHead.strip().parse(scope) });
@@ -783,6 +952,8 @@ export class SQLiteTurns {
     this.db.prepare("DELETE FROM private_downloads WHERE branch=?").run(branch);
     this.db.prepare("DELETE FROM private_imports WHERE branch=?").run(branch);
     this.db.prepare("DELETE FROM saved_sessions WHERE branch=?").run(branch);
+    this.db.prepare("DELETE FROM active_lineage WHERE branch=?").run(branch);
+    this.db.prepare("DELETE FROM active_lineage_meta WHERE branch=?").run(branch);
     this.db.prepare("DELETE FROM heads WHERE branch=?").run(branch);
     this.db.prepare("DELETE FROM fixture_drafts WHERE branch=?").run(branch);
     this.db.prepare("DELETE FROM recovery_requests WHERE json_extract(id,'$[1]')=? AND json_extract(id,'$[2]')=? AND json_extract(id,'$[3]')=?")
@@ -815,8 +986,14 @@ export class SQLiteTurns {
   initialize(image: TurnImage): void {
     this.insertCheckpoint(image, null);
     this.db.prepare("UPDATE checkpoints SET published=1 WHERE id=?").run(image.checkpoint.checkpoint_id);
-    this.db.prepare("INSERT INTO heads VALUES(?,?)").run(branchKey(image.snapshot.head), image.checkpoint.checkpoint_id);
+    const branch = branchKey(image.snapshot.head);
+    this.db.prepare("INSERT INTO heads VALUES(?,?)").run(branch, image.checkpoint.checkpoint_id);
     this.appendLineage(image, null);
+    this.db.prepare("INSERT OR REPLACE INTO active_lineage(branch,revision,checkpoint,is_player) VALUES(?,?,?,0)")
+      .run(branch, image.checkpoint.revision, image.checkpoint.checkpoint_id);
+    this.db.prepare("INSERT INTO active_lineage_meta(branch,head,has_opening,player_count,all_count) VALUES(?,?,?,0,0) " +
+      "ON CONFLICT(branch) DO UPDATE SET head=excluded.head,has_opening=excluded.has_opening,player_count=0,all_count=0")
+      .run(branch, image.checkpoint.checkpoint_id, Number(this.imageHasOpening(image)));
   }
 
   request(id: string) {
@@ -871,6 +1048,23 @@ export class SQLiteTurns {
     const saved = this.db.prepare("UPDATE requests SET receipt=?,checkpoint=?,committed_candidate=?,committed_digest=?,claim=NULL,stage=NULL WHERE id=? AND claim=? AND receipt IS NULL")
       .run(canonicalJson(receipt), value, stage.handle.candidate_id, stage.diff_digest, id, claim);
     if (saved.changes !== 1) throw new Error("Request claim changed.");
+    const isPlayer = receipt.receipt.visibility === "player" ? 1 : 0;
+    if (draft) {
+      this.db.prepare("DELETE FROM active_lineage WHERE branch=?").run(branch);
+      this.db.prepare("INSERT OR REPLACE INTO active_lineage(branch,revision,checkpoint,is_player) VALUES(?,?,?,?)")
+        .run(branch, image.checkpoint.revision, value, isPlayer);
+      this.db.prepare("INSERT INTO active_lineage_meta(branch,head,has_opening,player_count,all_count) VALUES(?,?,?,?,1) " +
+        "ON CONFLICT(branch) DO UPDATE SET head=excluded.head,has_opening=excluded.has_opening,player_count=excluded.player_count,all_count=1")
+        .run(branch, value, Number(this.imageHasOpening(image)), isPlayer);
+    } else {
+      const meta = this.db.prepare("SELECT head FROM active_lineage_meta WHERE branch=?").get(branch);
+      if (meta && meta.head === old.checkpoint.checkpoint_id) {
+        this.db.prepare("INSERT OR REPLACE INTO active_lineage(branch,revision,checkpoint,is_player) VALUES(?,?,?,?)")
+          .run(branch, image.checkpoint.revision, value, isPlayer);
+        this.db.prepare("UPDATE active_lineage_meta SET head=?,player_count=player_count+?,all_count=all_count+1 WHERE branch=?")
+          .run(value, isPlayer, branch);
+      }
+    }
   }
 
   private markPublished(image: TurnImage, claim: string): string {
@@ -894,6 +1088,7 @@ export class SQLiteTurns {
       .run(value, branch, intent.base);
     if (head.changes !== 1) throw new Error("Committed head changed.");
     this.appendLineage(image, intent.save.checkpoint, result.restored_from);
+    this.rebuildActiveLineage(branch, value);
     this.completeRecovery(id, claim, result);
   }
 

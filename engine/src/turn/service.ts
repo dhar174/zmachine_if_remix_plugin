@@ -1150,12 +1150,14 @@ export class TurnService {
               request_id: null, kind: "opening" as const, input: null, native_output: opening, remix_events: [], warnings: [] }] : [];
             view.transcript = buildTranscriptPage(candidates, {
               limit: query.limit ?? 32,
+              ...(query.input_offset !== undefined ? { inputOffset: query.input_offset } : {}),
               ...(query.output_offset !== undefined ? { outputOffset: query.output_offset } : {}),
               totalEntries: candidates.length,
             });
           } else {
             view.transcript = this.store.lineageTranscript(checkpoint_id, {
               ...(query.from_revision !== undefined ? { fromRevision: query.from_revision } : {}),
+              ...(query.input_offset !== undefined ? { inputOffset: query.input_offset } : {}),
               ...(query.output_offset !== undefined ? { outputOffset: query.output_offset } : {}),
               ...(query.limit !== undefined ? { limit: query.limit } : {}),
               ...(query.include_opening !== undefined ? { includeOpening: query.include_opening } : {}),

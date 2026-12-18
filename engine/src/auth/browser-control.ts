@@ -102,16 +102,21 @@ export function browserControl(authority: Pick<Authority, "display" | "confirm" 
         if (from !== null && !/^(0|[1-9][0-9]*)$/u.test(from)) return reply(400, { error: "INVALID_CONTROL" });
         const fromRevision = from === null ? 0 : Number(from);
         if (!Number.isSafeInteger(fromRevision)) return reply(400, { error: "INVALID_CONTROL" });
+        const inputOffsetParam = url.searchParams.get("input_offset");
+        if (inputOffsetParam !== null && !/^(0|[1-9][0-9]*)$/u.test(inputOffsetParam)) return reply(400, { error: "INVALID_CONTROL" });
+        const inputOffset = inputOffsetParam === null ? 0 : Number(inputOffsetParam);
+        if (!Number.isSafeInteger(inputOffset)) return reply(400, { error: "INVALID_CONTROL" });
         const offsetParam = url.searchParams.get("output_offset");
         if (offsetParam !== null && !/^(0|[1-9][0-9]*)$/u.test(offsetParam)) return reply(400, { error: "INVALID_CONTROL" });
         const outputOffset = offsetParam === null ? 0 : Number(offsetParam);
         if (!Number.isSafeInteger(outputOffset)) return reply(400, { error: "INVALID_CONTROL" });
         const inspected = fixture.inspectFixture(access, {
           kind: "transcript", limit: 64, from_revision: fromRevision,
+          ...(inputOffset > 0 ? { input_offset: inputOffset } : {}),
           ...(outputOffset > 0 ? { output_offset: outputOffset } : {}),
         });
         if (!inspected.ok || !inspected.value.transcript) return reply(404, { error: "UNAVAILABLE" });
-        const { entries, truncated, total_entries, next_from_revision, next_output_offset } = inspected.value.transcript;
+        const { entries, truncated, total_entries, next_from_revision, next_input_offset, next_output_offset } = inspected.value.transcript;
         const backHref = "/private-session?" + new URLSearchParams(scope.data).toString();
         const items = entries.map((entry) => {
           const label = entry.kind === "opening" ? "Opening" : `Revision ${entry.revision}`;
@@ -129,6 +134,8 @@ export function browserControl(authority: Pick<Authority, "display" | "confirm" 
         const nextParams = next_from_revision !== null ? new URLSearchParams({
           ...scope.data,
           from_revision: String(next_from_revision),
+          ...(next_input_offset !== null && next_input_offset !== undefined && next_input_offset > 0
+            ? { input_offset: String(next_input_offset) } : {}),
           ...(next_output_offset !== null && next_output_offset !== undefined && next_output_offset > 0
             ? { output_offset: String(next_output_offset) } : {}),
         }) : undefined;

@@ -35,7 +35,7 @@ import { DurableReceipt, TurnImage, failure } from "../src/turn/contracts.ts";
 import type { Access, FaultPoint, TurnExecutor } from "../src/turn/contracts.ts";
 import { TurnService } from "../src/turn/service.ts";
 import { defaultNativeInspectionProvider, type NativeInspectionProvider } from "../src/turn/z5-inspector.ts";
-import { branchKey, buildTranscriptPage } from "../src/turn/sqlite-turns.ts";
+import { SQLiteTurns, branchKey, buildTranscriptPage } from "../src/turn/sqlite-turns.ts";
 import { atPedestal, bridgeContext } from "../src/turn/extension-bridge.ts";
 import { persistedTransitionValid } from "../src/world/history.ts";
 import { remixStateRef } from "../src/world/model.ts";
@@ -5012,13 +5012,14 @@ void test("#120 review regressions: transcript byte pagination, surrogate chunki
     },
   ];
   const collect = (rev: number) => {
+    let inOffset: number | undefined = 0;
     let offset: number | undefined = 0;
     const parts: string[] = [];
     let pages = 0;
     while (pages < 10) {
       pages += 1;
       const slice = candidates.filter((entry) => entry.revision >= rev);
-      const page = buildTranscriptPage(slice, { limit: 32, outputOffset: offset, totalEntries: candidates.length });
+      const page = buildTranscriptPage(slice, { limit: 32, inputOffset: inOffset, outputOffset: offset, totalEntries: candidates.length });
       assert.ok(Buffer.byteLength(canonicalJson(page), "utf8") <= maxTranscriptBytes);
       const current = page.entries.find((entry) => entry.revision === rev);
       assert.ok(current);
@@ -5029,6 +5030,7 @@ void test("#120 review regressions: transcript byte pagination, surrogate chunki
       }
       if (page.next_from_revision === rev && page.next_output_offset !== null && page.next_output_offset !== undefined) {
         assert.equal(current.partial, true);
+        inOffset = page.next_input_offset ?? inOffset;
         offset = page.next_output_offset;
         continue;
       }
@@ -5199,6 +5201,127 @@ void test("#120 review regressions: presentation gate, legacy receipts, malforme
     assert.ok(!degraded.entries.some((entry) => entry.request_id === "request:long-input"));
   } finally {
     await fixture.close();
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+void test("#120 re-review regressions: lossless multibyte input pagination, bounded long-lineage DB work, and malformed-row continuation", () => {
+  // 1. Lossless round-trip of long multibyte input (within 32,000-char limit, > 32 KiB UTF-8) + large native output.
+  const longMultiByteInput = "\uD83D\uDE00".repeat(12_000) + "END_INPUT"; // 24,009 UTF-16 units, 48,009 UTF-8 bytes
+  const hugeOutput = "Z".repeat(35_000) + "\uD83D\uDE00" + "END_OUTPUT";
+  const genId = RequestIdentity.shape.generation_id.parse("generation:1");
+  const reqId = RequestIdentity.shape.request_id.parse("request:multi-1");
+  const entry = {
+    revision: 1, generation_id: genId, request_id: reqId, kind: "native" as const,
+    input: longMultiByteInput, native_output: [hugeOutput], remix_events: [], in_fiction_result: "success" as const, warnings: [],
+  };
+  let inOff = 0;
+  let outOff = 0;
+  const inParts: string[] = [];
+  const outParts: string[] = [];
+  let pages = 0;
+  while (pages < 20) {
+    pages += 1;
+    const page = buildTranscriptPage([entry], { limit: 32, inputOffset: inOff, outputOffset: outOff, totalEntries: 1 });
+    assert.ok(Buffer.byteLength(canonicalJson(page), "utf8") <= maxTranscriptBytes);
+    const cur = page.entries[0];
+    assert.ok(cur);
+    if (cur.input !== null) {
+      assert.ok(!/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/u.test(cur.input));
+      inParts.push(cur.input);
+    }
+    for (const seg of cur.native_output) {
+      assert.ok(!/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/u.test(seg));
+      outParts.push(seg);
+    }
+    if (!page.truncated) break;
+    const nextIn = page.next_input_offset ?? inOff;
+    const nextOut = page.next_output_offset ?? outOff;
+    assert.ok(nextIn > inOff || nextOut > outOff, "pagination cursor must strictly advance");
+    inOff = nextIn;
+    outOff = nextOut;
+  }
+  assert.ok(pages >= 3);
+  assert.equal(inParts.join(""), longMultiByteInput);
+  assert.equal(outParts.join(""), hugeOutput);
+
+  // 2. Bounded DB work on a 300-turn lineage + malformed/invalid JSON continuation with limit=1.
+  const directory = mkdtempSync(join(tmpdir(), "zirp-issue-120-long-"));
+  const dbPath = join(directory, "turns.sqlite");
+  const store = new SQLiteTurns(dbPath);
+  try {
+    const baseImg = fixtureImage(owner);
+    const branch = branchKey(baseImg.snapshot.head);
+    store.initialize(baseImg);
+    const db = new DatabaseSync(dbPath);
+    try {
+      // Populate 300 revisions in checkpoints, checkpoint_links, requests, active_lineage, active_lineage_meta.
+      const totalTurns = 300;
+      let prevCkpt: string = baseImg.checkpoint.checkpoint_id;
+      const insertCkpt = db.prepare("INSERT INTO checkpoints(id,digest,body,published,claim) VALUES(?,?,?,1,NULL)");
+      const insertLink = db.prepare("INSERT INTO checkpoint_links(id,parent,generation,branch,revision,origin) VALUES(?,?,?,?,?,NULL)");
+      const insertReq = db.prepare("INSERT INTO requests(id,envelope,receipt,checkpoint) VALUES(?,?,?,?)");
+      const insertActive = db.prepare("INSERT INTO active_lineage(branch,revision,checkpoint,is_player) VALUES(?,?,?,1)");
+      db.exec("BEGIN");
+      for (let rev = 1; rev <= totalTurns; rev++) {
+        const ckptId = `checkpoint:long-${rev}`;
+        const reqKey = `request:long-${rev}`;
+        const rec = DurableReceipt.parse({
+          version: "1.0.0", rule_ids: [], capability_ids: ["native.play"], input: `cmd ${rev}`,
+          recovery: { retry: "same_request", checkpoint: ckptId },
+          receipt: {
+            version: "1.0.0", owner_id: owner, session_id: baseImg.snapshot.head.session_id,
+            branch_id: baseImg.snapshot.head.branch_id, generation_id: baseImg.snapshot.head.generation_id,
+            request_id: reqKey, status: "COMMITTED", revision: rev, policy_revision: 0,
+            pre_checkpoint: prevCkpt, post_checkpoint: ckptId,
+            native_output: [`Output ${rev}`], event_ids: [], narration_facts: [], time_cost: 1,
+            in_fiction_result: "success", visibility: "player", warnings: [],
+          },
+        });
+        insertCkpt.run(ckptId, "0".repeat(64), "{}");
+        insertLink.run(ckptId, prevCkpt, baseImg.snapshot.head.generation_id, branch, rev);
+        insertReq.run(reqKey, "", canonicalJson(rec), ckptId);
+        insertActive.run(branch, rev, ckptId);
+        prevCkpt = ckptId;
+      }
+      db.prepare("UPDATE heads SET checkpoint=? WHERE branch=?").run(prevCkpt, branch);
+      db.prepare("UPDATE active_lineage_meta SET head=?,player_count=?,all_count=? WHERE branch=?").run(prevCkpt, totalTurns, totalTurns, branch);
+      db.exec("COMMIT");
+
+      // Verify EXPLAIN QUERY PLAN uses the indexed active_lineage_player range scan (no recursive CTE or full scan).
+      const plan = db.prepare(`
+        EXPLAIN QUERY PLAN
+        SELECT al.checkpoint AS id, al.revision, r.receipt
+        FROM active_lineage al JOIN requests r ON r.checkpoint=al.checkpoint
+        WHERE al.branch=? AND al.revision>=? AND al.is_player=1 AND r.receipt IS NOT NULL
+        ORDER BY al.revision ASC LIMIT ?
+      `).all(branch, 150, 8).map((row) => String(row.detail)).join(" | ");
+      assert.ok(plan.includes("active_lineage_player"), plan);
+      assert.ok(!plan.includes("SCAN active_lineage"), plan);
+
+      // Corrupt revisions 151 (syntactically invalid JSON) and 152 (schema-invalid JSON) between valid turns 150 and 153.
+      db.prepare("UPDATE requests SET receipt=? WHERE checkpoint=?").run("{not valid json", "checkpoint:long-151");
+      db.prepare("UPDATE requests SET receipt=? WHERE checkpoint=?").run("{\"receipt\":{\"visibility\":\"player\"}}", "checkpoint:long-152");
+
+      // Paginate with limit=1 across the malformed gap: must never throw and must continue to 153 and 154.
+      const seenRevs: number[] = [];
+      let totalSkipped = 0;
+      let fromRev = 150;
+      for (let step = 0; step < 4; step++) {
+        const p = store.lineageTranscript(prevCkpt, { fromRevision: fromRev, limit: 1, includeOpening: false, playerOnly: true });
+        for (const e of p.entries) seenRevs.push(e.revision);
+        totalSkipped += p.skipped_malformed ?? 0;
+        assert.equal(p.truncated, true);
+        assert.ok(p.next_from_revision !== null);
+        fromRev = p.next_from_revision;
+      }
+      assert.deepEqual(seenRevs, [150, 153, 154, 155]);
+      assert.ok(totalSkipped >= 2);
+    } finally {
+      db.close();
+    }
+  } finally {
+    store.close();
     rmSync(directory, { recursive: true, force: true });
   }
 });
