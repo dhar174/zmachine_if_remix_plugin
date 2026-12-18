@@ -45,9 +45,9 @@ async function body(request: IncomingMessage): Promise<unknown> {
 
 /** Framework-neutral local control endpoints. No tool route is mounted here. */
 type FixtureControl = Pick<TurnService, "fixtureProfile" | "issueFixtureLaunch" | "readFixture" | "recordFixtureSource" |
-  "readFixtureSubset" | "selectFixtureSubset" | "recovery" | "privateStories" | "uploadPrivateStory" | "revokePrivateUpload" |
+  "readFixtureSubset" | "selectFixtureSubset" | "inspectFixture" | "recovery" | "privateStories" | "uploadPrivateStory" | "revokePrivateUpload" |
   "privateZ5Beta" | "uploadBeta" | "betaDetails" | "chooseBetaVersion" | "loadBeta" |
-  "listPrivateSessions" | "managePrivateSession" | "deletePrivateSession" | "authorizePrivateDownload" | "exportPrivateSession" | "importPrivateSession">;
+  "listPrivateSessions" | "managePrivateSession" | "deletePrivateSession" | "authorizePrivateDownload" | "exportPrivateSession" | "importPrivateSession" | "setPresentationPreference">;
 const restoreForm = z.strictObject({ id: restoreId, digest });
 const fixtureMode = target.extend({ command: z.enum(["/play", "/edit"]) });
 const subsetForm = subset.omit({ clause_ids: true }).extend({ clause_ids: z.string().max(8192) });
@@ -92,6 +92,68 @@ export function browserControl(authority: Pick<Authority, "display" | "confirm" 
         const links = sessions.value.map(({ session_id, branch_id }) =>
           `<li><a href="/private-session?session_id=${encodeURIComponent(session_id)}&amp;branch_id=${encodeURIComponent(branch_id)}">${escaped(session_id)}</a></li>`).join("");
         page("Your private adventures", `<ul>${links}</ul><p><a href="/private-story">Import a story</a></p>`);
+        return;
+      }
+      if (fixture?.privateStories && request.method === "GET" && url.pathname === "/private-session/transcript") {
+        const scope = sessionRef.safeParse({ session_id: url.searchParams.get("session_id"), branch_id: url.searchParams.get("branch_id") });
+        if (!scope.success) return reply(404, { error: "UNAVAILABLE" });
+        const access = { ...scope.data, owner_id: session.owner };
+        const from = url.searchParams.get("from_revision");
+        if (from !== null && !/^(0|[1-9][0-9]*)$/u.test(from)) return reply(400, { error: "INVALID_CONTROL" });
+        const fromRevision = from === null ? 0 : Number(from);
+        if (!Number.isSafeInteger(fromRevision)) return reply(400, { error: "INVALID_CONTROL" });
+        const inputOffsetParam = url.searchParams.get("input_offset");
+        if (inputOffsetParam !== null && !/^(0|[1-9][0-9]*)$/u.test(inputOffsetParam)) return reply(400, { error: "INVALID_CONTROL" });
+        const inputOffset = inputOffsetParam === null ? 0 : Number(inputOffsetParam);
+        if (!Number.isSafeInteger(inputOffset)) return reply(400, { error: "INVALID_CONTROL" });
+        const offsetParam = url.searchParams.get("output_offset");
+        if (offsetParam !== null && !/^(0|[1-9][0-9]*)$/u.test(offsetParam)) return reply(400, { error: "INVALID_CONTROL" });
+        const outputOffset = offsetParam === null ? 0 : Number(offsetParam);
+        if (!Number.isSafeInteger(outputOffset)) return reply(400, { error: "INVALID_CONTROL" });
+        const inspected = fixture.inspectFixture(access, {
+          kind: "transcript", limit: 64, from_revision: fromRevision,
+          ...(inputOffset > 0 ? { input_offset: inputOffset } : {}),
+          ...(outputOffset > 0 ? { output_offset: outputOffset } : {}),
+        });
+        if (!inspected.ok || !inspected.value.transcript) return reply(404, { error: "UNAVAILABLE" });
+        const {
+          entries, truncated, total_entries, next_from_revision, next_input_offset, next_output_offset,
+          backfill_in_progress, backfill_indexed_entries, backfill_min_revision,
+        } = inspected.value.transcript;
+        const backHref = "/private-session?" + new URLSearchParams(scope.data).toString();
+        const items = entries.map((entry) => {
+          const label = entry.kind === "opening" ? "Opening" : `Revision ${entry.revision}`;
+          const cmd = entry.input !== null ? `<p><strong>Input:</strong> <code>${escaped(entry.input)}</code></p>` : "";
+          const text = entry.native_output.length > 0
+            ? `<pre>${escaped(entry.native_output.join("\n"))}</pre>`
+            : entry.kind === "remix_only"
+              ? "<p><em>No native output on this turn (remix-only action).</em></p>"
+              : "<p><em>No native output produced on this turn.</em></p>";
+          const partialNote = entry.partial ? "<p><small>Continued on next page.</small></p>" : "";
+          const remixNote = entry.remix_events.length > 0
+            ? `<p><small>Remix events: ${escaped(entry.remix_events.join(", "))}</small></p>` : "";
+          return `<li><h3>${escaped(label)}</h3>${cmd}${text}${partialNote}${remixNote}</li>`;
+        }).join("");
+        const nextParams = next_from_revision !== null ? new URLSearchParams({
+          ...scope.data,
+          from_revision: String(next_from_revision),
+          ...(next_input_offset !== null && next_input_offset !== undefined && next_input_offset > 0
+            ? { input_offset: String(next_input_offset) } : {}),
+          ...(next_output_offset !== null && next_output_offset !== undefined && next_output_offset > 0
+            ? { output_offset: String(next_output_offset) } : {}),
+        }) : undefined;
+        const summaryLine = backfill_in_progress
+          ? `<p>Indexing transcript history (${backfill_indexed_entries ?? 0} checkpoints indexed so far${backfill_min_revision !== null && backfill_min_revision !== undefined ? `, down to revision ${backfill_min_revision}` : ""}).</p>`
+          : `<p>Showing ${entries.length} of ${total_entries} entries in this lineage slice${truncated ? " (more available)" : ""}.</p>`;
+        const bodyHtml = items
+          ? `<ol>${items}</ol>`
+          : backfill_in_progress
+            ? "<p>Transcript index backfill is still in progress. Continue to index the next batch.</p>"
+            : "<p>No committed native output recorded yet.</p>";
+        const nextLabel = backfill_in_progress ? "Continue indexing transcript" : "Next page";
+        page("Exact native transcript", `<p><a href="${escaped(backHref)}">Back to adventure</a></p>` +
+          summaryLine + bodyHtml +
+          (nextParams ? `<p><a href="${escaped("/private-session/transcript?" + nextParams.toString())}">${nextLabel}</a></p>` : ""));
         return;
       }
       if (fixture?.privateStories && request.method === "GET" && url.pathname === "/private-session") {
@@ -190,8 +252,10 @@ export function browserControl(authority: Pick<Authority, "display" | "confirm" 
             (current ? `<p>To continue in a new chat, use this version’s session and branch.</p>
               <dl><dt>Session</dt><dd>${escaped(current.session_id)}</dd><dt>Branch</dt><dd>${escaped(current.branch_id)}</dd></dl>` : "") +
             (context?.restored_from ? `<p>Continued from saved revision ${context.restored_from.expected_revision}.</p>` : "") +
+            (editingVersion ? `<form method="post" action="/presentation-preference">${csrfField}${fields}<label><input type="checkbox" name="show_original_alongside" value="yes"${context?.presentation?.show_original_alongside ? " checked" : ""}> Show original output alongside narration in Modified play</label><button>Save presentation preference</button></form>` : "") +
             openingSection + remixSection +
             (context?.native_latest ? `<details><summary>${remix?.scene_presentation || context?.opening_presentation ? "Original Z-machine output (unmodified native interpreter)" : "Latest story output"}</summary><pre>${escaped(context.native_latest.join("\n"))}</pre></details>` : "") +
+            (current ? `<p><a href="/private-session/transcript?session_id=${encodeURIComponent(current.session_id)}&amp;branch_id=${encodeURIComponent(current.branch_id)}">View exact native transcript</a></p>` : "") +
             inspectionSection +
             (restore ? `<h2>Saves for this version</h2><ul>${restore}</ul>` : "") +
             `<form method="post" action="/private-delete">${csrfField}${fields}
@@ -421,6 +485,14 @@ export function browserControl(authority: Pick<Authority, "display" | "confirm" 
       if (!session.csrf || (csrf ?? request.headers["x-csrf-token"]) !== session.csrf) {
         return reply(403, { error: "CONTROL_CSRF" });
       }
+      if (fixture?.privateStories && fixture?.privateZ5Beta && url.pathname === "/presentation-preference") {
+        const parsed = sessionRef.extend({ show_original_alongside: z.literal("yes").optional() }).safeParse(data);
+        if (!parsed.success) return reply(400, { error: "INVALID_CONTROL" });
+        const { show_original_alongside, ...reference } = parsed.data;
+        const saved = fixture.setPresentationPreference({ ...reference, owner_id: session.owner }, show_original_alongside === "yes");
+        if (!saved.ok) return result(saved);
+        return redirectAdventure(reference);
+      }
       if (fixture?.privateZ5Beta && url.pathname === "/beta-version") {
         const parsed = sessionRef.extend({
           version: z.enum(["original", "edit", "modified"]),
@@ -459,7 +531,7 @@ export function browserControl(authority: Pick<Authority, "display" | "confirm" 
         if (!authorization.ok) return result(authorization);
         const fields = Object.entries(parsed.data).map(([name, value]) => hidden(name, value)).join("");
         page("Download combined save", `<p>This combined package includes saved story text and user content.
-          Keep it private. Recovery requires a compatible engine and the matching story. Native-only saves cannot recover this session.</p>
+          Keep it private. Recovery requires a compatible engine (supporting receipt input fields) and the matching story. Native-only saves cannot recover this session.</p>
           <form method="post" action="/private-export">${csrfField}${fields}
           ${hidden("download", authorization.value)}<button>Download private combined save</button></form>`);
         return;
@@ -558,3 +630,4 @@ export function browserControl(authority: Pick<Authority, "display" | "confirm" 
     }
   };
 }
+

@@ -97,3 +97,8 @@ Mock proposals are useful deterministic tests but do not establish that the host
 - **Privacy:** exact-package cross-user sharing remains a deferred opt-in capability, independent of normal private story import. D38 shared package update/revocation is unresolved. G1 must prove actual user consent/approval mechanism, attachment import, model/tool invocation and intended host compatibility before release.
 
 See separate [G1 host probe](../superpowers/plans/2026-10-22-g1-c-chat-host-probe.md). Proposals for new tool names, endpoint transport or model provider remain technical design questions, not approved deployments.
+
+
+## D18 host presentation
+
+Follow the D18 addendum in the decision register: Original always shows native output in a Game output section; Modified defaults to checked blended Adventure prose with optional separately labeled original output. `context.presentation.show_original_alongside` is readable in context on all branches (default `false`), while updates (`POST /presentation-preference`) are restricted to eligible Modified branches on the authenticated `/private-session` page. Supported clients can inspect the committed active-lineage transcript either via the authenticated browser view (`/private-session/transcript`) or via the MCP `inspect_session` `transcript` selector. Host notes are separately labeled. A host performs a separate fidelity pass; structured narration checking is not semantic verification of an entire model response. Live-model host compliance, clue-preservation fidelity, and browser transcript accessibility verification remain pending live evaluation.

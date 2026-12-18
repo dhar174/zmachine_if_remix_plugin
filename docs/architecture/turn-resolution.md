@@ -169,3 +169,8 @@ The [decision register](../decisions/decision-register.md) and [contract reconci
 9. **D38 remains unapproved.** Do not infer shared-package update/revocation rules.
 
 Test planning: [A01–A42](../quality/acceptance-matrix.md) remain existing acceptance cases; [S01–S24](../quality/decision-acceptance-supplement.md) supplement new approved scenarios without claiming test results.
+
+
+## D18 presentation addendum
+
+The owner-approved D18 addendum in the decision register defines version-specific defaults, source precedence, separate output boundaries and the host fidelity pass. Native output is never rewritten in storage. The pass checks the draft against player-visible receipt and remix evidence; structured-claim grounding only checks submitted claims, not omissions. On unresolved material fidelity, present the exact committed native output and supported remix facts separately. Presentation preferences are independent of gameplay state.

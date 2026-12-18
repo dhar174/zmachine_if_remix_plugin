@@ -92,6 +92,7 @@ export const fixtureContext = z.strictObject({
   facts: visibleFacts, rules: publicRules, native: nativeContext.optional(), restored_from: publicHead.optional(),
   retrieval: ContextRetrieval.optional(),
   adventure: z.strictObject({ version: z.enum(["original", "modified"]), generic: z.boolean() }).optional(),
+  presentation: z.strictObject({ show_original_alongside: z.boolean() }).optional(),
   native_latest: z.array(z.string()).max(2).optional(),
   opening_presentation: OpeningPresentationContext.optional(),
   native_inspection: GenericNativeInspection.optional(),
@@ -117,9 +118,12 @@ export const receiptView = z.strictObject({
   }).optional(),
   time_cost: z.int().nonnegative(), in_fiction_result: z.enum(["success", "failure", "unresolved"]), warnings: z.array(z.string()),
   rule_ids: z.array(z.string()), capability_ids: z.array(z.string()),
-  grounded_claims: z.array(GroundedClaim).max(maxGroundedClaims).optional(), why: ReadExplanation.optional(),
+  grounded_claims: z.array(GroundedClaim).max(maxGroundedClaims).optional(),
+  claims_omitted: z.int().nonnegative().optional(),
+  why: ReadExplanation.optional(),
   behavior_steps: z.array(RuleStep).max(32).optional(),
   bridge: BridgeReceipt.optional(),
   opening_presentation: OpeningPresentationContext.optional(),
   generic_remix: GenericRemixContext.optional(),
 });
+

@@ -38,6 +38,7 @@ export const DurableReceipt = z.strictObject({
   rule_ids: z.array(z.string()),
   capability_ids: z.array(z.string()),
   world_proposal: ProposalSchema.optional(),
+  input: z.string().max(32000).optional(),
   bridge: BridgeReceipt.optional(),
   generic_native_advance: z.enum(["preserve-v1", "preserve-v2"]).optional(),
   opening_presentation_semantics: z.literal("native-only-v1").optional(),

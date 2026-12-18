@@ -14,11 +14,14 @@ import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
 import { z } from "zod";
 import { Authority } from "../src/auth/authority.ts";
-import { OwnerId, canonicalDigest, canonicalJson } from "../src/contracts.ts";
+import { OwnerId, RequestIdentity, canonicalDigest, canonicalJson } from "../src/contracts.ts";
 import { decodePortable, encodePortable, importedSession } from "../src/fixture/portable-session.ts";
 import { compilerView, fixtureContext, receiptView } from "../src/fixture/session-contracts.ts";
-import { ContextMemory, FactSelection, NarrationCheck, ReadExplanation } from "../src/fixture/read-contracts.ts";
-import { createFixtureExecutor } from "../src/fixture/synthetic-world.ts";
+import { publicReference, redactPlayerWarnings } from "../src/fixture/context.ts";
+import { checkNarration, groundedReceipt } from "../src/fixture/narration.ts";
+import { ContextMemory, FactSelection, NarrationCheck, NativeTranscript, ReadExplanation, maxTranscriptBytes } from "../src/fixture/read-contracts.ts";
+import { restoreIntent, restoreResult } from "../src/fixture/recovery-contracts.ts";
+import { createFixtureExecutor, fixtureImage } from "../src/fixture/synthetic-world.ts";
 import { fixtureServer } from "../src/mcp/server.ts";
 import { createDemoTrace } from "../src/mcp/demo-trace.ts";
 import { chunkBytes, inlineZ5Upload, pickerResourceUri, uploadComplete, uploadProgress } from "../src/mcp/inline-z5-upload.ts";
@@ -29,11 +32,11 @@ import { genericView, runGeneric } from "../src/native/generic.ts";
 import { lookupFixtureCapability } from "../src/native/inspector.ts";
 import { createNativeFixtureExecutor, openNativeFixture } from "../src/native/executor.ts";
 import { previewPolicy } from "../src/policy/policy-resolver.ts";
-import { TurnImage, failure } from "../src/turn/contracts.ts";
+import { DurableReceipt, TurnImage, failure } from "../src/turn/contracts.ts";
 import type { Access, FaultPoint, TurnExecutor } from "../src/turn/contracts.ts";
 import { TurnService } from "../src/turn/service.ts";
 import { defaultNativeInspectionProvider, type NativeInspectionProvider } from "../src/turn/z5-inspector.ts";
-import { branchKey } from "../src/turn/sqlite-turns.ts";
+import { SQLiteTurns, activeLineageBackfillBatch, branchKey, buildTranscriptPage } from "../src/turn/sqlite-turns.ts";
 import { atPedestal, bridgeContext } from "../src/turn/extension-bridge.ts";
 import { persistedTransitionValid } from "../src/world/history.ts";
 import { remixStateRef } from "../src/world/model.ts";
@@ -795,7 +798,7 @@ void test("bounded rules through authenticated MCP launch, approve, gossip, offe
       await inspect(fact(entity));
       assert.deepEqual(exact.parse(await lookup(fact(entity))).fact, { status: "UNRESOLVED" });
     }
-    for (const kind of ["facts", "rules", "offers", "history"]) await inspect({ kind });
+    for (const kind of ["facts", "rules", "offers", "history", "transcript"]) await inspect({ kind });
     await inspect({ kind: "rule", rule_id: rule.id });
     await inspect(knowledge);
     const ownerReceipt = { generation_id: envelope.generation_id, request_id };
@@ -3155,7 +3158,7 @@ void test("v1 store upgrade preserves the prior head and stored receipt", async 
       assert.ok(take(migrated.issueFixtureLaunch(owner)).startsWith("launch:"));
       const observed = new DatabaseSync(path, { readOnly: true });
       try {
-        assert.equal(observed.prepare("PRAGMA user_version").get()?.user_version, 5);
+        assert.equal(observed.prepare("PRAGMA user_version").get()?.user_version, 6);
         assert.deepEqual(observed.prepare("SELECT parent FROM checkpoint_links WHERE id=?")
           .get(committed.receipt.post_checkpoint)?.parent, committed.receipt.pre_checkpoint);
         assert.equal(observed.prepare("SELECT COUNT(*) AS total FROM heads").get()?.total, 1);
@@ -3350,7 +3353,7 @@ for (const profile of ["fixture-line", "fixture-character", "heidi"] as const) {
       assert.equal(into.checkpoint.adapter_build, priorFixtureAdapter);
       const legacy = new DatabaseSync(join(sourceDir, "fixture.sqlite"), { readOnly: true });
       try {
-        assert.equal(legacy.prepare("PRAGMA user_version").get()?.user_version, 5);
+        assert.equal(legacy.prepare("PRAGMA user_version").get()?.user_version, 6);
       } finally { legacy.close(); }
     }
     const check = createNativeFixtureExecutor();
@@ -4846,3 +4849,740 @@ void test("nested overlay room with a long parent label truncates the synthesize
     rmSync(directory, { recursive: true, force: true });
   }
 });
+
+void test("#120 preserves lineage-aware exact native transcript, authenticated browser view, and generic narration grounding", async () => {
+  const story = readFileSync(new URL("../../tests/fixtures/zmachine/two-room/two-room.z5", import.meta.url));
+  const directory = mkdtempSync(join(tmpdir(), "zirp-issue-120-"));
+  const fixture = await harness(directory, true, undefined, "native-z5", Date.now, true, false, undefined, true);
+  const read = async (ref: { session_id: string; branch_id: string }) =>
+    context.parse(await fixture.call("get_turn_context", { version, ...ref })).context;
+  const transcriptResult = z.object({ transcript: NativeTranscript });
+  const narrationResult = z.object({ narration: NarrationCheck });
+  try {
+    const uploaded = take(await fixture.service.uploadBeta(owner, randomUUID(), "original", story));
+    const modified = uploaded.modified;
+    assert.equal((await fixture.post("/beta-version", { ...uploaded.original, version: "edit" })).status, 303);
+    // Presentation preference is branch-scoped, defaults off, and is owner controlled.
+    assert.equal((await read(modified)).presentation?.show_original_alongside, false);
+    assert.equal((await fixture.post("/presentation-preference", { ...modified, show_original_alongside: "yes" }, "other")).status, 404);
+    assert.equal((await fixture.post("/presentation-preference", { ...modified, show_original_alongside: "yes", csrf: "bad" })).status, 403);
+    assert.equal((await fixture.post("/presentation-preference", { ...modified, show_original_alongside: "yes" })).status, 303);
+    assert.equal((await read(modified)).presentation?.show_original_alongside, true);
+    assert.equal((await read(uploaded.original)).presentation?.show_original_alongside, false);
+    assert.equal((await fixture.post("/presentation-preference", { ...modified })).status, 303);
+    assert.equal((await read(modified)).presentation?.show_original_alongside, false);
+    const addRoomReq = {
+      version,
+      target: { ...(await read(modified)).head, request_id: "request:add-annex" },
+      action: { kind: "remix.entity", op: "add", entity_id: "remix:annex", entity_kind: "location", label: "Quiet Annex", description: "A stone alcove." },
+    };
+    const stage = prepared.parse(await fixture.call("prepare_turn", addRoomReq));
+    assert.equal((await fixture.post("/approve", { candidate: stage.candidate_id, digest: stage.diff_digest })).status, 200);
+    assert.equal(receipt.parse(await fixture.call("commit_turn", { ...addRoomReq, candidate_id: stage.candidate_id, diff_digest: stage.diff_digest })).receipt.status, "COMMITTED");
+    assert.equal((await fixture.post("/beta-version", { ...modified, version: "modified" })).status, 303);
+
+    const playTurn = async (request_id: string, action: Record<string, unknown>) =>
+      receipt.parse(await fixture.call("play_adventure_turn", { version, target: { ...(await read(modified)).head, request_id }, action })).receipt;
+
+    const look1 = await playTurn("request:t1-look", { kind: "play", input: { kind: "line", text: "look" } });
+    const enterAnnex = await playTurn("request:t2-enter", { kind: "remix.navigate", transition: "enter", target_id: "remix:annex" });
+    const returnCourtyard = await playTurn("request:t3-return", { kind: "remix.navigate", transition: "return" });
+    const northTurn = await playTurn("request:t4-north", { kind: "play", input: { kind: "line", text: "north" } });
+    const savedAtStudy = z.object({ status: z.literal("SAVED"), save_id: z.string() }).parse(
+      await fixture.call("save_session", { version, target: { ...(await read(modified)).head, request_id: "request:save-study-120" } }),
+    ).save_id;
+    const abandonedSouth = await playTurn("request:t5-south", { kind: "play", input: { kind: "line", text: "south" } });
+    assert.ok(abandonedSouth.native_output.join("\n").includes("Stone Courtyard"));
+
+    // 1. Ordered exact transcript separates opening, native turns, and overlay-only turns.
+    const rawFull = await fixture.call("inspect_session", {
+      version, ...modified, query: { kind: "transcript" },
+    });
+    const parsedFull = transcriptResult.safeParse(rawFull);
+    assert.ok(parsedFull.success, JSON.stringify(rawFull));
+    const full = parsedFull.data.transcript;
+    assert.equal(full.entries[0]?.kind, "opening");
+    assert.equal(full.entries[0]?.input, null);
+    assert.ok(full.entries[0]?.native_output.join("\n").includes("Stone Courtyard"));
+    const byReq = new Map<string | null, (typeof full.entries)[number]>(full.entries.map((entry) => [entry.request_id, entry]));
+    assert.deepEqual(byReq.get("request:t1-look")?.native_output, look1.native_output);
+    assert.equal(byReq.get("request:t1-look")?.input, "look");
+    assert.equal(byReq.get("request:t1-look")?.kind, "native");
+    assert.equal(byReq.get("request:t2-enter")?.kind, "remix_only");
+    assert.deepEqual(byReq.get("request:t2-enter")?.native_output, []);
+    assert.ok((byReq.get("request:t2-enter")?.remix_events.length ?? 0) > 0);
+    assert.deepEqual(byReq.get("request:t4-north")?.native_output, northTurn.native_output);
+    assert.equal(byReq.get("request:t5-south")?.input, "south");
+
+    // 2. Bounded pagination via limit and from_revision.
+    const page1 = transcriptResult.parse(await fixture.call("inspect_session", {
+      version, ...modified, query: { kind: "transcript", limit: 2 },
+    })).transcript;
+    assert.equal(page1.entries.length, 2);
+    assert.equal(page1.truncated, true);
+    assert.ok(page1.next_from_revision !== null);
+    const page2 = transcriptResult.parse(await fixture.call("inspect_session", {
+      version, ...modified, query: { kind: "transcript", from_revision: page1.next_from_revision, include_opening: false, limit: 2 },
+    })).transcript;
+    assert.equal(page2.entries[0]?.revision, page1.next_from_revision);
+
+    // 3. Save/restore excludes abandoned future turns from the active lineage transcript.
+    assert.equal((await fixture.post("/presentation-preference", { ...modified, show_original_alongside: "yes" })).status, 303);
+    assert.equal((await fixture.post("/beta-load", { ...(await read(modified)).head, save_id: savedAtStudy, request_id: "request:restore-120" })).status, 303);
+    assert.equal((await read(modified)).presentation?.show_original_alongside, true);
+    assert.equal((await fixture.post("/presentation-preference", { ...modified })).status, 303);
+    const restoredTranscript = transcriptResult.parse(await fixture.call("inspect_session", {
+      version, ...modified, query: { kind: "transcript" },
+    })).transcript;
+    assert.ok(restoredTranscript.entries.some((entry) => entry.request_id === "request:t4-north"));
+    assert.ok(!restoredTranscript.entries.some((entry) => entry.request_id === "request:t5-south"));
+
+    // 4. Authenticated /private-session/transcript renders verbatim native output for owner and denies other owners.
+    const queryStr = "session_id=" + encodeURIComponent(modified.session_id) + "&branch_id=" + encodeURIComponent(modified.branch_id);
+    const sessionPage = await (await fixture.get("/private-session?" + queryStr)).text();
+    assert.ok(sessionPage.includes("/private-session/transcript?"));
+    assert.match(sessionPage, /name="show_original_alongside" value="yes">/u);
+    const transcriptRes = await fixture.get("/private-session/transcript?" + queryStr);
+    assert.equal(transcriptRes.status, 200);
+    const transcriptHtml = await transcriptRes.text();
+    assert.ok(transcriptHtml.includes("Exact native transcript"));
+    assert.ok(transcriptHtml.includes("Timber Study"));
+    assert.ok(transcriptHtml.includes("<code>north</code>"));
+    assert.ok(!transcriptHtml.includes("<code>south</code>"));
+    assert.equal((await fixture.get("/private-session/transcript?" + queryStr, "other")).status, 404);
+
+    // 5. Generic narration grounding verifies native.output & remix.navigate claims, flags inventions, and resolves missing receipts.
+    const nativeClaim = look1.grounded_claims?.find((item) => item.claim.kind === "native.output");
+    assert.ok(nativeClaim);
+    const groundedNative = narrationResult.parse(await fixture.call("inspect_session", {
+      version, ...modified,
+      query: { kind: "narration", generation_id: look1.generation_id, request_id: look1.request_id, claims: [nativeClaim] },
+    })).narration;
+    assert.equal(groundedNative.status, "GROUNDED");
+
+    const navClaim = enterAnnex.grounded_claims?.find((item) => item.claim.kind === "remix.navigate");
+    assert.ok(navClaim);
+    const groundedNav = narrationResult.parse(await fixture.call("inspect_session", {
+      version, ...modified,
+      query: { kind: "narration", generation_id: enterAnnex.generation_id, request_id: enterAnnex.request_id, claims: [navClaim] },
+    })).narration;
+    assert.equal(groundedNav.status, "GROUNDED");
+
+    const invented = narrationResult.parse(await fixture.call("inspect_session", {
+      version, ...modified,
+      query: {
+        kind: "narration",
+        generation_id: returnCourtyard.generation_id,
+        request_id: returnCourtyard.request_id,
+        claims: [{ evidence_id: navClaim.evidence_id, claim: { kind: "native.output", text: "A secret golden vault opens before you." } }],
+      },
+    })).narration;
+    assert.equal(invented.status, "FALLBACK");
+    assert.equal(invented.defects[0]?.code, "UNSUPPORTED_CLAIM");
+
+    const missing = narrationResult.parse(await fixture.call("inspect_session", {
+      version, ...modified,
+      query: {
+        kind: "narration",
+        generation_id: look1.generation_id,
+        request_id: "request:does-not-exist",
+        claims: [nativeClaim],
+      },
+    })).narration;
+    assert.equal(missing.status, "UNRESOLVED");
+  } finally {
+    await fixture.close();
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+void test("#120 review regressions: transcript byte pagination, surrogate chunking, warnings redaction, and unresolved fallback", () => {
+  // 1. Oversized opening (> 32 KiB) and oversized committed turn with surrogate pairs paginate verbatim within 32 KiB.
+  const hugeOpening = "A".repeat(35_000) + "\uD83D\uDE00" + "B".repeat(5_000);
+  const hugeTurn = "X".repeat(34_000) + "\uD83D\uDE00" + "Y".repeat(6_000);
+  const genId = RequestIdentity.shape.generation_id.parse("generation:1");
+  const reqId = RequestIdentity.shape.request_id.parse("request:big-1");
+  const candidates = [
+    {
+      revision: 0, generation_id: genId, request_id: null, kind: "opening" as const,
+      input: null, native_output: [hugeOpening], remix_events: [], warnings: [],
+    },
+    {
+      revision: 1, generation_id: genId, request_id: reqId, kind: "native" as const,
+      input: "look", native_output: [hugeTurn], remix_events: [], in_fiction_result: "success" as const, warnings: [],
+    },
+  ];
+  const collect = (rev: number) => {
+    let inOffset: number | undefined = 0;
+    let offset: number | undefined = 0;
+    const parts: string[] = [];
+    let pages = 0;
+    while (pages < 10) {
+      pages += 1;
+      const slice = candidates.filter((entry) => entry.revision >= rev);
+      const page = buildTranscriptPage(slice, { limit: 32, inputOffset: inOffset, outputOffset: offset, totalEntries: candidates.length });
+      assert.ok(Buffer.byteLength(canonicalJson(page), "utf8") <= maxTranscriptBytes);
+      const current = page.entries.find((entry) => entry.revision === rev);
+      assert.ok(current);
+      if (offset && offset > 0) assert.equal(current.input, null);
+      for (const seg of current.native_output) {
+        assert.ok(!/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/u.test(seg));
+        parts.push(seg);
+      }
+      if (page.next_from_revision === rev && page.next_output_offset !== null && page.next_output_offset !== undefined) {
+        assert.equal(current.partial, true);
+        inOffset = page.next_input_offset ?? inOffset;
+        offset = page.next_output_offset;
+        continue;
+      }
+      break;
+    }
+    assert.ok(pages >= 2);
+    return parts.join("");
+  };
+  assert.equal(collect(0), hugeOpening);
+  assert.equal(collect(1), hugeTurn);
+
+  // 2. Long native.output (> 4096 chars with surrogate pair at boundary 4095) chunks cleanly and grounds tail.
+  const longNative = "L".repeat(4095) + "\uD83D\uDE00" + "TAIL_MARKER";
+  const dummyRec = DurableReceipt.parse({
+    version: "1.0.0", rule_ids: [], capability_ids: ["native.play"],
+    input: "look " + "z".repeat(5000),
+    generic_remix: {
+      anchor: { location_scope: "checkpoint", anchor_id: "checkpoint", persists_on_revisit: false },
+      semantics: "archive-v2",
+      proposal: {
+        version: "1.0.0", owner_id: owner, session_id: "session:1", branch_id: "branch:1", generation_id: "generation:1",
+        request_id: "request:nav-tail", expected_revision: 0, expected_policy_revision: 0, mode: "PLAY",
+        operations: [
+          { kind: "native.line", text: "look" },
+          { kind: "remix.navigate", transition: "enter", target_id: "remix:alcove" },
+        ],
+        declared_effects: [], amendment: null,
+      },
+    },
+    recovery: { retry: "same_request", checkpoint: "checkpoint:1" },
+    receipt: {
+      version: "1.0.0", owner_id: owner, session_id: "session:1", branch_id: "branch:1", generation_id: "generation:1",
+      request_id: "request:nav-tail", status: "COMMITTED", revision: 1, policy_revision: 0,
+      pre_checkpoint: "checkpoint:0", post_checkpoint: "checkpoint:1",
+      native_output: [longNative], event_ids: [], narration_facts: [], time_cost: 1,
+      in_fiction_result: "success", visibility: "player", warnings: [],
+    },
+  });
+  assert.equal(dummyRec.input?.length, 5005);
+  const dummyImage = fixtureImage(owner);
+  const grounded = groundedReceipt(dummyRec, { image: dummyImage, worldChanged: false });
+  const nativeChunks = grounded.claims.filter((c) => c.claim.kind === "native.output");
+  assert.ok(nativeChunks.length >= 2);
+  assert.equal(nativeChunks.map((c) => c.claim.kind === "native.output" ? c.claim.text : "").join(""), longNative);
+  for (const chunk of nativeChunks) {
+    if (chunk.claim.kind === "native.output") {
+      assert.ok(!/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/u.test(chunk.claim.text));
+    }
+  }
+  assert.ok(grounded.claims.some((c) => c.claim.kind === "remix.navigate" && c.claim.transition === "enter" && c.claim.target_id === "remix:alcove"));
+
+  // 3. UNRESOLVED narration preserves receipt.native_output and softens empty-output summary.
+  const unresolvedWithOutput = checkNarration(receiptView.parse({
+    version: "1.0.0", session_id: "session:1", branch_id: "branch:1", generation_id: "generation:1", request_id: "request:unres",
+    status: "COMMITTED", revision: 1, policy_revision: 0, native_output: ["Exact native output."], event_ids: [],
+    narration_facts: [], time_cost: 1, in_fiction_result: "unresolved", warnings: [], rule_ids: [], capability_ids: [],
+  }), []);
+  assert.equal(unresolvedWithOutput.status, "UNRESOLVED");
+  assert.deepEqual(unresolvedWithOutput.fallback.native_output, ["Exact native output."]);
+  const unresolvedEmpty = checkNarration(undefined, []);
+  assert.equal(unresolvedEmpty.status, "UNRESOLVED");
+  assert.ok(!unresolvedEmpty.fallback.summary.includes("exact native output"));
+
+  // 4. Player warnings redact internal rule IDs.
+  const redacted = redactPlayerWarnings(["Best-effort judgment: rule:secret-1", "Plain warning"]);
+  assert.equal(redacted[0], "Best-effort judgment: " + publicReference("rule", "rule:secret-1"));
+  assert.equal(redacted[1], "Plain warning");
+});
+
+void test("#120 review regressions: presentation gate, legacy receipts, malformed degradation, and AC2 coverage", async () => {
+  const story = readFileSync(new URL("../../tests/fixtures/zmachine/two-room/two-room.z5", import.meta.url));
+  const directory = mkdtempSync(join(tmpdir(), "zirp-issue-120-reg-"));
+  const fixture = await harness(directory, true, undefined, "native-z5", Date.now, true, false, undefined, true);
+  const read = async (ref: { session_id: string; branch_id: string }) =>
+    context.parse(await fixture.call("get_turn_context", { version, ...ref })).context;
+  const transcriptResult = z.object({ transcript: NativeTranscript });
+  const narrationResult = z.object({ narration: NarrationCheck });
+  try {
+    const uploaded = take(await fixture.service.uploadBeta(owner, randomUUID(), "original", story));
+    const modified = uploaded.modified;
+    assert.equal((await fixture.post("/beta-version", { ...uploaded.original, version: "edit" })).status, 303);
+
+    // 1. /presentation-preference rejects unknown fields (400) and rejects Original branch (404).
+    assert.equal((await fixture.post("/presentation-preference", { ...modified, show_original_alongside: "yes", extra: "nope" })).status, 400);
+    assert.equal((await fixture.post("/presentation-preference", { ...uploaded.original, show_original_alongside: "yes" })).status, 404);
+
+    // 2. Owner-only edit receipt is excluded from player transcript.
+    const addItemReq = {
+      version,
+      target: { ...(await read(modified)).head, request_id: "request:owner-only-edit" },
+      action: { kind: "remix.entity", op: "add", entity_id: "remix:lantern", entity_kind: "item", label: "Brass Lantern", description: "A warm lantern." },
+    };
+    const stage = prepared.parse(await fixture.call("prepare_turn", addItemReq));
+    assert.equal((await fixture.post("/approve", { candidate: stage.candidate_id, digest: stage.diff_digest })).status, 200);
+    assert.equal(receipt.parse(await fixture.call("commit_turn", { ...addItemReq, candidate_id: stage.candidate_id, diff_digest: stage.diff_digest })).receipt.status, "COMMITTED");
+    assert.equal((await fixture.post("/beta-version", { ...modified, version: "modified" })).status, 303);
+
+    const playTurn = async (request_id: string, action: Record<string, unknown>) =>
+      receipt.parse(await fixture.call("play_adventure_turn", { version, target: { ...(await read(modified)).head, request_id }, action })).receipt;
+
+    // 3. AC2: failed/unsupported generic native command records exact native refusal.
+    const refused = await playTurn("request:xyzzy-refusal", { kind: "play", input: { kind: "line", text: "xyzzy" } });
+    // 4. Interact turn + legacy interact=success normalization check.
+    const interactTurn = await playTurn("request:interact-lantern", { kind: "remix.navigate", transition: "interact", target_id: "remix:lantern", text: "polish lantern" });
+    assert.equal(interactTurn.in_fiction_result, "unresolved");
+    // 5. Additional committed native turn to verify malformed-receipt degradation.
+    const lookTurn = await playTurn("request:long-input", { kind: "play", input: { kind: "line", text: "look" } });
+    assert.equal(lookTurn.status, "COMMITTED");
+
+    // Refusal-path narration grounding: submit xyzzy refusal's native.output claim and verify exact refusal text.
+    const refusalClaim = refused.grounded_claims?.find((item) => item.claim.kind === "native.output");
+    assert.ok(refusalClaim);
+    assert.ok(refused.native_output.join("\n").length > 0);
+    const refusalNarration = narrationResult.parse(await fixture.call("inspect_session", {
+      version, ...modified,
+      query: { kind: "narration", generation_id: refused.generation_id, request_id: refused.request_id, claims: [refusalClaim] },
+    })).narration;
+    assert.equal(refusalNarration.status, "GROUNDED");
+    assert.deepEqual(refusalNarration.fallback.native_output, refused.native_output);
+
+    // Mutate stored receipts directly in SQLite to simulate: (a) legacy interact=success, (b) legacy empty-output native receipt without input, (c) malformed receipt.
+    const db = new DatabaseSync(join(directory, "fixture.sqlite"));
+    try {
+      const interactRow = db.prepare("SELECT id, receipt FROM requests WHERE json_extract(receipt, '$.receipt.request_id')=?").get("request:interact-lantern");
+      assert.ok(typeof interactRow?.id === "string" && typeof interactRow.receipt === "string");
+      const rawInteract = JSON.parse(interactRow.receipt) as Record<string, unknown> & { receipt: Record<string, unknown> };
+      rawInteract.receipt.in_fiction_result = "success";
+      db.prepare("UPDATE requests SET receipt=? WHERE id=?").run(JSON.stringify(rawInteract), interactRow.id);
+
+      const legacyRow = db.prepare("SELECT id, receipt FROM requests WHERE json_extract(receipt, '$.receipt.request_id')=?").get("request:xyzzy-refusal");
+      assert.ok(typeof legacyRow?.id === "string" && typeof legacyRow.receipt === "string");
+      const rawLegacy = JSON.parse(legacyRow.receipt) as Record<string, unknown> & { receipt: Record<string, unknown> };
+      delete rawLegacy.input;
+      rawLegacy.receipt.native_output = [];
+      db.prepare("UPDATE requests SET receipt=? WHERE id=?").run(JSON.stringify(rawLegacy), legacyRow.id);
+    } finally {
+      db.close();
+    }
+
+    // Legacy interact=success is normalized to unresolved and does not ground an outcome:success claim.
+    const interactEvidence = interactTurn.grounded_claims?.[0]?.evidence_id ?? "receipt:0";
+    const interactCheck = narrationResult.parse(await fixture.call("inspect_session", {
+      version, ...modified,
+      query: {
+        kind: "narration", generation_id: interactTurn.generation_id, request_id: interactTurn.request_id,
+        claims: [{ evidence_id: interactEvidence, claim: { kind: "outcome", result: "success" } }],
+      },
+    })).narration;
+    assert.equal(interactCheck.status, "FALLBACK");
+    assert.equal(interactCheck.defects[0]?.code, "UNSUPPORTED_CLAIM");
+    assert.ok(!interactCheck.fallback.claims.some((c) => c.claim.kind === "outcome"));
+
+    // Transcript excludes owner-only edit, classifies legacy empty-output native receipt as kind:"native", and renders kind-aware HTML.
+    const tr = transcriptResult.parse(await fixture.call("inspect_session", {
+      version, ...modified, query: { kind: "transcript" },
+    })).transcript;
+    assert.ok(!tr.entries.some((entry) => entry.request_id === "request:owner-only-edit"));
+    const legacyEntry = tr.entries.find((entry) => entry.request_id === "request:xyzzy-refusal");
+    assert.equal(legacyEntry?.kind, "native");
+    assert.equal(legacyEntry?.input, null);
+    assert.ok(refused.native_output.length > 0);
+    const queryStr = "session_id=" + encodeURIComponent(modified.session_id) + "&branch_id=" + encodeURIComponent(modified.branch_id);
+    const html = await (await fixture.get("/private-session/transcript?" + queryStr)).text();
+    assert.ok(html.includes("No native output produced on this turn."));
+
+    // Corrupt one receipt row to verify graceful degradation (skipped_malformed) without failing the whole transcript.
+    const db2 = new DatabaseSync(join(directory, "fixture.sqlite"));
+    try {
+      const badRow = db2.prepare("SELECT id FROM requests WHERE json_extract(receipt, '$.receipt.request_id')=?").get("request:long-input");
+      assert.ok(typeof badRow?.id === "string");
+      db2.prepare("UPDATE requests SET receipt=? WHERE id=?").run("{\"receipt\":{\"visibility\":\"player\"}}", badRow.id);
+    } finally {
+      db2.close();
+    }
+    const degraded = transcriptResult.parse(await fixture.call("inspect_session", {
+      version, ...modified, query: { kind: "transcript" },
+    })).transcript;
+    assert.equal(degraded.skipped_malformed, 1);
+    assert.ok(!degraded.entries.some((entry) => entry.request_id === "request:long-input"));
+
+    // Multi-batch unindexed backfill over BOTH browser (/private-session/transcript) and MCP (inspect_session transcript).
+    const db3 = new DatabaseSync(join(directory, "fixture.sqlite"));
+    try {
+      const branch = branchKey({ owner_id: owner, ...modified });
+      const headRow = db3.prepare("SELECT checkpoint FROM heads WHERE branch=?").get(branch) as { checkpoint: string };
+      const headCkptRow = db3.prepare("SELECT body FROM checkpoints WHERE id=?").get(headRow.checkpoint) as { body: string };
+      const baseHeadImg = TurnImage.parse(JSON.parse(headCkptRow.body));
+      const headLink = db3.prepare("SELECT revision, generation FROM checkpoint_links WHERE id=?").get(headRow.checkpoint) as { revision: number; generation: string };
+      let prev = headRow.checkpoint;
+      const insertCkpt = db3.prepare("INSERT INTO checkpoints(id,digest,body,published,claim) VALUES(?,?,?,1,NULL)");
+      const insertLink = db3.prepare("INSERT INTO checkpoint_links(id,parent,generation,branch,revision,origin) VALUES(?,?,?,?,?,NULL)");
+      const insertReq = db3.prepare("INSERT INTO requests(id,envelope,receipt,checkpoint) VALUES(?,?,?,?)");
+      db3.exec("BEGIN");
+      for (let i = 1; i <= 150; i++) {
+        const rev = headLink.revision + i;
+        const ckptId = `checkpoint:backfill-ui-${rev}`;
+        const reqKey = `request:backfill-ui-${rev}`;
+        const rec = DurableReceipt.parse({
+          version: "1.0.0", rule_ids: [], capability_ids: ["capability:z5-line"], input: `step ${i}`,
+          recovery: { retry: "same_request", checkpoint: ckptId },
+          receipt: {
+            version: "1.0.0", owner_id: owner, session_id: modified.session_id, branch_id: modified.branch_id,
+            generation_id: headLink.generation, request_id: reqKey, status: "COMMITTED", revision: rev, policy_revision: 0,
+            pre_checkpoint: prev, post_checkpoint: ckptId, native_output: [`Backfill turn ${i}`],
+            event_ids: [], narration_facts: [], time_cost: 1, in_fiction_result: "unresolved", visibility: "player", warnings: [],
+          },
+        });
+        const stepImg = TurnImage.parse({
+          ...baseHeadImg,
+          checkpoint: { ...baseHeadImg.checkpoint, checkpoint_id: ckptId, revision: rev },
+          snapshot: { ...baseHeadImg.snapshot, head: { ...baseHeadImg.snapshot.head, expected_revision: rev } },
+        });
+        insertCkpt.run(ckptId, canonicalDigest(stepImg), canonicalJson(stepImg));
+        insertLink.run(ckptId, prev, headLink.generation, branch, rev);
+        insertReq.run(reqKey, "", canonicalJson(rec), ckptId);
+        prev = ckptId;
+      }
+      db3.prepare("UPDATE heads SET checkpoint=? WHERE branch=?").run(prev, branch);
+      db3.prepare("UPDATE authority SET value=json_set(value,'$.head.expected_revision',?) WHERE area='states' AND key=?")
+        .run(headLink.revision + 150, branch);
+      db3.prepare("DELETE FROM active_lineage WHERE branch=?").run(branch);
+      db3.prepare("DELETE FROM active_lineage_meta WHERE branch=?").run(branch);
+      db3.exec("COMMIT");
+    } finally {
+      db3.close();
+    }
+    // Batch 1 via browser: must show backfill progress copy, NOT "No committed native output recorded yet."
+    const backfillHtml = await (await fixture.get("/private-session/transcript?" + queryStr)).text();
+    assert.ok(backfillHtml.includes("Indexing transcript history"), backfillHtml);
+    assert.ok(backfillHtml.includes("Continue indexing transcript"), backfillHtml);
+    assert.ok(!backfillHtml.includes("No committed native output recorded yet."), backfillHtml);
+    // Batch 2 via MCP: completes backfill and returns actual entries.
+    const mcpAfterBackfill = transcriptResult.parse(await fixture.call("inspect_session", {
+      version, ...modified, query: { kind: "transcript", from_revision: 0, limit: 8 },
+    })).transcript;
+    assert.equal(mcpAfterBackfill.backfill_in_progress, undefined);
+    assert.ok(mcpAfterBackfill.entries.length > 0);
+  } finally {
+    await fixture.close();
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+void test("#120 re-review regressions: lossless multibyte input pagination, bounded long-lineage DB work, and malformed-row continuation", () => {
+  // 1. Lossless round-trip of long multibyte input (within 32,000-char limit, > 32 KiB UTF-8) + large native output.
+  const longMultiByteInput = "\uD83D\uDE00".repeat(12_000) + "END_INPUT"; // 24,009 UTF-16 units, 48,009 UTF-8 bytes
+  const hugeOutput = "Z".repeat(35_000) + "\uD83D\uDE00" + "END_OUTPUT";
+  const genId = RequestIdentity.shape.generation_id.parse("generation:1");
+  const reqId = RequestIdentity.shape.request_id.parse("request:multi-1");
+  const entry = {
+    revision: 1, generation_id: genId, request_id: reqId, kind: "native" as const,
+    input: longMultiByteInput, native_output: [hugeOutput], remix_events: [], in_fiction_result: "success" as const, warnings: [],
+  };
+  let inOff = 0;
+  let outOff = 0;
+  const inParts: string[] = [];
+  const outParts: string[] = [];
+  let pages = 0;
+  while (pages < 20) {
+    pages += 1;
+    const page = buildTranscriptPage([entry], { limit: 32, inputOffset: inOff, outputOffset: outOff, totalEntries: 1 });
+    assert.ok(Buffer.byteLength(canonicalJson(page), "utf8") <= maxTranscriptBytes);
+    const cur = page.entries[0];
+    assert.ok(cur);
+    if (cur.input !== null) {
+      assert.ok(!/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/u.test(cur.input));
+      inParts.push(cur.input);
+    }
+    for (const seg of cur.native_output) {
+      assert.ok(!/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/u.test(seg));
+      outParts.push(seg);
+    }
+    if (!page.truncated) break;
+    const nextIn = page.next_input_offset ?? inOff;
+    const nextOut = page.next_output_offset ?? outOff;
+    assert.ok(nextIn > inOff || nextOut > outOff, "pagination cursor must strictly advance");
+    inOff = nextIn;
+    outOff = nextOut;
+  }
+  assert.ok(pages >= 3);
+  assert.equal(inParts.join(""), longMultiByteInput);
+  assert.equal(outParts.join(""), hugeOutput);
+
+  // 2. Bounded incremental backfill for an existing unindexed 300-turn lineage + schema-invalid & invalid JSON rebuild + publishRestore.
+  const directory = mkdtempSync(join(tmpdir(), "zirp-issue-120-long-"));
+  const dbPath = join(directory, "turns.sqlite");
+  const store = new SQLiteTurns(dbPath);
+  try {
+    const baseImg = fixtureImage(owner);
+    const branch = branchKey(baseImg.snapshot.head);
+    store.initialize(baseImg);
+    const db = new DatabaseSync(dbPath);
+    try {
+      // Populate 300 revisions in checkpoints, checkpoint_links, requests ONLY (simulate an existing unindexed DB).
+      const totalTurns = 300;
+      let prevCkpt: string = baseImg.checkpoint.checkpoint_id;
+      const insertCkpt = db.prepare("INSERT INTO checkpoints(id,digest,body,published,claim) VALUES(?,?,?,1,NULL)");
+      const insertLink = db.prepare("INSERT INTO checkpoint_links(id,parent,generation,branch,revision,origin) VALUES(?,?,?,?,?,NULL)");
+      const insertReq = db.prepare("INSERT INTO requests(id,envelope,receipt,checkpoint) VALUES(?,?,?,?)");
+      db.exec("BEGIN");
+      for (let rev = 1; rev <= totalTurns; rev++) {
+        const ckptId = `checkpoint:long-${rev}`;
+        const reqKey = `request:long-${rev}`;
+        const rec = DurableReceipt.parse({
+          version: "1.0.0", rule_ids: [], capability_ids: ["native.play"], input: `cmd ${rev}`,
+          recovery: { retry: "same_request", checkpoint: ckptId },
+          receipt: {
+            version: "1.0.0", owner_id: owner, session_id: baseImg.snapshot.head.session_id,
+            branch_id: baseImg.snapshot.head.branch_id, generation_id: baseImg.snapshot.head.generation_id,
+            request_id: reqKey, status: "COMMITTED", revision: rev, policy_revision: 0,
+            pre_checkpoint: prevCkpt, post_checkpoint: ckptId,
+            native_output: [`Output ${rev}`], event_ids: [], narration_facts: [], time_cost: 1,
+            in_fiction_result: "success", visibility: "player", warnings: [],
+          },
+        });
+        insertCkpt.run(ckptId, "0".repeat(64), "{}");
+        insertLink.run(ckptId, prevCkpt, baseImg.snapshot.head.generation_id, branch, rev);
+        insertReq.run(reqKey, "", canonicalJson(rec), ckptId);
+        prevCkpt = ckptId;
+      }
+      db.prepare("UPDATE heads SET checkpoint=? WHERE branch=?").run(prevCkpt, branch);
+      // Clear active_lineage & active_lineage_meta so production ensureActiveLineage() must backfill from scratch.
+      db.prepare("DELETE FROM active_lineage WHERE branch=?").run(branch);
+      db.prepare("DELETE FROM active_lineage_meta WHERE branch=?").run(branch);
+      // Corrupt rev 151 (syntactically invalid JSON), rev 152 (schema-invalid JSON without visibility),
+      // and rev 153 (schema-invalid JSON with visibility) between valid turns 150 and 154.
+      db.prepare("UPDATE requests SET receipt=? WHERE checkpoint=?").run("{not valid json", "checkpoint:long-151");
+      db.prepare("UPDATE requests SET receipt=? WHERE checkpoint=?").run("{\"broken\":true}", "checkpoint:long-152");
+      db.prepare("UPDATE requests SET receipt=? WHERE checkpoint=?").run("{\"receipt\":{\"visibility\":\"player\"}}", "checkpoint:long-153");
+      // Put an oversized 32,000-char warning on schema-valid rev 155 to verify warning projection bounding (<= 32 KiB).
+      const rev155Row = db.prepare("SELECT receipt FROM requests WHERE checkpoint=?").get("checkpoint:long-155") as { receipt: string };
+      const rev155Rec = JSON.parse(rev155Row.receipt) as { receipt: { warnings: string[] } };
+      rev155Rec.receipt.warnings = ["W".repeat(32_000)];
+      db.prepare("UPDATE requests SET receipt=? WHERE checkpoint=?").run(JSON.stringify(rev155Rec), "checkpoint:long-155");
+      db.exec("COMMIT");
+
+      const activeGen = () => (db.prepare("SELECT index_gen FROM active_lineage_meta WHERE branch=?").get(branch) as { index_gen: number } | undefined)?.index_gen ?? 0;
+      const indexedCount = () => Number((db.prepare("SELECT COUNT(*) AS n FROM active_lineage WHERE branch=? AND index_gen=?").get(branch, activeGen()) as { n: number }).n);
+      const staleCount = () => Number((db.prepare("SELECT COUNT(*) AS n FROM active_lineage WHERE branch=? AND index_gen<>?").get(branch, activeGen()) as { n: number }).n);
+      const backfillCkpt = () => (db.prepare("SELECT backfill_checkpoint FROM active_lineage_meta WHERE branch=?").get(branch) as { backfill_checkpoint: string | null } | undefined)?.backfill_checkpoint ?? null;
+
+      // First read on unindexed 300-turn lineage must perform bounded work (<= activeLineageBackfillBatch rows) and expose explicit backfill progress.
+      const firstPage = store.lineageTranscript(prevCkpt, { fromRevision: 150, limit: 1, includeOpening: false, playerOnly: true });
+      assert.ok(indexedCount() <= activeLineageBackfillBatch, `expected bounded first step <= ${activeLineageBackfillBatch}, got ${indexedCount()}`);
+      assert.notEqual(backfillCkpt(), null, "backfill should still be in progress after first bounded step");
+      assert.deepEqual(firstPage.entries, []);
+      assert.equal(firstPage.truncated, true);
+      assert.equal(firstPage.next_from_revision, 150);
+      assert.equal(firstPage.backfill_in_progress, true);
+      assert.equal(firstPage.backfill_indexed_entries, activeLineageBackfillBatch);
+      assert.equal(firstPage.backfill_min_revision, totalTurns - activeLineageBackfillBatch + 1);
+
+      // Follow continuation through bounded backfill and across all 3 malformed rows (invalid + schema-invalid JSON) + oversized warning at rev 155.
+      const seenRevs: number[] = [];
+      let totalSkipped = firstPage.skipped_malformed ?? 0;
+      let fromRev = firstPage.next_from_revision;
+      for (let step = 0; step < 12 && seenRevs.length < 4; step++) {
+        const p = store.lineageTranscript(prevCkpt, { fromRevision: fromRev, limit: 1, includeOpening: false, playerOnly: true });
+        for (const e of p.entries) {
+          seenRevs.push(e.revision);
+          if (e.revision === 155) assert.ok((e.warnings[0]?.length ?? 0) <= 256);
+        }
+        totalSkipped += p.skipped_malformed ?? 0;
+        assert.equal(p.truncated, true);
+        assert.ok(p.next_from_revision !== null);
+        fromRev = p.next_from_revision;
+      }
+      assert.deepEqual(seenRevs, [150, 154, 155, 156]);
+      assert.ok(totalSkipped >= 3, `expected >= 3 skipped malformed rows across rebuild, got ${totalSkipped}`);
+      assert.equal(backfillCkpt(), null, "backfill should complete after bounded steps");
+      assert.equal(indexedCount(), totalTurns + 1);
+
+      // Verify total_entries slice semantics agree between indexed and fallback paths (fromRevision > 0 excludes earlier turns & opening).
+      const indexedSlice = store.lineageTranscript(prevCkpt, { fromRevision: 150, limit: 1, includeOpening: true, playerOnly: true });
+      const indexedFull = store.lineageTranscript(prevCkpt, { fromRevision: 0, limit: 1, includeOpening: true, playerOnly: true });
+      const fallbackSlice = store.lineageTranscript("checkpoint:long-299", { fromRevision: 150, limit: 1, includeOpening: true, playerOnly: true });
+      assert.equal(indexedSlice.total_entries, 148); // revs 150..300 (151 rows) minus 3 malformed (151,152,153) = 148
+      assert.equal(fallbackSlice.total_entries, 147); // revs 150..299 (150 rows) minus 3 malformed = 147
+      assert.ok(indexedFull.total_entries > indexedSlice.total_entries);
+
+      // Verify fixtureReceipts handles syntactically invalid and schema-invalid JSON gracefully without throwing.
+      const recent = store.fixtureReceipts("checkpoint:long-155", 10, true);
+      assert.ok(recent.records.some((r) => r.receipt.revision === 155));
+      assert.ok(recent.records.some((r) => r.receipt.revision === 150));
+
+      // Verify EXPLAIN QUERY PLAN uses indexed seeks for page fetch, 1-row ordinal slice count, restore lookup, stale prune, and collect().
+      const plan = db.prepare(`
+        EXPLAIN QUERY PLAN
+        SELECT al.checkpoint AS id, al.revision, r.receipt
+        FROM active_lineage al JOIN requests r ON r.checkpoint=al.checkpoint
+        WHERE al.branch=? AND al.index_gen=? AND al.revision>=? AND al.is_player=1 AND r.receipt IS NOT NULL
+        ORDER BY al.revision ASC LIMIT ?
+      `).all(branch, activeGen(), 150, 8).map((row) => String(row.detail)).join(" | ");
+      assert.ok(plan.includes("active_lineage_player"), plan);
+      assert.ok(!plan.includes("SCAN active_lineage"), plan);
+      const sliceOrdPlan = db.prepare(`
+        EXPLAIN QUERY PLAN
+        SELECT ord_all, ord_player, is_valid, is_valid_player
+        FROM active_lineage WHERE branch=? AND index_gen=? AND revision>=? ORDER BY revision ASC LIMIT 1
+      `).all(branch, activeGen(), 150).map((row) => String(row.detail)).join(" | ");
+      assert.ok(sliceOrdPlan.includes("SEARCH active_lineage"), sliceOrdPlan);
+      assert.ok(!sliceOrdPlan.includes("SCAN active_lineage"), sliceOrdPlan);
+      const restorePlan = db.prepare(`
+        EXPLAIN QUERY PLAN
+        SELECT revision FROM active_lineage WHERE branch=? AND index_gen=? AND checkpoint=?
+      `).all(branch, activeGen(), "checkpoint:long-290").map((row) => String(row.detail)).join(" | ");
+      assert.ok(restorePlan.includes("active_lineage_checkpoint"), restorePlan);
+      const stalePrunePlan = db.prepare(`
+        EXPLAIN QUERY PLAN
+        SELECT rowid FROM active_lineage WHERE branch=? AND index_gen<? ORDER BY index_gen ASC, revision ASC LIMIT ?
+      `).all(branch, activeGen(), activeLineageBackfillBatch).map((row) => String(row.detail)).join(" | ");
+      assert.ok(stalePrunePlan.includes("SEARCH active_lineage"), stalePrunePlan);
+      assert.ok(!stalePrunePlan.includes("TEMP B-TREE"), stalePrunePlan);
+      const collectStalePlan = db.prepare(`
+        EXPLAIN QUERY PLAN
+        SELECT branch, index_gen FROM active_lineage_meta WHERE has_stale=1 LIMIT 16
+      `).all().map((row) => String(row.detail)).join(" | ");
+      assert.ok(collectStalePlan.includes("active_lineage_meta_stale"), collectStalePlan);
+
+      // 3. Exercise actual publishRestore() production path: fast-path restore (<= 128 abandoned) and bounded generational long-jump restore (> 128 abandoned).
+      const runRestore = (recId: string, baseCkpt: string, baseRev: number, saveCkpt: string, saveRev: number, newRev: number) => {
+        const claim = `claim:${recId}`;
+        const newGen = `generation:restore-${newRev}`;
+        const saveIdVal = `save:${randomUUID()}`;
+        const restoreIdVal = `restore:${randomUUID()}`;
+        const restoredImg = TurnImage.parse({
+          ...baseImg,
+          checkpoint: {
+            ...baseImg.checkpoint, generation_id: newGen, revision: newRev,
+            checkpoint_id: `checkpoint:restore-${newRev}`, history_ref: `history:restore-${newRev}`,
+          },
+          snapshot: {
+            ...baseImg.snapshot, mode: "PLAY",
+            head: { ...baseImg.snapshot.head, generation_id: newGen, expected_revision: newRev },
+          },
+        });
+        const intent = restoreIntent.parse({
+          id: restoreIdVal,
+          target: {
+            session_id: baseImg.snapshot.head.session_id, branch_id: baseImg.snapshot.head.branch_id,
+            generation_id: baseImg.snapshot.head.generation_id, expected_revision: baseRev,
+            expected_policy_revision: 0, request_id: `request:${recId}`,
+          },
+          base: baseCkpt,
+          base_digest: "0".repeat(64),
+          save: {
+            version: "1.0.0", save_id: saveIdVal, checkpoint: saveCkpt, digest: "0".repeat(64),
+            head: {
+              owner_id: owner, session_id: baseImg.snapshot.head.session_id, branch_id: baseImg.snapshot.head.branch_id,
+              generation_id: baseImg.snapshot.head.generation_id, expected_revision: saveRev, expected_policy_revision: 0,
+            },
+          },
+          epoch: 1,
+          expires: Date.now() + 60_000,
+        });
+        const result = restoreResult.parse({
+          status: "RESTORED", save_id: saveIdVal, request_id: intent.target.request_id,
+          head: { session_id: restoredImg.snapshot.head.session_id, branch_id: restoredImg.snapshot.head.branch_id, generation_id: newGen, expected_revision: newRev, expected_policy_revision: 0 },
+          restored_from: { session_id: baseImg.snapshot.head.session_id, branch_id: baseImg.snapshot.head.branch_id, generation_id: baseImg.snapshot.head.generation_id, expected_revision: saveRev, expected_policy_revision: 0 },
+          previous_head: { session_id: baseImg.snapshot.head.session_id, branch_id: baseImg.snapshot.head.branch_id, generation_id: baseImg.snapshot.head.generation_id, expected_revision: baseRev, expected_policy_revision: 0 },
+        });
+        db.prepare("INSERT INTO recovery_requests(id,digest,approval_id,intent,approved,claim,result) VALUES(?,?,?,?,1,?,NULL)")
+          .run(recId, "0".repeat(64), `approval:${recId}`, canonicalJson(intent), claim);
+        store.insertCheckpoint(restoredImg, claim);
+        store.publishRestore(recId, claim, intent, restoredImg, result);
+        return restoredImg.checkpoint.checkpoint_id;
+      };
+
+      // 3a. Fast-path restore: rewind 10 turns (rev 300 -> rev 290) without walking full ancestry.
+      const fastRestoredHead = runRestore("rec-fast", prevCkpt, 300, "checkpoint:long-290", 290, 301);
+      assert.equal(backfillCkpt(), null, "fast-path restore should preserve complete index");
+      const fastPage = store.lineageTranscript(fastRestoredHead, { fromRevision: 289, limit: 10, includeOpening: false, playerOnly: true });
+      assert.deepEqual(fastPage.entries.map((e) => e.revision), [289, 290]);
+      assert.equal(fastPage.total_entries, 2);
+      assert.equal(fastPage.truncated, false);
+      const fastSlicePage = store.lineageTranscript(fastRestoredHead, { fromRevision: 150, limit: 1, includeOpening: false, playerOnly: true });
+      assert.equal(fastSlicePage.total_entries, 138); // revs 150..290 (141 rows) minus 3 malformed (151,152,153) = 138
+      assert.equal(fastSlicePage.entries.map((e) => e.revision)[0], 150);
+
+      // 3b. Bounded generational long-jump restore: rewind > 128 turns (rev 301 -> rev 140) on an already-indexed 292-row lineage
+      // must switch generation, seed <= 128 rows, set has_stale=1, and prune <= 128 stale rows.
+      const hasStaleFlag = () => Number((db.prepare("SELECT has_stale FROM active_lineage_meta WHERE branch=?").get(branch) as { has_stale: number }).has_stale);
+      const longRestoredHead = runRestore("rec-long", fastRestoredHead, 301, "checkpoint:long-140", 140, 302);
+      assert.ok(indexedCount() <= activeLineageBackfillBatch, `expected bounded restore seed <= ${activeLineageBackfillBatch}, got ${indexedCount()}`);
+      assert.ok(staleCount() > 0, "expected bounded incremental stale cleanup rather than full-branch DELETE in restore transaction");
+      assert.equal(hasStaleFlag(), 1, "has_stale should be 1 while stale rows remain");
+      assert.notEqual(backfillCkpt(), null, "long-jump restore should leave older ancestry for bounded backfill");
+      const longTailPage = store.lineageTranscript(longRestoredHead, { fromRevision: 138, limit: 10, includeOpening: false, playerOnly: true });
+      assert.deepEqual(longTailPage.entries.map((e) => e.revision), [138, 139, 140]);
+      assert.equal(longTailPage.total_entries, 3);
+      assert.equal(longTailPage.truncated, false);
+      // Subsequent calls drain remaining stale rows to 0 and flip has_stale to 0.
+      for (let i = 0; i < 4 && (staleCount() > 0 || hasStaleFlag() === 1); i++) {
+        store.lineageTranscript(longRestoredHead, { fromRevision: 138, limit: 1, includeOpening: false, playerOnly: true });
+      }
+      assert.equal(staleCount(), 0, "stale generation rows should drain to 0 incrementally");
+      assert.equal(hasStaleFlag(), 0, "has_stale should flip to 0 once stale rows are drained");
+      // Once has_stale=0 and backfill is complete, a limit:1 page performs zero writes (no stale-prune DELETE) and returns exact slice total_entries.
+      const dataVerBefore = Number((db.prepare("PRAGMA data_version").get() as { data_version: number }).data_version);
+      const steadyPage = store.lineageTranscript(longRestoredHead, { fromRevision: 100, limit: 1, includeOpening: false, playerOnly: true });
+      const dataVerAfter = Number((db.prepare("PRAGMA data_version").get() as { data_version: number }).data_version);
+      assert.equal(dataVerAfter, dataVerBefore, "steady-state limit:1 read with has_stale=0 should perform zero writes");
+      assert.equal(steadyPage.entries.map((e) => e.revision)[0], 100);
+      assert.equal(steadyPage.total_entries, 41); // revs 100..140 inclusive = 41 valid player entries
+
+      // 4. Grounded-claims cap/dedupe (claims_omitted) and ambiguous-input disambiguation prompt grounding.
+      const ambigReceipt = DurableReceipt.parse({
+        version: "1.0.0", rule_ids: [], capability_ids: ["capability:z5-line"], input: "take lamp",
+        recovery: { retry: "same_request", checkpoint: baseImg.checkpoint.checkpoint_id },
+        receipt: {
+          version: "1.0.0", owner_id: owner, session_id: baseImg.snapshot.head.session_id,
+          branch_id: baseImg.snapshot.head.branch_id, generation_id: baseImg.snapshot.head.generation_id,
+          request_id: "request:ambig-1", status: "COMMITTED", revision: 1, policy_revision: 0,
+          pre_checkpoint: baseImg.checkpoint.checkpoint_id, post_checkpoint: baseImg.checkpoint.checkpoint_id,
+          native_output: ["Which lamp do you mean, the brass lamp or the tin lamp?"],
+          event_ids: [], narration_facts: [], time_cost: 0, in_fiction_result: "unresolved", visibility: "player", warnings: [],
+        },
+      });
+      const ambigGrounded = groundedReceipt(ambigReceipt, { image: baseImg, worldChanged: false });
+      assert.equal(ambigGrounded.claimsOmitted, 0);
+      assert.equal(ambigGrounded.claims.length, 1);
+      const ambigView = receiptView.parse({
+        version: "1.0.0", session_id: baseImg.snapshot.head.session_id, branch_id: baseImg.snapshot.head.branch_id,
+        generation_id: baseImg.snapshot.head.generation_id, request_id: "request:ambig-1", status: "COMMITTED",
+        revision: 1, policy_revision: 0, native_output: ambigReceipt.receipt.native_output, event_ids: [],
+        narration_facts: [], time_cost: 0, in_fiction_result: "unresolved", warnings: [], rule_ids: [],
+        capability_ids: ["capability:z5-line"], grounded_claims: ambigGrounded.claims,
+      });
+      assert.equal(checkNarration(ambigView, [ambigGrounded.claims[0]!]).status, "GROUNDED");
+
+      const manyOutputs = [...Array.from({ length: 70 }, (_, idx) => `Distinct line ${idx}`), "Distinct line 0", "Distinct line 1"];
+      const cappedReceipt = DurableReceipt.parse({
+        ...ambigReceipt,
+        receipt: { ...ambigReceipt.receipt, request_id: "request:cap-1", native_output: manyOutputs },
+      });
+      const cappedGrounded = groundedReceipt(cappedReceipt, { image: baseImg, worldChanged: false });
+      assert.equal(cappedGrounded.claims.length, 64);
+      assert.equal(cappedGrounded.claimsOmitted, 6); // 70 distinct chunks (2 duplicates deduped) - 64 cap = 6 omitted
+      const cappedView = receiptView.parse({
+        ...ambigView, request_id: "request:cap-1", native_output: manyOutputs,
+        grounded_claims: cappedGrounded.claims, claims_omitted: cappedGrounded.claimsOmitted,
+      });
+      const cappedCheck = checkNarration(cappedView, [cappedGrounded.claims[0]!]);
+      assert.equal(cappedCheck.status, "GROUNDED");
+      assert.equal(cappedCheck.fallback.claims_omitted, 6);
+    } finally {
+      db.close();
+    }
+  } finally {
+    store.close();
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+

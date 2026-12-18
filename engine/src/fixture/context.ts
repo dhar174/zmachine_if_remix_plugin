@@ -53,6 +53,10 @@ export class FixtureContextIndex {
 }
 
 export const publicReference = (kind: "rule" | "source" | "evidence", id: string) => kind + ":" + canonicalDigest([kind, id]);
+export const redactPlayerWarnings = (warnings: readonly string[]) =>
+  warnings.map((warning) => warning.startsWith("Best-effort judgment: ")
+    ? "Best-effort judgment: " + publicReference("rule", warning.slice("Best-effort judgment: ".length))
+    : warning);
 
 export function ruleSummary(rule: ActiveRule, editor: boolean): View["rules"][number] {
   const ref = (value: string) => editor ? value : publicReference("rule", value);

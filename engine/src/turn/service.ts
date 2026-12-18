@@ -4,12 +4,12 @@ import { adventurePlayAction, capture, compilationRecord, compilerView, fixtureC
   receiptView, requestAction, sessionRef, sourceRecord, subset, target } from "../fixture/session-contracts.ts";
 import { fixtureGuards, fixtureImage, fixtureNativeWrite, fixtureRoom, fixtureStory, rulesFixtureImage } from "../fixture/synthetic-world.ts";
 import type { FixtureProfile } from "../fixture/synthetic-world.ts";
-import { activeRules, buildRetrieval, FixtureContextIndex, publicReference, recentKnowledge, readSources, ruleSummary, selectFact,
+import { activeRules, buildRetrieval, FixtureContextIndex, publicReference, recentKnowledge, redactPlayerWarnings, readSources, ruleSummary, selectFact,
   visibleRules } from "../fixture/context.ts";
 import { checkNarration, groundedReceipt } from "../fixture/narration.ts";
 import { contextLimits } from "../fixture/read-contracts.ts";
 import { pedestalOperation, pedestalPolicy } from "../fixture/pedestal-actions.ts";
-import type { ContextMemory, FactSelection, inspectionQuery, NarrationCheck, NativeInspection } from "../fixture/read-contracts.ts";
+import type { ContextMemory, FactSelection, inspectionQuery, NarrationCheck, NativeInspection, NativeTranscript } from "../fixture/read-contracts.ts";
 import { OfferAccept } from "../world/rule-contracts.ts";
 import { offerEligible } from "../world/rule-state.ts";
 import { activeFact, remixStateRef } from "../world/model.ts";
@@ -45,7 +45,7 @@ import { brassKeyRelocation, observeRelocation, relocationCoverage, relocationDe
 import { BridgeAction, isBridgeAction, pedestalAnchor, pedestalCapability } from "./bridge-contracts.ts";
 import { atPedestal, bridgeContext, bridgeReceipt, publicBridge } from "./extension-bridge.ts";
 import { worldInspection } from "../world/projection.ts";
-import { SQLiteTurns, branchKey } from "./sqlite-turns.ts";
+import { SQLiteTurns, branchKey, buildTranscriptPage } from "./sqlite-turns.ts";
 import type { TurnStore } from "./sqlite-turns.ts";
 import { saveId } from "../fixture/recovery-contracts.ts";
 import { FixtureRecovery } from "../fixture/recovery.ts";
@@ -64,7 +64,7 @@ type InspectionQuery = z.infer<typeof inspectionQuery>;
 type FixtureInspection = { context: z.infer<typeof fixtureContext>; receipts: z.infer<typeof receiptView>[];
   receipt_on_active_lineage?: boolean; fact?: z.infer<typeof FactSelection>; rule?: z.infer<typeof fixtureContext>["rules"][number];
   memories?: z.infer<typeof ContextMemory>[]; narration?: z.infer<typeof NarrationCheck>;
-  native_inspection?: z.infer<typeof NativeInspection> };
+  native_inspection?: z.infer<typeof NativeInspection>; transcript?: z.infer<typeof NativeTranscript> };
 const fixtureCapability = "capability:fixture";
 const nativeInspectionCapability = "capability:fixture-visible-object-inspection";
 const nativeInputCapability = (kind: "line" | "character") => "capability:z5-" + kind;
@@ -722,6 +722,7 @@ export class TurnService {
       })() : undefined;
     const openingPresentation = openingPresentationContext(image.opening_presentation);
     const context = fixtureContext.parse({
+      presentation: { show_original_alongside: this.store.fixtureRecord("presentation", branchKey(access)) === true },
       ...(restored_from ? { restored_from } : {}),
       ...(adventure ? { adventure } : {}),
       ...(generic ? { native_latest: (() => {
@@ -766,6 +767,16 @@ export class TurnService {
     return this.atomic(() => {
       const projected = this.projectFixture(access, options, requestId, options.purpose === "native_vocabulary" ? "native_vocabulary" : undefined);
       return projected.ok ? ok(projected.value.context) : projected;
+    });
+  }
+
+  setPresentationPreference(access: Access, showOriginal: boolean): Result<void> {
+    return this.atomic(() => {
+      if (!this.fixtureBase(access)) return invalid();
+      const beta = this.store.betaAdventure(access);
+      if (!beta || access.branch_id !== beta.modified) return invalid();
+      this.store.saveFixtureRecord("presentation", branchKey(access), showOriginal);
+      return ok(undefined);
     });
   }
 
@@ -1128,6 +1139,33 @@ export class TurnService {
           }
           break;
         }
+        case "transcript": {
+          if (draft) {
+            const opening = query.include_opening !== false && (query.from_revision ?? 0) === 0
+              ? (() => {
+                const parsed = nativePayload.safeParse(image.native);
+                return parsed.success && parsed.data.opening.output.length > 0 ? parsed.data.opening.output : undefined;
+              })() : undefined;
+            const candidates = opening ? [{ revision: image.checkpoint.revision, generation_id: image.checkpoint.generation_id,
+              request_id: null, kind: "opening" as const, input: null, native_output: opening, remix_events: [], warnings: [] }] : [];
+            view.transcript = buildTranscriptPage(candidates, {
+              limit: query.limit ?? 32,
+              ...(query.input_offset !== undefined ? { inputOffset: query.input_offset } : {}),
+              ...(query.output_offset !== undefined ? { outputOffset: query.output_offset } : {}),
+              totalEntries: candidates.length,
+            });
+          } else {
+            view.transcript = this.store.lineageTranscript(checkpoint_id, {
+              ...(query.from_revision !== undefined ? { fromRevision: query.from_revision } : {}),
+              ...(query.input_offset !== undefined ? { inputOffset: query.input_offset } : {}),
+              ...(query.output_offset !== undefined ? { outputOffset: query.output_offset } : {}),
+              ...(query.limit !== undefined ? { limit: query.limit } : {}),
+              ...(query.include_opening !== undefined ? { includeOpening: query.include_opening } : {}),
+              playerOnly: true,
+            });
+          }
+          break;
+        }
       }
       return ok(view);
     });
@@ -1155,7 +1193,10 @@ export class TurnService {
         native_output: [], event_ids: concealed ? [] : event_ids, narration_facts: [], warnings: [], rule_ids: [], capability_ids: [] });
     }
     let facts = narration_facts;
-    const grounded = record.receipt.visibility === "player" && base.in_fiction_result !== "unresolved" ? groundedReceipt(record, validTransition) : undefined;
+    const grounded = record.receipt.visibility === "player" &&
+      (base.in_fiction_result !== "unresolved" || native_output.length > 0 || record.generic_remix !== undefined)
+      ? groundedReceipt(legacyInteraction ? { ...record, receipt: { ...record.receipt, in_fiction_result: "unresolved" } } : record,
+        validTransition) : undefined;
     if (record.receipt.visibility === "player" && narration_facts.length > 0) {
       if (validTransition.worldChanged) {
         facts = grounded?.notes ?? [];
@@ -1172,13 +1213,16 @@ export class TurnService {
         nativePayload.parse(validTransition.image.native).checkpoint, brassKeyRelocation) : undefined;
     const event = relocation?.ok && NativeRelocationEvent.safeParse(relocation.value.events[0]);
     const rule_ids = editor ? record.rule_ids : record.rule_ids.map((id) => publicReference("rule", id));
-    return receiptView.parse({ ...base, native_output, event_ids, narration_facts: facts, warnings,
+    const visibleWarnings = editor ? warnings : redactPlayerWarnings(warnings);
+    return receiptView.parse({ ...base, native_output, event_ids, narration_facts: facts, warnings: visibleWarnings,
       rule_ids, capability_ids: record.capability_ids,
       ...(event && event.success ? { native_relocation: { item_id: event.data.item_id, from_id: event.data.from_id,
         to_id: event.data.to_id, pre_checkpoint: record.receipt.pre_checkpoint, post_checkpoint: record.receipt.post_checkpoint } } : {}),
-      ...(grounded ? { grounded_claims: grounded.claims, why: { code: in_fiction_result === "success" ? "committed" : "attempt_failed",
-        rule_ids: rule_ids.slice(0, 16), capability_ids: record.capability_ids.slice(0, 16),
-        evidence_ids: [...new Set(grounded.claims.map(({ evidence_id }) => evidence_id))].slice(0, 16) } } : {}),
+      ...(grounded && grounded.claims.length > 0 ? { grounded_claims: grounded.claims,
+        ...(grounded.claimsOmitted > 0 ? { claims_omitted: grounded.claimsOmitted } : {}),
+        why: { code: base.in_fiction_result === "success" ? "committed" : base.in_fiction_result === "failure" ? "attempt_failed" : "unresolved",
+          rule_ids: rule_ids.slice(0, 16), capability_ids: record.capability_ids.slice(0, 16),
+          evidence_ids: [...new Set(grounded.claims.map(({ evidence_id }) => evidence_id))].slice(0, 16) } } : {}),
       ...(record.bridge ? { bridge: record.bridge } : {}),
       ...(record.capability_ids.includes(openingPresentationCapability) && validTransition.image.opening_presentation?.active
         ? { opening_presentation: openingPresentationContext(validTransition.image.opening_presentation) } : {}),
@@ -1569,10 +1613,16 @@ export class TurnService {
       const candidate = next.value;
       const events = executed.value.events.map((event) => jsonEvent.parse(event));
       const bridge = bridgeReceipt(image, candidate, crossing?.kind);
-      const receipt = DurableReceipt.parse({
+      const nativeInputOps = stage.proposal.operations.filter((op) => op.kind === "native.line" || op.kind === "native.character");
+      if (nativeInputOps.length > 1) return invalid();
+      const nativeInputOp = nativeInputOps[0];
+      const nativeInput = nativeInputOp?.kind === "native.line" ? nativeInputOp.text
+        : nativeInputOp?.kind === "native.character" ? nativeInputOp.value : undefined;
+      const parsedReceipt = DurableReceipt.safeParse({
         version: "1.0.0", rule_ids: plan.trace.rule_ids, capability_ids: plan.trace.capability_ids,
         ...(crossing || plan.world_mode && (candidate.checkpoint.bridge?.owner === "remix" || candidate.snapshot.world?.version === "2.0.0") ?
           { world_proposal: stage.proposal } : {}),
+        ...(nativeInput !== undefined ? { input: nativeInput } : {}),
         ...(bridge ? { bridge } : {}),
         ...(isGenericNative(image.checkpoint) && plan.time === "native" ? { generic_native_advance: "preserve-v2" as const } : {}),
         ...(openingEdit ? { opening_presentation_semantics: "native-only-v1" as const } : {}),
@@ -1589,6 +1639,8 @@ export class TurnService {
           warnings: plan.trace.semantic.filter(({ outcome }) => outcome === "best_effort").map(({ rule_id }) => "Best-effort judgment: " + rule_id),
         },
       });
+      if (!parsedReceipt.success) return invalid();
+      const receipt = parsedReceipt.data;
       this.fault("before_checkpoint");
       const staged = this.atomic(() => {
         if (expired()) return timedOut();
@@ -1656,3 +1708,4 @@ export class TurnService {
 
   collectAbandoned(): Result<number> { return this.atomic(() => ok(this.store.collect(this.clock()))); }
 }
+

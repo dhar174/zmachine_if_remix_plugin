@@ -4,7 +4,7 @@ import { restoreResult, saveId, saveResult } from "../fixture/recovery-contracts
 import { adventurePlayAction, compilerView, digest, fixtureContext, isEditorAction, opaque, preparedAction, publicHead, receiptView, requestAction, requestId,
   sessionRef, target } from "../fixture/session-contracts.ts";
 import { contextEntity, ContextMemory, contextLimits, FactSelection, inspectionQuery, NarrationCheck, NativeInspection,
-  ReadExplanation } from "../fixture/read-contracts.ts";
+  NativeTranscript, ReadExplanation } from "../fixture/read-contracts.ts";
 import type { Failure, Result } from "../ports.ts";
 import { failure, ok } from "../turn/contracts.ts";
 import type { TurnService } from "../turn/service.ts";
@@ -53,7 +53,7 @@ const inspection = z.strictObject({ status: z.literal("INSPECTION"), context: fi
   receipts: z.array(receiptView).max(contextLimits.recent), receipt_on_active_lineage: z.boolean().optional(),
   fact: FactSelection.optional(), rule: fixtureContext.shape.rules.element.optional(),
   memories: z.array(ContextMemory).max(contextLimits.memories).optional(), narration: NarrationCheck.optional(),
-  native_inspection: NativeInspection.optional() });
+  native_inspection: NativeInspection.optional(), transcript: NativeTranscript.optional() });
 
 function route<T extends z.ZodObject, V extends z.ZodType>(
   input: T, output: V, scope: string | readonly string[], description: string, write: boolean, destructive: boolean,
@@ -198,7 +198,7 @@ export function fixtureTools(service: TurnService, origin: string, browserAvaila
         }),
     } : {}),
     inspect_session: route(ref.extend({ ...readOptions, query: inspectionQuery }), inspection, scopes.read,
-      "Inspect authorized facts, rules, knowledge, native objects, or receipts. Native object inspection requires the current expected_head. Check narration against an exact committed receipt. Reads cost no game time.",
+      "Inspect authorized facts, rules, knowledge, native objects, receipts, or the exact ordered native transcript (kind='transcript'). Native object inspection requires the current expected_head. Check narration against an exact committed receipt. Reads cost no game time.",
       false, false, (who, args) => {
         const result = service.inspectFixture(scoped(who, args), args.query, args);
         return result.ok ? ok({ status: "INSPECTION" as const, ...result.value }) : result;

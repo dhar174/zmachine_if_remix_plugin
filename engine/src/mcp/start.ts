@@ -120,8 +120,8 @@ if (!configPath || process.argv.length !== 3) {
       process.stderr.write("Fixture listener could not start. Check the configured host and port.\n");
       process.exitCode = 1;
     });
-    const sweep = config.private_story_files ? setInterval(() => { service.collectAbandoned(); }, 30_000) : undefined;
-    sweep?.unref();
+    const sweep = setInterval(() => { service.collectAbandoned(); }, 30_000);
+    sweep.unref();
     const stop = () => {
       clearInterval(sweep);
       server.close(() => {

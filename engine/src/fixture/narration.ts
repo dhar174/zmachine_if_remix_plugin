@@ -11,6 +11,22 @@ type Claim = z.infer<typeof GroundedClaim>;
 type Receipt = z.infer<typeof receiptView>;
 type Request = Extract<z.infer<typeof inspectionQuery>, { kind: "narration" }>;
 
+function chunkCodePoints(text: string, maxUnits: number): string[] {
+  if (text.length === 0) return [];
+  const chunks: string[] = [];
+  let start = 0;
+  while (start < text.length) {
+    let end = Math.min(start + maxUnits, text.length);
+    if (end < text.length) {
+      const code = text.charCodeAt(end - 1);
+      if (code >= 0xd800 && code <= 0xdbff && end - 1 > start) end -= 1;
+    }
+    chunks.push(text.slice(start, end));
+    start = end;
+  }
+  return chunks;
+}
+
 export function groundedReceipt(record: DurableReceipt, transition: { image: TurnImage; worldChanged: boolean }) {
   const receipt = record.receipt;
   const generatedScene = record.bridge?.transition === "bridge.generate" ? record.bridge.scene : undefined;
@@ -20,7 +36,28 @@ export function groundedReceipt(record: DurableReceipt, transition: { image: Tur
   const evidence_id = "receipt:" + canonicalDigest([receipt.session_id, receipt.branch_id, receipt.generation_id, receipt.request_id]);
   const outcome: Claim[] = receipt.in_fiction_result === "unresolved" ? [] :
     [{ evidence_id, claim: { kind: "outcome", result: receipt.in_fiction_result } }];
-  const distinct = new Map(notes.map((note) => [canonicalJson(note), note]));
+  const priority = new Map<string, Claim>();
+  for (const op of record.generic_remix?.proposal.operations ?? []) {
+    if (op.kind === "remix.navigate") {
+      const navClaim = {
+        evidence_id,
+        claim: { kind: "remix.navigate", transition: op.transition,
+          ...(op.target_id ? { target_id: op.target_id } : {}) },
+      } satisfies Claim;
+      priority.set(canonicalJson(navClaim), navClaim);
+    }
+  }
+  if (receipt.visibility === "player" && receipt.native_output.length > 0 &&
+      (receipt.in_fiction_result === "unresolved" || record.generic_remix !== undefined)) {
+    for (const text of receipt.native_output) {
+      for (const chunk of chunkCodePoints(text, 4096)) {
+        const nativeClaim = { evidence_id, claim: { kind: "native.output", text: chunk } } satisfies Claim;
+        priority.set(canonicalJson(nativeClaim), nativeClaim);
+      }
+    }
+  }
+  const distinct = new Map<string, Claim>(priority);
+  for (const note of notes) distinct.set(canonicalJson(note), note);
   if (generatedScene && view) {
     const room = view.entities.get(generatedScene.room_id);
     if (room?.kind === "location") {
@@ -29,12 +66,19 @@ export function groundedReceipt(record: DurableReceipt, transition: { image: Tur
       distinct.set(canonicalJson(created), created);
     }
   }
-  const claims = [...outcome, ...distinct.values()].slice(0, maxGroundedClaims);
-  return { claims, notes: notes.map(({ claim }) => canonicalJson(claim)) };
+  // grounded_claims is a deduplicated allowlist for narration checks, never a verbatim reconstruction source
+  // (receipt.native_output is the authoritative archive). Report claimsOmitted when the 64-claim cap drops tail claims.
+  const allClaims = [...outcome, ...distinct.values()];
+  const claims = allClaims.slice(0, maxGroundedClaims);
+  const claimsOmitted = Math.max(0, allClaims.length - claims.length);
+  return { claims, claimsOmitted, notes: notes.map(({ claim }) => canonicalJson(claim)) };
 }
 
 function summary(receipt: Receipt, claims: Claim[]): string {
-  const lines = [receipt.in_fiction_result === "success" ? "The action completed." : "The attempt failed."];
+  const lines = [receipt.in_fiction_result === "success" ? "The action completed."
+    : receipt.in_fiction_result === "failure" ? "The attempt failed."
+      : receipt.native_output.length > 0 ? "The turn completed; inspect the native output for the in-fiction result."
+        : "The turn completed; only the supported remix facts below are confirmed."];
   for (const { claim } of claims) {
     switch (claim.kind) {
       case "speech": lines.push(claim.speaker + " said: “" + claim.text + "”"); break;
@@ -43,6 +87,8 @@ function summary(receipt: Receipt, claims: Claim[]): string {
       case "overlay.connect": lines.push("A passage connects " + claim.from + " to " + claim.to + "."); break;
       case "inventory.transfer": lines.push(claim.item + " changed hands."); break;
       case "offer.created": lines.push(claim.giver + " offered " + claim.item + "."); break;
+      case "remix.navigate": lines.push("Remix action (" + claim.transition + (claim.target_id ? ": " + claim.target_id : "") + ") was recorded."); break;
+      case "native.output":
       case "outcome": break;
     }
   }
@@ -52,9 +98,14 @@ function summary(receipt: Receipt, claims: Claim[]): string {
 export function checkNarration(receipt: Receipt | undefined, proposed: Request["claims"]): z.infer<typeof NarrationCheck> {
   const allowed = receipt?.grounded_claims;
   if (!receipt || !allowed?.length) return { status: "UNRESOLVED", defects: [],
-    fallback: { summary: "The committed evidence for that narration is unavailable.", native_output: [], claims: [] } };
+    fallback: { summary: "The committed evidence for that narration is unavailable.", native_output: receipt?.native_output ?? [], claims: [] } };
   const keys = new Set(allowed.map(canonicalJson));
   const defects = proposed.flatMap((entry, index) => keys.has(canonicalJson(entry)) ? [] : [{ index, code: "UNSUPPORTED_CLAIM" as const }]);
   return { status: proposed.length === 0 || defects.length > 0 ? "FALLBACK" : "GROUNDED", defects,
-    fallback: { summary: summary(receipt, allowed), native_output: receipt.native_output, claims: allowed } };
+    fallback: {
+      summary: summary(receipt, allowed),
+      native_output: receipt.native_output,
+      claims: allowed,
+      ...(receipt.claims_omitted && receipt.claims_omitted > 0 ? { claims_omitted: receipt.claims_omitted } : {}),
+    } };
 }
