@@ -7,8 +7,8 @@ import { Offer, OfferAccept, RuleDefinition, RuleStep } from "../world/rule-cont
 import { BridgeAction, BridgeReceipt, BridgeScene, pedestalAnchor } from "../turn/bridge-contracts.ts";
 import { ContextRetrieval, GroundedClaim, maxGroundedClaims, ReadExplanation } from "./read-contracts.ts";
 import { OpeningPresentationAction, OpeningPresentationContext } from "../turn/presentation-contracts.ts";
-import { GenericRemixContext, RemixEntityAction, RemixFactAction, RemixNavigateAction,
-  ScenePresentationAction, isGenericRemixEditorAction } from "../turn/generic-remix-contracts.ts";
+import { GenericRemixContext, RemixEntityAction, RemixFactAction, RemixInteractAction, RemixNavigateAction,
+  RemixRuleAction, ScenePresentationAction, isGenericRemixEditorAction } from "../turn/generic-remix-contracts.ts";
 import { GenericNativeInspection } from "../turn/z5-inspector.ts";
 
 const version = z.literal("1.0.0");
@@ -40,16 +40,16 @@ const generate = z.strictObject({ kind: z.literal("overlay.generate"), entity: z
   z.strictObject({ kind: z.literal("item"), label, holder_id: overlayId }),
 ]) });
 const inventory = z.strictObject({ kind: z.literal("overlay.inventory"), operation: z.enum(["take", "drop", "grant"]), item_id: overlayId });
-export const requestAction = z.discriminatedUnion("kind", [
+export const requestAction = z.union([z.discriminatedUnion("kind", [
   play, directive, speech, install, generate, inventory, OfferAccept, NativeRelocation, ...BridgeAction.options,
-  OpeningPresentationAction, ScenePresentationAction, RemixEntityAction, RemixFactAction, RemixNavigateAction,
-]);
-export const adventurePlayAction = z.discriminatedUnion("kind", [play, RemixNavigateAction]);
-export const preparedAction = z.discriminatedUnion("kind", [
+  OpeningPresentationAction, ScenePresentationAction, RemixEntityAction, RemixFactAction, RemixRuleAction, RemixNavigateAction,
+]), RemixInteractAction]);
+export const adventurePlayAction = z.union([z.discriminatedUnion("kind", [play, RemixNavigateAction]), RemixInteractAction]);
+export const preparedAction = z.union([z.discriminatedUnion("kind", [
   play, directive.extend({ interpretation: ModelInterpretation }), speech, install, generate, inventory, OfferAccept, NativeRelocation, ...BridgeAction.options,
-  OpeningPresentationAction, ScenePresentationAction, RemixEntityAction, RemixFactAction, RemixNavigateAction,
+  OpeningPresentationAction, ScenePresentationAction, RemixEntityAction, RemixFactAction, RemixRuleAction, RemixNavigateAction,
   z.strictObject({ kind: z.literal("mixed") }),
-]);
+]), RemixInteractAction]);
 export type OverlayAction = z.infer<typeof generate> | z.infer<typeof inventory>;
 export function isEditorAction(action: z.infer<typeof requestAction> | { kind: "mixed" }): boolean {
   return action.kind === "directive" || action.kind === "bridge.author" || action.kind === "native.relocate" ||
@@ -81,7 +81,7 @@ export const fixtureContext = z.strictObject({
   operations: z.array(z.enum(["initial_directive", "play", "editor_assignment", "policy_amendment", "inspect",
     "overlay.speech", "overlay.generate", "overlay.inventory", "rule.install", "offer.accept",
     "bridge.author", "bridge.generate", "bridge.enter", "bridge.return", "native.inspect", "native.relocate",
-    "presentation.opening", "presentation.scene", "remix.entity", "remix.fact", "remix.navigate"])),
+    "presentation.opening", "presentation.scene", "remix.entity", "remix.fact", "remix.rule", "remix.navigate", "remix.interact"])),
   extension_anchor: z.literal(pedestalAnchor).optional(),
   bridge: BridgeScene.optional(),
   pending_offers: z.array(Offer.omit({ consumed_by: true })).max(32).optional(),

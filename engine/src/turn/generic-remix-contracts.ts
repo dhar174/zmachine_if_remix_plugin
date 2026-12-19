@@ -24,6 +24,29 @@ export type GenericLocationId = z.infer<typeof GenericLocationId>;
 
 export const GenericFactId = z.string().regex(/^fact:[A-Za-z0-9._:-]{1,180}$/u);
 export const GenericCapsuleId = z.string().regex(/^capsule:[a-f0-9]{64}$/u);
+export const GenericSpeechId = z.string().regex(/^speech:[A-Za-z0-9._:-]{1,180}$/u);
+export const GenericBeliefId = z.string().regex(/^belief:[A-Za-z0-9._:-]{1,180}$/u);
+export const GenericOfferId = z.string().regex(/^offer:[A-Za-z0-9._:-]{1,180}$/u);
+export const GenericRuleId = z.string().regex(/^behavior:[A-Za-z0-9._:-]{1,180}$/u);
+export const GenericTopicId = z.string().regex(/^topic:[A-Za-z0-9._:-]{1,180}$/u);
+export const GenericEventRef = z.string().regex(/^(?:event|world-event|request):[A-Za-z0-9._:-]{1,180}$/u);
+export const NativeEntityRef = z.string().regex(/^native:[A-Za-z0-9._:-]{1,180}$/u);
+export const GenericActorId = z.union([RemixEntityId, z.literal(genericRemixPlayer)]);
+export type GenericActorId = z.infer<typeof GenericActorId>;
+export const GenericTargetId = z.union([RemixEntityId, NativeEntityRef]);
+export type GenericTargetId = z.infer<typeof GenericTargetId>;
+
+export const genericRemixLimits = Object.freeze({
+  speechLog: 256,
+  beliefs: 256,
+  relationships: 128,
+  offers: 64,
+  rules: 32,
+  maxProposedEffects: 8,
+  maxDerivedEffects: 32,
+  ruleDepth: 8,
+  ruleEvaluations: 128,
+});
 
 const nameText = trimmed(256);
 const bodyText = trimmed(2048);
@@ -86,16 +109,167 @@ export const GenericOverlayRoom = z.strictObject({
 });
 export type GenericOverlayRoom = z.infer<typeof GenericOverlayRoom>;
 
+export const GenericSpeechRecord = z.strictObject({
+  id: GenericSpeechId,
+  revision: z.int().nonnegative(),
+  anchor_id: GenericAnchorId,
+  speaker_id: GenericActorId,
+  addressee_id: GenericActorId.optional(),
+  text: bodyText,
+  witness_ids: z.array(GenericActorId).min(1).max(64),
+  topic: GenericTopicId.optional(),
+});
+export type GenericSpeechRecord = z.infer<typeof GenericSpeechRecord>;
+
+export const GenericBelief = z.strictObject({
+  id: GenericBeliefId,
+  actor_id: GenericActorId,
+  topic: GenericTopicId,
+  summary: bodyText,
+  source_event_id: GenericEventRef,
+  from_revision: z.int().nonnegative(),
+  visibility: z.enum(["player", "owner"]),
+  confidence: z.enum(["certain", "rumor", "uncertain"]).optional(),
+});
+export type GenericBelief = z.infer<typeof GenericBelief>;
+
+export const GenericRelationshipStance = z.enum(["hostile", "wary", "neutral", "friendly", "allied"]);
+export type GenericRelationshipStance = z.infer<typeof GenericRelationshipStance>;
+
+export const GenericRelationship = z.strictObject({
+  actor_id: GenericActorId,
+  target_id: GenericActorId,
+  stance: GenericRelationshipStance,
+  note: bodyText.optional(),
+  updated_at_revision: z.int().nonnegative(),
+}).refine((rel) => rel.actor_id !== rel.target_id, {
+  message: "A relationship actor_id and target_id must be distinct.",
+});
+export type GenericRelationship = z.infer<typeof GenericRelationship>;
+
+export const GenericOffer = z.strictObject({
+  id: GenericOfferId,
+  anchor_id: GenericAnchorId,
+  giver_id: GenericActorId,
+  recipient_id: GenericActorId,
+  item_id: RemixEntityId.optional(),
+  requested_item_id: RemixEntityId.optional(),
+  description: bodyText,
+  status: z.enum(["open", "accepted", "declined", "withdrawn"]),
+  created_at_revision: z.int().nonnegative(),
+  resolved_at_revision: z.int().nonnegative().optional(),
+}).refine((offer) => offer.giver_id !== offer.recipient_id, {
+  message: "An offer giver_id and recipient_id must be distinct.",
+}).refine((offer) => offer.status === "open"
+  ? offer.resolved_at_revision === undefined
+  : offer.resolved_at_revision !== undefined && offer.resolved_at_revision >= offer.created_at_revision, {
+  message: "Open offers must omit resolved_at_revision; resolved offers must set resolved_at_revision >= created_at_revision.",
+});
+export type GenericOffer = z.infer<typeof GenericOffer>;
+
+export const GenericInteractVerb = z.enum([
+  "examine", "use", "give", "talk", "offer.accept", "offer.decline", "feature",
+]);
+export type GenericInteractVerb = z.infer<typeof GenericInteractVerb>;
+
+export const GenericRuleCondition = z.discriminatedUnion("kind", [
+  z.strictObject({ kind: z.literal("speech.contains"), text: shortLabel }),
+  z.strictObject({ kind: z.literal("speech.topic"), topic: GenericTopicId }),
+  z.strictObject({ kind: z.enum(["belief.known", "belief.unknown"]), actor_id: GenericActorId, topic: GenericTopicId }),
+  z.strictObject({ kind: z.literal("item.held"), holder_id: GenericActorId, item_id: RemixEntityId }),
+  z.strictObject({
+    kind: z.literal("fact.equals"),
+    subject_id: z.union([RemixEntityId, z.literal("current_anchor")]),
+    field: factActionField,
+    value: bodyText,
+  }),
+  z.strictObject({
+    kind: z.literal("relationship.is"),
+    actor_id: GenericActorId,
+    target_id: GenericActorId,
+    stance: GenericRelationshipStance,
+  }),
+]);
+export type GenericRuleCondition = z.infer<typeof GenericRuleCondition>;
+
+/** Strictly remix-owned state effects shared by declarative rules and bounded Hybrid Play proposals. */
+export const GenericRuleEffect = z.discriminatedUnion("kind", [
+  z.strictObject({
+    kind: z.literal("fact.set"),
+    subject_id: RemixEntityId,
+    field: factActionField,
+    value: bodyText,
+    visibility: z.enum(["player", "owner"]).optional(),
+  }),
+  z.strictObject({
+    kind: z.literal("fact.remove"),
+    subject_id: RemixEntityId,
+    field: factActionField,
+  }),
+  z.strictObject({
+    kind: z.literal("belief.record"),
+    actor_id: GenericActorId,
+    topic: GenericTopicId,
+    summary: bodyText,
+    confidence: z.enum(["certain", "rumor", "uncertain"]).optional(),
+  }),
+  z.strictObject({
+    kind: z.literal("relationship.set"),
+    actor_id: GenericActorId,
+    target_id: GenericActorId,
+    stance: GenericRelationshipStance,
+    note: bodyText.optional(),
+  }).refine((eff) => eff.actor_id !== eff.target_id, {
+    message: "A relationship.set effect actor_id and target_id must be distinct.",
+  }),
+  z.strictObject({
+    kind: z.literal("offer.create"),
+    giver_id: GenericActorId,
+    recipient_id: GenericActorId,
+    item_id: RemixEntityId.optional(),
+    requested_item_id: RemixEntityId.optional(),
+    description: bodyText,
+  }).refine((eff) => eff.giver_id !== eff.recipient_id, {
+    message: "An offer.create effect giver_id and recipient_id must be distinct.",
+  }),
+  z.strictObject({
+    kind: z.literal("item.reveal"),
+    item_id: RemixEntityId,
+  }),
+]);
+export type GenericRuleEffect = z.infer<typeof GenericRuleEffect>;
+
+export const GenericBehaviorRule = z.strictObject({
+  version,
+  id: GenericRuleId,
+  owner_id: RemixEntityId,
+  when: z.discriminatedUnion("kind", [
+    z.strictObject({ kind: z.literal("interact"), verb: GenericInteractVerb, target_id: RemixEntityId.optional() }),
+    z.strictObject({ kind: z.literal("speech"), topic: GenericTopicId.optional() }),
+    z.strictObject({ kind: z.literal("offer.accepted"), item_id: RemixEntityId.optional() }),
+  ]),
+  conditions: z.array(GenericRuleCondition).max(8),
+  effects: z.array(GenericRuleEffect).min(1).max(8),
+});
+export type GenericBehaviorRule = z.infer<typeof GenericBehaviorRule>;
+
 const SuspendedCheckpoint = z.strictObject({
   presentation: ScenePresentationEntry.optional(),
   entities: z.array(GenericRemixEntity).max(256),
   facts: z.array(GenericRemixFact).max(512),
-}).refine((entry) => entry.presentation !== undefined || entry.entities.length > 0 || entry.facts.length > 0);
+  speech_log: z.array(GenericSpeechRecord).max(genericRemixLimits.speechLog).optional(),
+  beliefs: z.array(GenericBelief).max(genericRemixLimits.beliefs).optional(),
+  relationships: z.array(GenericRelationship).max(genericRemixLimits.relationships).optional(),
+  offers: z.array(GenericOffer).max(genericRemixLimits.offers).optional(),
+  rules: z.array(GenericBehaviorRule).max(genericRemixLimits.rules).optional(),
+}).refine((entry) => entry.presentation !== undefined || entry.entities.length > 0 || entry.facts.length > 0 ||
+  (entry.speech_log?.length ?? 0) > 0 || (entry.beliefs?.length ?? 0) > 0 || (entry.relationships?.length ?? 0) > 0 ||
+  (entry.offers?.length ?? 0) > 0 || (entry.rules?.length ?? 0) > 0);
 
 /**
  * Strictly additive Option B+ persistent state in `TurnImage.generic_remix`.
- * Future v2 optional fields (e.g. `native_entities`) can extend `GenericRemixState`
- * cleanly without invalidating Option B+ saves or changing digests when omitted.
+ * Optional interactive collections (`speech_log`, `beliefs`, `relationships`, `offers`, `rules`)
+ * extend `GenericRemixState` cleanly without invalidating existing v1.0.0 saves or changing digests when omitted.
  */
 export const GenericRemixState = z.strictObject({
   version,
@@ -110,9 +284,26 @@ export const GenericRemixState = z.strictObject({
   entities: z.array(GenericRemixEntity).max(256),
   facts: z.array(GenericRemixFact).max(512),
   active_overlay_room: GenericOverlayRoom.optional(),
-}).refine((state) => state.entities.length + (state.suspended_checkpoints ?? []).reduce((sum, entry) => sum + entry.entities.length, 0) <= 256 &&
-  state.facts.length + (state.suspended_checkpoints ?? []).reduce((sum, entry) => sum + entry.facts.length, 0) <= 512,
-{ message: "Exceeded the total generic remix entity or fact limit." });
+  speech_log: z.array(GenericSpeechRecord).max(genericRemixLimits.speechLog).optional(),
+  beliefs: z.array(GenericBelief).max(genericRemixLimits.beliefs).optional(),
+  relationships: z.array(GenericRelationship).max(genericRemixLimits.relationships).optional(),
+  offers: z.array(GenericOffer).max(genericRemixLimits.offers).optional(),
+  rules: z.array(GenericBehaviorRule).max(genericRemixLimits.rules).optional(),
+}).refine((state) => {
+  const archived = state.suspended_checkpoints ?? [];
+  return state.entities.length + archived.reduce((sum, entry) => sum + entry.entities.length, 0) <= 256 &&
+    state.facts.length + archived.reduce((sum, entry) => sum + entry.facts.length, 0) <= 512 &&
+    (state.speech_log?.length ?? 0) + archived.reduce((sum, entry) => sum + (entry.speech_log?.length ?? 0), 0) <= genericRemixLimits.speechLog &&
+    (state.beliefs?.length ?? 0) + archived.reduce((sum, entry) => sum + (entry.beliefs?.length ?? 0), 0) <= genericRemixLimits.beliefs &&
+    (state.relationships?.length ?? 0) + archived.reduce((sum, entry) => sum + (entry.relationships?.length ?? 0), 0) <= genericRemixLimits.relationships &&
+    (state.offers?.length ?? 0) + archived.reduce((sum, entry) => sum + (entry.offers?.length ?? 0), 0) <= genericRemixLimits.offers &&
+    (state.rules?.length ?? 0) + archived.reduce((sum, entry) => sum + (entry.rules?.length ?? 0), 0) <= genericRemixLimits.rules;
+}, { message: "Exceeded a generic remix collection limit." }).refine((state) => {
+  const uniqueIds = (items: readonly { id: string }[] | undefined) => !items || new Set(items.map((item) => item.id)).size === items.length;
+  const uniqueRels = !state.relationships ||
+    new Set(state.relationships.map((rel) => `${rel.actor_id}\0${rel.target_id}`)).size === state.relationships.length;
+  return uniqueIds(state.speech_log) && uniqueIds(state.beliefs) && uniqueIds(state.offers) && uniqueIds(state.rules) && uniqueRels;
+}, { message: "Duplicate identifier in generic remix interactive collections." });
 export type GenericRemixState = z.infer<typeof GenericRemixState>;
 
 // --- Actions exposed to model and host ---
@@ -175,7 +366,88 @@ export const RemixNavigateAction = z.strictObject({
 }, { message: "Invalid remix.navigate arguments for the selected transition." });
 export type RemixNavigateAction = z.infer<typeof RemixNavigateAction>;
 
-export const GenericRemixAction = z.union([ScenePresentationAction, RemixEntityAction, RemixFactAction, RemixNavigateAction]);
+export const RemixRuleAction = z.strictObject({
+  kind: z.literal("remix.rule"),
+  op: z.enum(["install", "remove"]),
+  rule: GenericBehaviorRule.optional(),
+  rule_id: GenericRuleId.optional(),
+}).refine((value) => value.op === "install"
+  ? value.rule !== undefined && value.rule_id === undefined
+  : value.rule === undefined && value.rule_id !== undefined, {
+  message: "Invalid remix.rule arguments for install or remove.",
+});
+export type RemixRuleAction = z.infer<typeof RemixRuleAction>;
+
+const proposedEffectsField = z.array(GenericRuleEffect).max(genericRemixLimits.maxProposedEffects).optional();
+const exactlyOneTarget = (v: { target_id?: unknown; target_query?: unknown }) => (v.target_id !== undefined) !== (v.target_query !== undefined);
+const atMostOnePair = (a: unknown, b: unknown) => !(a !== undefined && b !== undefined);
+
+export const RemixInteractAction = z.discriminatedUnion("verb", [
+  z.strictObject({
+    kind: z.literal("remix.interact"),
+    verb: z.literal("examine"),
+    target_id: GenericTargetId.optional(),
+    target_query: shortLabel.optional(),
+  }).refine(exactlyOneTarget, { message: "examine requires exactly one of target_id or target_query." }),
+  z.strictObject({
+    kind: z.literal("remix.interact"),
+    verb: z.literal("use"),
+    target_id: GenericTargetId.optional(),
+    target_query: shortLabel.optional(),
+    with_target_id: GenericTargetId.optional(),
+    with_target_query: shortLabel.optional(),
+    proposed_effects: proposedEffectsField,
+  }).refine((v) => exactlyOneTarget(v) && atMostOnePair(v.with_target_id, v.with_target_query), {
+    message: "use requires exactly one of target_id or target_query, and at most one of with_target_id or with_target_query.",
+  }),
+  z.strictObject({
+    kind: z.literal("remix.interact"),
+    verb: z.literal("give"),
+    item_id: GenericTargetId.optional(),
+    item_query: shortLabel.optional(),
+    recipient_id: GenericTargetId.optional(),
+    recipient_query: shortLabel.optional(),
+    proposed_effects: proposedEffectsField,
+  }).refine((v) => ((v.item_id !== undefined) !== (v.item_query !== undefined)) &&
+    ((v.recipient_id !== undefined) !== (v.recipient_query !== undefined)), {
+    message: "give requires exactly one of item_id/item_query and exactly one of recipient_id/recipient_query.",
+  }),
+  z.strictObject({
+    kind: z.literal("remix.interact"),
+    verb: z.literal("talk"),
+    target_id: GenericTargetId.optional(),
+    target_query: shortLabel.optional(),
+    text: bodyText,
+    topic: GenericTopicId.optional(),
+    proposed_effects: proposedEffectsField,
+  }).refine(exactlyOneTarget, { message: "talk requires exactly one of target_id or target_query." }),
+  z.strictObject({
+    kind: z.literal("remix.interact"),
+    verb: z.literal("offer.accept"),
+    offer_id: GenericOfferId,
+  }),
+  z.strictObject({
+    kind: z.literal("remix.interact"),
+    verb: z.literal("offer.decline"),
+    offer_id: GenericOfferId,
+  }),
+  z.strictObject({
+    kind: z.literal("remix.interact"),
+    verb: z.literal("feature"),
+    feature: shortLabel,
+    target_id: GenericTargetId.optional(),
+    target_query: shortLabel.optional(),
+    text: bodyText.optional(),
+    proposed_effects: proposedEffectsField,
+  }).refine((v) => atMostOnePair(v.target_id, v.target_query), {
+    message: "feature accepts at most one of target_id or target_query.",
+  }),
+]);
+export type RemixInteractAction = z.infer<typeof RemixInteractAction>;
+
+export const GenericRemixAction = z.union([
+  ScenePresentationAction, RemixEntityAction, RemixFactAction, RemixRuleAction, RemixNavigateAction, RemixInteractAction,
+]);
 export type GenericRemixAction = z.infer<typeof GenericRemixAction>;
 
 export const GenericRemixEvent = z.discriminatedUnion("kind", [
@@ -213,6 +485,25 @@ export const GenericRemixEvent = z.discriminatedUnion("kind", [
     room_id: RemixEntityId.optional(),
     capsule_id: GenericCapsuleId.optional(),
   }),
+  z.strictObject({
+    kind: z.literal("remix.rule"),
+    op: z.enum(["install", "remove"]),
+    scope: z.enum(["native_room", "overlay_room", "checkpoint"]),
+    anchor_id: GenericAnchorId,
+    rule_id: GenericRuleId,
+    owner_id: RemixEntityId.optional(),
+  }),
+  z.strictObject({
+    kind: z.literal("remix.interact"),
+    verb: GenericInteractVerb,
+    anchor_id: GenericAnchorId,
+    target_id: RemixEntityId.optional(),
+    with_target_id: RemixEntityId.optional(),
+    offer_id: GenericOfferId.optional(),
+    speech_id: GenericSpeechId.optional(),
+    witness_ids: z.array(GenericActorId).max(64).optional(),
+    applied_effects: z.int().nonnegative(),
+  }),
 ]);
 export type GenericRemixEvent = z.infer<typeof GenericRemixEvent>;
 
@@ -248,6 +539,16 @@ export const GenericRemixContext = z.strictObject({
     description: bodyText.optional(),
   })).max(256),
   room_facts: z.array(GenericRemixFact).max(512),
+  pending_offers: z.array(GenericOffer).max(genericRemixLimits.offers).optional(),
+  recent_speech: z.array(GenericSpeechRecord).max(32).optional(),
+  visible_beliefs: z.array(GenericBelief).max(64).optional(),
+  relationships: z.array(GenericRelationship).max(64).optional(),
+  available_interactions: z.array(z.strictObject({
+    entity_id: RemixEntityId,
+    label: nameText,
+    kind: z.enum(["item", "character", "location"]),
+    verbs: z.array(z.enum(["examine", "take", "drop", "use", "give", "talk", "offer.accept", "offer.decline", "feature"])).min(1).max(10),
+  })).max(64).optional(),
 });
 export type GenericRemixContext = z.infer<typeof GenericRemixContext>;
 
@@ -262,7 +563,7 @@ export const GenericRemixPlanningSnapshot = z.strictObject({
 export type GenericRemixPlanningSnapshot = z.infer<typeof GenericRemixPlanningSnapshot>;
 
 export const GenericRemixDiffPreview = z.strictObject({
-  action_kind: z.enum(["presentation.scene", "remix.entity", "remix.fact"]),
+  action_kind: z.enum(["presentation.scene", "remix.entity", "remix.fact", "remix.rule"]),
   location_scope: z.enum(["native_room", "overlay_room", "checkpoint"]),
   anchor_id: GenericAnchorId,
   persists_on_revisit: z.boolean(),
@@ -273,12 +574,13 @@ export const GenericRemixDiffPreview = z.strictObject({
 export type GenericRemixDiffPreview = z.infer<typeof GenericRemixDiffPreview>;
 
 export function isGenericRemixEditorAction<T extends { kind: string }>(action: T):
-  action is T & (ScenePresentationAction | RemixEntityAction | RemixFactAction) {
-  return action.kind === "presentation.scene" || action.kind === "remix.entity" || action.kind === "remix.fact";
+  action is T & (ScenePresentationAction | RemixEntityAction | RemixFactAction | RemixRuleAction) {
+  return action.kind === "presentation.scene" || action.kind === "remix.entity" ||
+    action.kind === "remix.fact" || action.kind === "remix.rule";
 }
 
 export function isGenericRemixAction<T extends { kind: string }>(action: T): action is T & GenericRemixAction {
-  return isGenericRemixEditorAction(action) || action.kind === "remix.navigate";
+  return isGenericRemixEditorAction(action) || action.kind === "remix.navigate" || action.kind === "remix.interact";
 }
 
 export type GenericRemixAnchorHead = Pick<z.infer<typeof HeadExpectation>, "session_id" | "branch_id" | "generation_id">;

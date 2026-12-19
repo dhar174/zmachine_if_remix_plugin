@@ -4,8 +4,8 @@ import { CapabilityManifest, DirectiveBundle, HeadExpectation, PendingInput, Req
 import { World } from "../world/model.ts";
 import { BridgeAction, BridgeState } from "../turn/bridge-contracts.ts";
 import { OpeningPresentationAction, OpeningPresentationState } from "../turn/presentation-contracts.ts";
-import { GenericRemixPlanningSnapshot, RemixEntityAction, RemixFactAction, RemixNavigateAction,
-  ScenePresentationAction } from "../turn/generic-remix-contracts.ts";
+import { GenericRemixPlanningSnapshot, RemixEntityAction, RemixFactAction, RemixInteractAction, RemixNavigateAction,
+  RemixRuleAction, ScenePresentationAction } from "../turn/generic-remix-contracts.ts";
 import { OfferAccept, RuleInstall, RuleStep } from "../world/rule-contracts.ts";
 import type { Failure } from "../ports.ts";
 import { CompilationInput, CompilationProposal, ModelInterpretation, PolicyRule, SupportedSubsetSelection } from "./directive-contracts.ts";
@@ -19,7 +19,7 @@ const version = z.literal("1.0.0");
 const owner = z.enum(["native", "remix"]);
 const trigger = z.enum(["player_attempt", "autonomous_event"]);
 const scope = PolicyRule.options[0].shape.scope.shape;
-const operation = z.discriminatedUnion("kind", [
+const kindOperation = z.discriminatedUnion("kind", [
   ...TurnProposal.shape.operations.element.options,
   RuleInstall,
   OfferAccept,
@@ -28,6 +28,7 @@ const operation = z.discriminatedUnion("kind", [
   ScenePresentationAction,
   RemixEntityAction,
   RemixFactAction,
+  RemixRuleAction,
   RemixNavigateAction,
   NativeRelocation,
   z.strictObject({ kind: z.literal("inventory.transfer"), item: entityId, from: entityId, to: entityId }),
@@ -42,6 +43,7 @@ const operation = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("dialogue.change"), character: entityId,
     text: z.string().min(1).max(32000), takeover: z.boolean() }),
 ]);
+const operation = z.union([kindOperation, RemixInteractAction]);
 const fact = z.discriminatedUnion("state", [
   z.strictObject({ state: z.literal("present"), value: z.json(), evidence_id: id }),
   z.strictObject({ state: z.enum(["absent", "unobserved", "unmapped", "contradictory"]), evidence_id: id }),

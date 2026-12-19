@@ -30,12 +30,13 @@ The repository currently has **two separate remix layers**:
 
 ---
 
-## 3. Core Architectural Decision (Lock Before Coding)
+## 3. Core Architectural Decisions (Locked by Owner — 2026-12-18)
 
-**Recommended approach: Option A — Extend `generic-remix` with shared world-semantics primitives (extracting reusable witness/belief/offer/rule helpers from `engine/src/world/`), rather than forcing `generic-remix` into the rigid `snapshot.world` fixture schema.**
-
-- **Why:** `snapshot.world` assumes a single static `player` room graph with fixed `region` IDs and no `checkpoint` / `checkpoint_suspended` / `dynamic_rooms` anchor model. Extracting shared pure helpers (canonical event IDs, witness scoping, belief/relationship/offer validation, bounded rule evaluation) lets `generic-remix` keep its battle-tested Z5 room-anchor + suspended-checkpoint invariants while gaining the full #23/#24 behavioral rigor — with **zero** regression to existing seeded fixture tests.
-- **Alternative (Option B):** Unify `generic_remix` and `snapshot.world` into one unified `World v3` model. Cleaner long-term, but adds ~20–30 hrs of migration/replay refactoring across `world.test.ts` and `turn-service.test.ts`. Choose Option A unless full unification is explicitly prioritized.
+1. **Architecture — Option A (Locked):** Extend `GenericRemixState` in `generic-remix.ts` with shared world-semantics primitives (extracting reusable pure witness/belief/offer/rule helpers from `engine/src/world/`), keeping `snapshot.world` untouched for the hash-pinned seeded qualification fixtures and preserving dynamic Z5 room anchors, `checkpoint` fallback, and `checkpoint_suspended` fencing.
+2. **Action surface — Dedicated `remix.interact` (Locked):** Introduce a dedicated `remix.interact` discriminated union (`examine`, `use`, `give`, `talk`, `offer.accept`, `offer.decline`, `feature`) and `remix.rule` (Editor rule authoring) rather than overloading `remix.navigate` (which remains scoped to movement/`take`/`drop` plus legacy `interact` compatibility).
+3. **Play-mode effect authority — Hybrid (Locked, aligned with D18):** Pre-authored Edit-mode declarative `rules` fire deterministically *and* Play-mode `remix.interact` (`use`, `give`, `talk`, `feature`) may carry bounded, policy-checked, strictly remix-only `proposed_effects` (`fact.set`/`remove`, `belief.record`, `relationship.set`, `offer.create`, `item.reveal`). Every effect is validated over the full footprint and committed as durable world state before D18 narration, so uncommitted prose is never state.
+4. **Target resolution — `target_id` or `target_query` (Locked):** Target-bearing `remix.interact` verbs accept either an exact ID (`target_id`) or a scene/inventory label query (`target_query`), with deterministic engine-side resolution returning `NEEDS_CLARIFICATION` (and candidate IDs) on ambiguity and zero world mutation. Passing a `native:` ID on a mutating remix action fails closed with `CAPABILITY_MISSING`.
+5. **Live walkthrough targets (Locked):** **ChatGPT** and **Gemini** first for `docs/evidence/issue-118-interactive-walkthrough.md`, with local models (e.g., **LM Studio**) planned next and explicitly listed as upcoming/untested in the initial #118 evidence.
 
 ---
 
