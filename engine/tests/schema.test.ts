@@ -8,9 +8,9 @@ import {
 } from "../src/contracts.ts";
 import { candidate, checkpoint, envelope, manifest, proposal, receipt } from "./fixture.ts";
 import { OpeningPresentationAction, OpeningPresentationState } from "../src/turn/presentation-contracts.ts";
-import { GenericBehaviorRule, GenericBelief, GenericOffer, GenericRelationship, GenericRemixContext, GenericRemixState,
-  GenericSpeechRecord, RemixEntityAction, RemixFactAction, RemixInteractAction, RemixNavigateAction, RemixRuleAction,
-  ScenePresentationAction, isGenericRemixAction, isGenericRemixEditorAction } from "../src/turn/generic-remix-contracts.ts";
+import { GenericBehaviorRule, GenericBelief, GenericOffer, GenericPlayRemixContext, GenericRelationship, GenericRemixContext,
+  GenericRemixState, GenericSpeechRecord, RemixEntityAction, RemixFactAction, RemixInteractAction, RemixNavigateAction,
+  RemixRuleAction, ScenePresentationAction, isGenericRemixAction, isGenericRemixEditorAction } from "../src/turn/generic-remix-contracts.ts";
 import { DurableReceipt } from "../src/turn/contracts.ts";
 import { remixStateRef } from "../src/world/model.ts";
 
@@ -210,6 +210,22 @@ void test("#118 Phase 1 interactive remix schemas enforce bounds, target rules, 
   assert.equal(fullState.rules?.length, 1);
   assert.equal(GenericRemixState.safeParse({ ...legacyState, offers: [offer, offer] }).success, false);
   assert.equal(GenericRemixState.safeParse({ ...legacyState, relationships: [rel, rel] }).success, false);
+  // Duplicate IDs across active and suspended_checkpoints must also be rejected.
+  assert.equal(GenericRemixState.safeParse({
+    ...legacyState, speech_log: [speech], suspended_checkpoints: [{ entities: [], facts: [], speech_log: [speech] }],
+  }).success, false);
+  assert.equal(GenericRemixState.safeParse({
+    ...legacyState, beliefs: [belief], suspended_checkpoints: [{ entities: [], facts: [], beliefs: [belief] }],
+  }).success, false);
+  assert.equal(GenericRemixState.safeParse({
+    ...legacyState, relationships: [rel], suspended_checkpoints: [{ entities: [], facts: [], relationships: [rel] }],
+  }).success, false);
+  assert.equal(GenericRemixState.safeParse({
+    ...legacyState, offers: [offer], suspended_checkpoints: [{ entities: [], facts: [], offers: [offer] }],
+  }).success, false);
+  assert.equal(GenericRemixState.safeParse({
+    ...legacyState, rules: [rule], suspended_checkpoints: [{ entities: [], facts: [], rules: [rule] }],
+  }).success, false);
 
   // 3. Dedicated remix.interact & remix.rule action schemas + target_id/target_query exclusivity & native ID handling.
   const examineByQuery = RemixInteractAction.parse({ kind: "remix.interact", verb: "examine", target_query: "brass lantern" });
@@ -247,14 +263,21 @@ void test("#118 Phase 1 interactive remix schemas enforce bounds, target rules, 
   assert.equal(RemixRuleAction.safeParse({ kind: "remix.rule", op: "remove", rule_id: "behavior:shop-rumor" }).success, true);
   assert.equal(RemixRuleAction.safeParse({ kind: "remix.rule", op: "install", rule_id: "behavior:shop-rumor" }).success, false);
 
-  // 4. GenericRemixContext optional discoverability fields & DurableReceipt interactive-v1 semantics.
-  const ctx = GenericRemixContext.parse({
-    location_scope: "overlay_room", anchor_id: "remix:shop", persists_on_revisit: true,
-    room_entities: [{ id: "remix:barnaby", kind: "character", label: "Barnaby" }],
+  // 4. GenericRemixContext separates player-visible beliefs from owner-only beliefs; GenericPlayRemixContext excludes owner secrets.
+  const playerBelief = GenericBelief.parse({ ...belief, id: "belief:player-1", visibility: "player" });
+  const baseCtx = {
+    location_scope: "overlay_room" as const, anchor_id: "remix:shop", persists_on_revisit: true,
+    room_entities: [{ id: "remix:barnaby", kind: "character" as const, label: "Barnaby" }],
     remix_inventory: [], room_facts: [],
-    pending_offers: [offer], recent_speech: [speech], visible_beliefs: [belief], relationships: [rel],
-    available_interactions: [{ entity_id: "remix:barnaby", label: "Barnaby", kind: "character", verbs: ["examine", "talk", "give"] }],
-  });
-  assert.equal(ctx.available_interactions?.[0]?.verbs.includes("talk"), true);
+    pending_offers: [offer], recent_speech: [speech], visible_beliefs: [playerBelief], relationships: [rel],
+    available_interactions: [{ entity_id: "remix:barnaby", label: "Barnaby", kind: "character" as const, verbs: ["examine" as const, "talk" as const, "give" as const] }],
+  };
+  const playCtx = GenericPlayRemixContext.parse(baseCtx);
+  assert.equal(playCtx.available_interactions?.[0]?.verbs.includes("talk"), true);
+  assert.equal(GenericRemixContext.safeParse({ ...baseCtx, visible_beliefs: [belief] }).success, false);
+  assert.equal(GenericPlayRemixContext.safeParse({ ...baseCtx, owner_beliefs: [belief] }).success, false);
+  const editorCtx = GenericRemixContext.parse({ ...baseCtx, owner_beliefs: [belief] });
+  assert.equal(editorCtx.owner_beliefs?.length, 1);
+  assert.equal(GenericRemixContext.safeParse({ ...baseCtx, owner_beliefs: [playerBelief] }).success, false);
   assert.equal(DurableReceipt.shape.generic_remix.unwrap().shape.semantics.safeParse("interactive-v1").success, true);
 });

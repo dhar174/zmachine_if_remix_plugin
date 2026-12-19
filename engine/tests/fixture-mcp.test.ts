@@ -5586,3 +5586,67 @@ void test("#120 re-review regressions: lossless multibyte input pagination, boun
   }
 });
 
+void test("#118 Phase 1 MCP fail-closed gate: remix.rule and remix.interact return CAPABILITY_MISSING without mutating head", async () => {
+  const story = readFileSync(new URL("../../tests/fixtures/zmachine/two-room/two-room.z5", import.meta.url));
+  const directory = mkdtempSync(join(tmpdir(), "zirp-issue-118-p1-"));
+  const fixture = await harness(directory, true, undefined, "native-z5", Date.now, true, false, undefined, true);
+  const read = async (ref: { session_id: string; branch_id: string }) =>
+    context.parse(await fixture.call("get_turn_context", { version, ...ref })).context;
+  try {
+    const uploaded = take(await fixture.service.uploadBeta(owner, randomUUID(), "original", story));
+    const modified = uploaded.modified;
+    assert.equal((await fixture.post("/beta-version", { ...uploaded.original, version: "edit" })).status, 303);
+
+    // Add a remix character so target_id/owner_id exist in the current room.
+    const addChar = {
+      version,
+      target: { ...(await read(modified)).head, request_id: "request:p1-add-barnaby" },
+      action: { kind: "remix.entity", op: "add", entity_id: "remix:barnaby", entity_kind: "character", label: "Barnaby", description: "A watchful merchant." },
+    };
+    const stage = prepared.parse(await fixture.call("prepare_turn", addChar));
+    assert.equal((await fixture.post("/approve", { candidate: stage.candidate_id, digest: stage.diff_digest })).status, 200);
+    assert.equal(receipt.parse(await fixture.call("commit_turn", { ...addChar, candidate_id: stage.candidate_id, diff_digest: stage.diff_digest })).receipt.status, "COMMITTED");
+
+    const editorBefore = await read(modified);
+    const ruleOutcome = outcome.parse(await fixture.call("prepare_turn", {
+      version,
+      target: { ...editorBefore.head, request_id: "request:p1-rule-blocked" },
+      action: {
+        kind: "remix.rule",
+        op: "install",
+        rule: {
+          version: "1.0.0",
+          id: "behavior:greet",
+          owner_id: "remix:barnaby",
+          when: { kind: "speech", topic: "topic:hello" },
+          conditions: [],
+          effects: [{ kind: "belief.record", actor_id: "remix:barnaby", topic: "topic:hello", summary: "Player greeted Barnaby." }],
+        },
+      },
+    }));
+    assert.equal(ruleOutcome.status, "CAPABILITY_MISSING");
+    assert.equal((await read(modified)).head.expected_revision, editorBefore.head.expected_revision);
+
+    // Switch to Play Modified and confirm remix.interact fails closed for both remix:* and native:* targets.
+    assert.equal((await fixture.post("/beta-version", { ...modified, version: "modified" })).status, 303);
+    const playBefore = await read(modified);
+    const talkOutcome = outcome.parse(await fixture.call("play_adventure_turn", {
+      version,
+      target: { ...playBefore.head, request_id: "request:p1-talk-blocked" },
+      action: { kind: "remix.interact", verb: "talk", target_id: "remix:barnaby", text: "Hello!" },
+    }));
+    assert.equal(talkOutcome.status, "CAPABILITY_MISSING");
+    const nativeUseOutcome = outcome.parse(await fixture.call("play_adventure_turn", {
+      version,
+      target: { ...playBefore.head, request_id: "request:p1-native-use-blocked" },
+      action: { kind: "remix.interact", verb: "use", target_id: "native:object:42" },
+    }));
+    assert.equal(nativeUseOutcome.status, "CAPABILITY_MISSING");
+    assert.equal((await read(modified)).head.expected_revision, playBefore.head.expected_revision);
+  } finally {
+    await fixture.close();
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+

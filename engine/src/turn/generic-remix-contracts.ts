@@ -91,14 +91,23 @@ export const GenericRemixEntity = z.discriminatedUnion("kind", [
 ]);
 export type GenericRemixEntity = z.infer<typeof GenericRemixEntity>;
 
-export const GenericRemixFact = z.strictObject({
+const genericRemixFactFields = {
   id: GenericFactId,
   subject_id: z.union([NativeRoomId, RemixEntityId, z.literal("checkpoint")]),
   field: factField,
   value: bodyText,
+};
+export const GenericRemixFact = z.strictObject({
+  ...genericRemixFactFields,
   visibility: z.enum(["player", "owner"]),
 });
 export type GenericRemixFact = z.infer<typeof GenericRemixFact>;
+
+export const PlayerVisibleFact = z.strictObject({
+  ...genericRemixFactFields,
+  visibility: z.literal("player"),
+});
+export type PlayerVisibleFact = z.infer<typeof PlayerVisibleFact>;
 
 export const GenericOverlayRoom = z.strictObject({
   room_id: RemixEntityId,
@@ -121,17 +130,32 @@ export const GenericSpeechRecord = z.strictObject({
 });
 export type GenericSpeechRecord = z.infer<typeof GenericSpeechRecord>;
 
-export const GenericBelief = z.strictObject({
+const genericBeliefFields = {
   id: GenericBeliefId,
   actor_id: GenericActorId,
   topic: GenericTopicId,
   summary: bodyText,
   source_event_id: GenericEventRef,
   from_revision: z.int().nonnegative(),
-  visibility: z.enum(["player", "owner"]),
   confidence: z.enum(["certain", "rumor", "uncertain"]).optional(),
+};
+export const GenericBelief = z.strictObject({
+  ...genericBeliefFields,
+  visibility: z.enum(["player", "owner"]),
 });
 export type GenericBelief = z.infer<typeof GenericBelief>;
+
+export const PlayerVisibleBelief = z.strictObject({
+  ...genericBeliefFields,
+  visibility: z.literal("player"),
+});
+export type PlayerVisibleBelief = z.infer<typeof PlayerVisibleBelief>;
+
+export const OwnerOnlyBelief = z.strictObject({
+  ...genericBeliefFields,
+  visibility: z.literal("owner"),
+});
+export type OwnerOnlyBelief = z.infer<typeof OwnerOnlyBelief>;
 
 export const GenericRelationshipStance = z.enum(["hostile", "wary", "neutral", "friendly", "allied"]);
 export type GenericRelationshipStance = z.infer<typeof GenericRelationshipStance>;
@@ -267,7 +291,7 @@ const SuspendedCheckpoint = z.strictObject({
   (entry.offers?.length ?? 0) > 0 || (entry.rules?.length ?? 0) > 0);
 
 /**
- * Strictly additive Option B+ persistent state in `TurnImage.generic_remix`.
+ * Strictly additive Option A persistent state in `TurnImage.generic_remix`.
  * Optional interactive collections (`speech_log`, `beliefs`, `relationships`, `offers`, `rules`)
  * extend `GenericRemixState` cleanly without invalidating existing v1.0.0 saves or changing digests when omitted.
  */
@@ -299,10 +323,28 @@ export const GenericRemixState = z.strictObject({
     (state.offers?.length ?? 0) + archived.reduce((sum, entry) => sum + (entry.offers?.length ?? 0), 0) <= genericRemixLimits.offers &&
     (state.rules?.length ?? 0) + archived.reduce((sum, entry) => sum + (entry.rules?.length ?? 0), 0) <= genericRemixLimits.rules;
 }, { message: "Exceeded a generic remix collection limit." }).refine((state) => {
-  const uniqueIds = (items: readonly { id: string }[] | undefined) => !items || new Set(items.map((item) => item.id)).size === items.length;
-  const uniqueRels = !state.relationships ||
-    new Set(state.relationships.map((rel) => `${rel.actor_id}\0${rel.target_id}`)).size === state.relationships.length;
-  return uniqueIds(state.speech_log) && uniqueIds(state.beliefs) && uniqueIds(state.offers) && uniqueIds(state.rules) && uniqueRels;
+  const archived = state.suspended_checkpoints ?? [];
+  const uniqueAcross = <T>(active: readonly T[] | undefined, pick: (entry: typeof archived[number]) => readonly T[] | undefined, key: (item: T) => string) => {
+    const seen = new Set<string>();
+    for (const item of active ?? []) {
+      const k = key(item);
+      if (seen.has(k)) return false;
+      seen.add(k);
+    }
+    for (const entry of archived) {
+      for (const item of pick(entry) ?? []) {
+        const k = key(item);
+        if (seen.has(k)) return false;
+        seen.add(k);
+      }
+    }
+    return true;
+  };
+  return uniqueAcross(state.speech_log, (e) => e.speech_log, (item) => item.id) &&
+    uniqueAcross(state.beliefs, (e) => e.beliefs, (item) => item.id) &&
+    uniqueAcross(state.offers, (e) => e.offers, (item) => item.id) &&
+    uniqueAcross(state.rules, (e) => e.rules, (item) => item.id) &&
+    uniqueAcross(state.relationships, (e) => e.relationships, (rel) => `${rel.actor_id}\0${rel.target_id}`);
 }, { message: "Duplicate identifier in generic remix interactive collections." });
 export type GenericRemixState = z.infer<typeof GenericRemixState>;
 
@@ -507,7 +549,7 @@ export const GenericRemixEvent = z.discriminatedUnion("kind", [
 ]);
 export type GenericRemixEvent = z.infer<typeof GenericRemixEvent>;
 
-export const GenericRemixContext = z.strictObject({
+const genericRemixContextBaseFields = {
   location_scope: z.enum(["native_room", "overlay_room", "checkpoint"]),
   anchor_id: GenericAnchorId,
   persists_on_revisit: z.boolean(),
@@ -538,10 +580,9 @@ export const GenericRemixContext = z.strictObject({
     label: nameText,
     description: bodyText.optional(),
   })).max(256),
-  room_facts: z.array(GenericRemixFact).max(512),
   pending_offers: z.array(GenericOffer).max(genericRemixLimits.offers).optional(),
   recent_speech: z.array(GenericSpeechRecord).max(32).optional(),
-  visible_beliefs: z.array(GenericBelief).max(64).optional(),
+  visible_beliefs: z.array(PlayerVisibleBelief).max(64).optional(),
   relationships: z.array(GenericRelationship).max(64).optional(),
   available_interactions: z.array(z.strictObject({
     entity_id: RemixEntityId,
@@ -549,6 +590,20 @@ export const GenericRemixContext = z.strictObject({
     kind: z.enum(["item", "character", "location"]),
     verbs: z.array(z.enum(["examine", "take", "drop", "use", "give", "talk", "offer.accept", "offer.decline", "feature"])).min(1).max(10),
   })).max(64).optional(),
+};
+
+/** Play-safe remix context projection: strictly player-visible facts and beliefs, no owner-only secrets. */
+export const GenericPlayRemixContext = z.strictObject({
+  ...genericRemixContextBaseFields,
+  room_facts: z.array(PlayerVisibleFact).max(512),
+});
+export type GenericPlayRemixContext = z.infer<typeof GenericPlayRemixContext>;
+
+/** Full remix context projection: Play uses `visible_beliefs` (player-only); authorized Editor may also receive `owner_beliefs`. */
+export const GenericRemixContext = z.strictObject({
+  ...genericRemixContextBaseFields,
+  room_facts: z.array(GenericRemixFact).max(512),
+  owner_beliefs: z.array(OwnerOnlyBelief).max(64).optional(),
 });
 export type GenericRemixContext = z.infer<typeof GenericRemixContext>;
 

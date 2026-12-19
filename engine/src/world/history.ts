@@ -19,7 +19,7 @@ import { bridgeImageValid, bridgeReceipt, bridgeTransition, sameFrozenNative } f
 import { OpeningPresentationEvent, openingPresentationCapability, openingPresentationFields } from "../turn/presentation-contracts.ts";
 import { GenericRemixEvent, GenericRemixPlanningSnapshot, isGenericRemixAction, isGenericRemixEditorAction } from "../turn/generic-remix-contracts.ts";
 import { applyGenericRemixTransition, genericRemixCapabilityFor,
-  historicalGenericRemixNativeAdvanceConsistent } from "../turn/generic-remix.ts";
+  historicalGenericRemixNativeAdvanceConsistent, resolveGenericRemixReplayMode } from "../turn/generic-remix.ts";
 import { genericOpeningView } from "../turn/execution.ts";
 
 const same = (left: CanonicalValue, right: CanonicalValue) => canonicalJson(left) === canonicalJson(right);
@@ -251,12 +251,13 @@ export function persistedTransitionValid(previous: TurnImage | undefined, image:
     } else if (current.revision !== 1 || action.kind === "remix.navigate") {
       return false;
     }
+    const replayMode = resolveGenericRemixReplayMode(gr.semantics);
     const replay = applyGenericRemixTransition(simulatedBefore, action, gr.anchor, canonicalDigest(gr.proposal),
-      gr.semantics ? "archive-v1" : "legacy");
+      replayMode.transitionSemantics);
     if (!replay.ok) return false;
     if (unresolvedInteraction && !same(record.receipt.narration_facts, replay.value.facts)) return false;
     const expectedOverlay = (previous?.checkpoint.clocks.overlay ?? 0) + (replay.value.time === "overlay" ? 1 : 0);
-    const expectedPresentation = gr.semantics !== "archive-v2" && replay.value.time === "overlay" && previous?.opening_presentation
+    const expectedPresentation = !replayMode.preservesOpeningOnOverlay && replay.value.time === "overlay" && previous?.opening_presentation
       ? { ...previous.opening_presentation, active: false } : previous?.opening_presentation;
     const nextPolicy = action.kind === "remix.navigate" && (action.transition === "enter" || action.transition === "move")
       ? "native_paused" : action.kind === "remix.navigate" && action.transition === "return"
