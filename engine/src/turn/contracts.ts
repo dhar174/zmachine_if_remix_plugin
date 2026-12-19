@@ -44,7 +44,7 @@ export const DurableReceipt = z.strictObject({
   opening_presentation_semantics: z.literal("native-only-v1").optional(),
   generic_remix: z.strictObject({
     proposal: ProposalSchema,
-    semantics: z.enum(["archive-v1", "archive-v2"]).optional(),
+    semantics: z.enum(["archive-v1", "archive-v2", "interactive-v1"]).optional(),
     anchor: GenericRemixPlanningSnapshot.pick({
       location_scope: true, anchor_id: true, persists_on_revisit: true, native_room_name: true,
     }),

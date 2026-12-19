@@ -45,6 +45,10 @@ const supportedClaim = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("native.output"), text: z.string().min(1).max(4096) }),
   z.strictObject({ kind: z.literal("remix.navigate"), transition: z.enum(["enter", "move", "return", "take", "drop", "interact"]),
     target_id: z.string().min(1).max(256).optional() }),
+  z.strictObject({ kind: z.literal("remix.interact"),
+    verb: z.enum(["examine", "use", "give", "talk", "offer.accept", "offer.decline", "feature"]),
+    target_id: z.string().min(1).max(256).optional(),
+    summary: z.string().min(1).max(512).optional() }),
 ]);
 const submittedClaim = z.discriminatedUnion("kind", [
   ...supportedClaim.options,

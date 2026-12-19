@@ -88,6 +88,7 @@ function summary(receipt: Receipt, claims: Claim[]): string {
       case "inventory.transfer": lines.push(claim.item + " changed hands."); break;
       case "offer.created": lines.push(claim.giver + " offered " + claim.item + "."); break;
       case "remix.navigate": lines.push("Remix action (" + claim.transition + (claim.target_id ? ": " + claim.target_id : "") + ") was recorded."); break;
+      case "remix.interact": lines.push(claim.summary ?? ("Remix interaction (" + claim.verb + (claim.target_id ? ": " + claim.target_id : "") + ") was recorded.")); break;
       case "native.output":
       case "outcome": break;
     }

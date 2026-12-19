@@ -85,13 +85,20 @@ function nativeAnchors(state: GenericRemixState): Set<string> {
 function hasCheckpointArtifacts(state: GenericRemixState): boolean {
   return Boolean(state.checkpoint_presentation) ||
     state.entities.some((entity) => entity.kind === "location" ? entity.anchor_id === "checkpoint" : entity.location_id === "checkpoint") ||
-    state.facts.some((fact) => fact.subject_id === "checkpoint");
+    state.facts.some((fact) => fact.subject_id === "checkpoint") ||
+    (state.speech_log?.some((entry) => entry.anchor_id === "checkpoint") ?? false) ||
+    (state.offers?.some((offer) => offer.anchor_id === "checkpoint") ?? false);
 }
 
 function compactGenericRemixState(state: GenericRemixState): GenericRemixState | undefined {
-  const { version, checkpoint_presentation, checkpoint_suspended, suspended_checkpoints, last_verified_room, provisional_room, rooms, dynamic_rooms, entities, facts, active_overlay_room } = state;
+  const {
+    version, checkpoint_presentation, checkpoint_suspended, suspended_checkpoints, last_verified_room,
+    provisional_room, rooms, dynamic_rooms, entities, facts, active_overlay_room,
+    speech_log, beliefs, relationships, offers, rules,
+  } = state;
   if (!checkpoint_presentation && Object.keys(rooms).length === 0 && dynamic_rooms.length === 0 &&
-      entities.length === 0 && facts.length === 0 && !active_overlay_room && !suspended_checkpoints?.length) {
+      entities.length === 0 && facts.length === 0 && !active_overlay_room && !suspended_checkpoints?.length &&
+      !speech_log?.length && !beliefs?.length && !relationships?.length && !offers?.length && !rules?.length) {
     return undefined;
   }
   const keepSuspended = checkpoint_suspended === true && hasCheckpointArtifacts(state);
@@ -107,6 +114,11 @@ function compactGenericRemixState(state: GenericRemixState): GenericRemixState |
     ...(last_verified_room ? { last_verified_room } : {}),
     ...(provisional_room ? { provisional_room } : {}),
     ...(active_overlay_room ? { active_overlay_room } : {}),
+    ...(speech_log?.length ? { speech_log } : {}),
+    ...(beliefs?.length ? { beliefs } : {}),
+    ...(relationships?.length ? { relationships } : {}),
+    ...(offers?.length ? { offers } : {}),
+    ...(rules?.length ? { rules } : {}),
   });
 }
 
@@ -145,6 +157,17 @@ export function genericRemixEffects(action: GenericRemixAction, anchor_id: Gener
   }
   if (action.kind === "remix.fact") {
     return [{ entity_id: action.subject === "room" ? anchorEntity : action.subject, field: action.field, change: "write" as const }];
+  }
+  if (action.kind === "remix.rule") {
+    return [{ entity_id: action.rule?.owner_id ?? anchorEntity, field: `remix:rule:${action.op}`, change: "write" as const }];
+  }
+  if (action.kind === "remix.interact") {
+    const target = ("target_id" in action && action.target_id)
+      ? action.target_id
+      : ("item_id" in action && action.item_id)
+        ? action.item_id
+        : anchorEntity;
+    return [{ entity_id: target, field: `remix:interact:${action.verb}`, change: "write" as const }];
   }
   return [{ entity_id: action.target_id ?? anchorEntity, field: `remix:${action.transition}`, change: "write" as const }];
 }
@@ -410,6 +433,10 @@ export function applyGenericRemixTransition(before: GenericTransitionSource, act
       preview, time: "none" as const, time_cost: 0, output: [] as string[], facts: [] as string[], outcome: "success" as const,
       policyClock: before.checkpoint.clocks.policy,
     });
+  }
+
+  if (action.kind === "remix.rule" || action.kind === "remix.interact") {
+    return failure("CAPABILITY_MISSING", `Generic remix ${action.kind} execution is not enabled yet.`);
   }
 
   // action.kind === "remix.navigate" (Play mode)
