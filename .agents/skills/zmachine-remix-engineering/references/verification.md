@@ -1,6 +1,6 @@
 # Verification and evidence
 
-Owning sources: `docs/quality/acceptance-matrix.md`, `decision-acceptance-supplement.md`, the task's approved scope, and `docs/agents/team-coordination.md`. At the inspected baseline, A01–A42 and S01–S24 are planned cases, not executed tests.
+Owning sources: `docs/quality/acceptance-matrix.md`, `decision-acceptance-supplement.md`, the task's approved scope, and `docs/agents/team-coordination.md`. Many A/S cases are now covered by tests in `engine/tests/` and recorded in `docs/evidence/`; verify which specific cases are actually executed on the current checkout and never infer a passing baseline from the planned matrix alone.
 
 ## Select proof by changed behavior
 
@@ -51,4 +51,4 @@ Run targeted checks and required gates first. Broaden only for a concrete remain
 
 For substantive work, give a read-only reviewer the diff, exact source snapshot, owning contracts, affected decision/acceptance IDs, and raw evidence. Require precise defects and missing proof; do not ask for confirmation of the author's intended conclusion. The coordinator makes fixes and obtains fresh review when substantive changes warrant it.
 
-Distinguish author self-check from independent review. If the required reviewer is unavailable, report that gate as unmet. Separate findings about the written skill/design from runtime validation; a successful agent exercise proves only behavior on that exercise, not correctness of the unbuilt engine.
+Distinguish author self-check from independent review. If the required reviewer is unavailable, report that gate as unmet. Separate findings about the written skill/design from runtime validation; a successful agent exercise proves only behavior on that exercise, not correctness of unexecuted engine paths.

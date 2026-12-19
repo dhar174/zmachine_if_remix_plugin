@@ -40,6 +40,8 @@ Restore game state into a fresh monotonic session generation/head. Preserve hist
 
 Reject wrong story/runtime/schema, corrupt bytes, unsupported pending input, and failed migration without changing the active session. Migrate through a tested new copy/revision rather than reinterpreting bytes in place. Mark stale transcript events; rollback cannot erase spoilers the user/model has already seen.
 
+SQLite turn storage (`PRAGMA user_version = 6`) maintains derived `active_lineage` / `active_lineage_meta` tables (generational backfill, O(log N) ordinal slice totals, `has_stale` incremental pruning) alongside `TurnImage.generic_remix` (Option A) so long-lineage transcript reads and restores stay strictly bounded without touching `engine/src/native/`.
+
 ## Prove crash and retry behavior
 
 Inject failure before blob durability, before head publication, and after durable publication but before response. Before commit, the old head remains authoritative; orphan candidate blobs may be collected. After commit, retry returns the same saved receipt without repeating native execution. Verify concurrency with two candidates at the same head and a policy change while a model proposal is pending.
