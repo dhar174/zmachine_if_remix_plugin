@@ -417,12 +417,31 @@ export const RemixRuleAction = z.strictObject({
   ? value.rule !== undefined && value.rule_id === undefined
   : value.rule === undefined && value.rule_id !== undefined, {
   message: "Invalid remix.rule arguments for install or remove.",
-});
+}).meta({ oneOf: [
+  { properties: { op: { const: "install" } }, required: ["rule"], not: { required: ["rule_id"] } },
+  { properties: { op: { const: "remove" } }, required: ["rule_id"], not: { required: ["rule"] } },
+] });
 export type RemixRuleAction = z.infer<typeof RemixRuleAction>;
 
 const proposedEffectsField = z.array(GenericRuleEffect).max(genericRemixLimits.maxProposedEffects).optional();
-const exactlyOneTarget = (v: { target_id?: unknown; target_query?: unknown }) => (v.target_id !== undefined) !== (v.target_query !== undefined);
-const atMostOnePair = (a: unknown, b: unknown) => !(a !== undefined && b !== undefined);
+// Zod cannot export refinements to JSON Schema. Keep the predicate and advertised constraint together.
+function targetSelection(first: string, second: string, required: boolean) {
+  return {
+    accepts: (value: Partial<Record<string, unknown>>) => {
+      const left = value[first] !== undefined;
+      const right = value[second] !== undefined;
+      return required ? left !== right : !(left && right);
+    },
+    schema: required ? { oneOf: [{ required: [first] }, { required: [second] }] }
+      : { not: { required: [first, second] } },
+  };
+}
+
+const target = targetSelection("target_id", "target_query", true);
+const withTarget = targetSelection("with_target_id", "with_target_query", false);
+const givenItem = targetSelection("item_id", "item_query", true);
+const recipient = targetSelection("recipient_id", "recipient_query", true);
+const featureTarget = targetSelection("target_id", "target_query", false);
 
 export const RemixInteractAction = z.discriminatedUnion("verb", [
   z.strictObject({
@@ -430,7 +449,7 @@ export const RemixInteractAction = z.discriminatedUnion("verb", [
     verb: z.literal("examine"),
     target_id: GenericTargetId.optional(),
     target_query: shortLabel.optional(),
-  }).refine(exactlyOneTarget, { message: "examine requires exactly one of target_id or target_query." }),
+  }).refine(target.accepts, { message: "examine requires exactly one of target_id or target_query." }).meta(target.schema),
   z.strictObject({
     kind: z.literal("remix.interact"),
     verb: z.literal("use"),
@@ -439,9 +458,9 @@ export const RemixInteractAction = z.discriminatedUnion("verb", [
     with_target_id: GenericTargetId.optional(),
     with_target_query: shortLabel.optional(),
     proposed_effects: proposedEffectsField,
-  }).refine((v) => exactlyOneTarget(v) && atMostOnePair(v.with_target_id, v.with_target_query), {
+  }).refine((v) => target.accepts(v) && withTarget.accepts(v), {
     message: "use requires exactly one of target_id or target_query, and at most one of with_target_id or with_target_query.",
-  }),
+  }).meta({ allOf: [target.schema, withTarget.schema] }),
   z.strictObject({
     kind: z.literal("remix.interact"),
     verb: z.literal("give"),
@@ -450,10 +469,9 @@ export const RemixInteractAction = z.discriminatedUnion("verb", [
     recipient_id: GenericTargetId.optional(),
     recipient_query: shortLabel.optional(),
     proposed_effects: proposedEffectsField,
-  }).refine((v) => ((v.item_id !== undefined) !== (v.item_query !== undefined)) &&
-    ((v.recipient_id !== undefined) !== (v.recipient_query !== undefined)), {
+  }).refine((v) => givenItem.accepts(v) && recipient.accepts(v), {
     message: "give requires exactly one of item_id/item_query and exactly one of recipient_id/recipient_query.",
-  }),
+  }).meta({ allOf: [givenItem.schema, recipient.schema] }),
   z.strictObject({
     kind: z.literal("remix.interact"),
     verb: z.literal("talk"),
@@ -462,7 +480,7 @@ export const RemixInteractAction = z.discriminatedUnion("verb", [
     text: bodyText,
     topic: GenericTopicId.optional(),
     proposed_effects: proposedEffectsField,
-  }).refine(exactlyOneTarget, { message: "talk requires exactly one of target_id or target_query." }),
+  }).refine(target.accepts, { message: "talk requires exactly one of target_id or target_query." }).meta(target.schema),
   z.strictObject({
     kind: z.literal("remix.interact"),
     verb: z.literal("offer.accept"),
@@ -481,9 +499,9 @@ export const RemixInteractAction = z.discriminatedUnion("verb", [
     target_query: shortLabel.optional(),
     text: bodyText.optional(),
     proposed_effects: proposedEffectsField,
-  }).refine((v) => atMostOnePair(v.target_id, v.target_query), {
+  }).refine(featureTarget.accepts, {
     message: "feature accepts at most one of target_id or target_query.",
-  }),
+  }).meta(featureTarget.schema),
 ]);
 export type RemixInteractAction = z.infer<typeof RemixInteractAction>;
 

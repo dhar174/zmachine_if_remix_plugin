@@ -16,6 +16,7 @@ import {
   GenericRemixFact,
   GenericRemixPlanningSnapshot,
   GenericRemixState,
+  GenericSpeechRecord,
   NativeRoomId,
   OwnerOnlyBelief,
   PlayerVisibleBelief,
@@ -43,29 +44,45 @@ export function resolveGenericRemixReplayMode(semantics: GenericRemixReplaySeman
   }
 }
 
-function ruleReferencedEntityIds(rule: GenericBehaviorRule): string[] {
-  const refs = new Set<string>([rule.owner_id]);
-  const addActor = (id: string) => { if (id !== genericRemixPlayer) refs.add(id); };
-  if (rule.when.kind === "interact" && rule.when.target_id) refs.add(rule.when.target_id);
-  if (rule.when.kind === "offer.accepted" && rule.when.item_id) refs.add(rule.when.item_id);
-  for (const cond of rule.conditions) {
-    if (cond.kind === "belief.known" || cond.kind === "belief.unknown") addActor(cond.actor_id);
-    else if (cond.kind === "item.held") { addActor(cond.holder_id); refs.add(cond.item_id); }
-    else if (cond.kind === "fact.equals" && cond.subject_id !== "current_anchor") refs.add(cond.subject_id);
-    else if (cond.kind === "relationship.is") { addActor(cond.actor_id); addActor(cond.target_id); }
+type RuleReference = { id: string; kind: "entity" | "actor" | "item" };
+
+function ruleReferences(rule: GenericBehaviorRule): RuleReference[] {
+  const refs: RuleReference[] = [{ id: rule.owner_id, kind: "entity" }];
+  if (rule.when.kind === "interact" && rule.when.target_id) refs.push({ id: rule.when.target_id, kind: "entity" });
+  if (rule.when.kind === "offer.accepted" && rule.when.item_id) refs.push({ id: rule.when.item_id, kind: "item" });
+  for (const condition of rule.conditions) {
+    if (condition.kind === "belief.known" || condition.kind === "belief.unknown") {
+      refs.push({ id: condition.actor_id, kind: "actor" });
+    } else if (condition.kind === "item.held") {
+      refs.push({ id: condition.holder_id, kind: "actor" }, { id: condition.item_id, kind: "item" });
+    } else if (condition.kind === "fact.equals" && condition.subject_id !== "current_anchor") {
+      refs.push({ id: condition.subject_id, kind: "entity" });
+    } else if (condition.kind === "relationship.is") {
+      refs.push({ id: condition.actor_id, kind: "actor" }, { id: condition.target_id, kind: "actor" });
+    }
   }
-  for (const eff of rule.effects) {
-    if (eff.kind === "fact.set" || eff.kind === "fact.remove") refs.add(eff.subject_id);
-    else if (eff.kind === "belief.record") addActor(eff.actor_id);
-    else if (eff.kind === "relationship.set") { addActor(eff.actor_id); addActor(eff.target_id); }
-    else if (eff.kind === "offer.create") {
-      addActor(eff.giver_id);
-      addActor(eff.recipient_id);
-      if (eff.item_id) refs.add(eff.item_id);
-      if (eff.requested_item_id) refs.add(eff.requested_item_id);
-    } else if (eff.kind === "item.reveal") refs.add(eff.item_id);
+  for (const effect of rule.effects) {
+    if (effect.kind === "fact.set" || effect.kind === "fact.remove") {
+      refs.push({ id: effect.subject_id, kind: "entity" });
+    } else if (effect.kind === "belief.record") {
+      refs.push({ id: effect.actor_id, kind: "actor" });
+    } else if (effect.kind === "relationship.set") {
+      refs.push({ id: effect.actor_id, kind: "actor" }, { id: effect.target_id, kind: "actor" });
+    } else if (effect.kind === "offer.create") {
+      refs.push({ id: effect.giver_id, kind: "actor" }, { id: effect.recipient_id, kind: "actor" });
+      if (effect.item_id) refs.push({ id: effect.item_id, kind: "item" });
+      if (effect.requested_item_id) refs.push({ id: effect.requested_item_id, kind: "item" });
+    } else if (effect.kind === "item.reveal") {
+      refs.push({ id: effect.item_id, kind: "item" });
+    }
   }
-  return [...refs];
+  return refs;
+}
+
+function speechReferencesAny(entry: GenericSpeechRecord, ids: ReadonlySet<string>): boolean {
+  return ids.has(entry.anchor_id) || ids.has(entry.speaker_id) ||
+    (entry.addressee_id !== undefined && ids.has(entry.addressee_id)) ||
+    entry.witness_ids.some((id) => ids.has(id));
 }
 
 export function emptyGenericRemixState(dynamicRooms: readonly number[] = []): GenericRemixState {
@@ -186,9 +203,7 @@ function archiveSuspendedCheckpoint(state: GenericRemixState): GenericRemixState
   }
   const entities = state.entities.filter((entity) => archivedIds.has(entity.id));
   const facts = state.facts.filter((fact) => archivedIds.has(fact.subject_id));
-  const speechMatches = (entry: NonNullable<GenericRemixState["speech_log"]>[number]) =>
-    archivedIds.has(entry.anchor_id) || archivedIds.has(entry.speaker_id) ||
-    (entry.addressee_id !== undefined && archivedIds.has(entry.addressee_id));
+  const speechMatches = (entry: GenericSpeechRecord) => speechReferencesAny(entry, archivedIds);
   const archivedSpeech = (state.speech_log ?? []).filter(speechMatches);
   const activeSpeech = (state.speech_log ?? []).filter((entry) => !speechMatches(entry));
   // Player beliefs (actor_id === "remix:player") remain active as historical provenance.
@@ -204,7 +219,7 @@ function archiveSuspendedCheckpoint(state: GenericRemixState): GenericRemixState
     (offer.requested_item_id !== undefined && archivedIds.has(offer.requested_item_id));
   const archivedOffers = (state.offers ?? []).filter(offerMatches);
   const activeOffers = (state.offers ?? []).filter((offer) => !offerMatches(offer));
-  const ruleMatches = (rule: GenericBehaviorRule) => ruleReferencedEntityIds(rule).some((id) => archivedIds.has(id));
+  const ruleMatches = (rule: GenericBehaviorRule) => ruleReferences(rule).some(({ id }) => archivedIds.has(id));
   const archivedRules = (state.rules ?? []).filter(ruleMatches);
   const activeRules = (state.rules ?? []).filter((rule) => !ruleMatches(rule));
 
@@ -362,6 +377,10 @@ export type GenericTransitionSource = {
 export function applyGenericRemixTransition(before: GenericTransitionSource, action: GenericRemixAction,
   planning: Pick<GenericRemixPlanningSnapshot, "location_scope" | "anchor_id" | "persists_on_revisit" | "native_room_name">,
   proposalDigest: string, semantics: "archive-v1" | "legacy" = "archive-v1") {
+  if (action.kind === "remix.rule" || action.kind === "remix.interact") {
+    return failure("CAPABILITY_MISSING", `Generic remix ${action.kind} execution is not enabled yet.`);
+  }
+
   const { location_scope: scope, anchor_id } = planning;
   const original = before.generic_remix ?? emptyGenericRemixState();
   const base = semantics === "archive-v1" && action.kind !== "remix.navigate" && anchor_id === "checkpoint"
@@ -437,7 +456,7 @@ export function applyGenericRemixTransition(before: GenericTransitionSource, act
           return failure("VALIDATION_FAILED", "Remove nested remix items, characters, and connected exits before removing this room.");
         }
       }
-      const hasRuleDependents = (base.rules ?? []).some((rule) => ruleReferencedEntityIds(rule).includes(existing.id));
+      const hasRuleDependents = (base.rules ?? []).some((rule) => ruleReferences(rule).some(({ id }) => id === existing.id));
       if (hasRuleDependents) {
         return failure("VALIDATION_FAILED", "Remove remix behavior rules referencing this entity before removing it.");
       }
@@ -548,10 +567,6 @@ export function applyGenericRemixTransition(before: GenericTransitionSource, act
       preview, time: "none" as const, time_cost: 0, output: [] as string[], facts: [] as string[], outcome: "success" as const,
       policyClock: before.checkpoint.clocks.policy,
     });
-  }
-
-  if (action.kind === "remix.rule" || action.kind === "remix.interact") {
-    return failure("CAPABILITY_MISSING", `Generic remix ${action.kind} execution is not enabled yet.`);
   }
 
   // action.kind === "remix.navigate" (Play mode)
@@ -839,7 +854,11 @@ export function genericRemixImageValid(image: TurnImage): boolean {
   for (const rule of remix.rules ?? []) {
     if (ruleIds.has(rule.id)) return false;
     ruleIds.add(rule.id);
-    if (!ruleReferencedEntityIds(rule).every((ref) => activeEntities.has(ref))) return false;
+    if (!ruleReferences(rule).every(({ id, kind }) => {
+      if (kind === "actor") return isActiveActor(id);
+      if (kind === "item") return activeEntities.get(id)?.kind === "item";
+      return activeEntities.has(id);
+    })) return false;
   }
 
   const archivedEntityIds = new Set<string>();
@@ -863,9 +882,7 @@ export function genericRemixImageValid(image: TurnImage): boolean {
       factIds.add(fact.id);
     }
     for (const entry of archived.speech_log ?? []) {
-      const linked = reachable.has(entry.anchor_id) || reachable.has(entry.speaker_id) ||
-        (entry.addressee_id !== undefined && reachable.has(entry.addressee_id));
-      if (!linked || speechIds.has(entry.id)) return false;
+      if (!speechReferencesAny(entry, reachable) || speechIds.has(entry.id)) return false;
       speechIds.add(entry.id);
     }
     for (const belief of archived.beliefs ?? []) {
@@ -885,15 +902,14 @@ export function genericRemixImageValid(image: TurnImage): boolean {
       offerIds.add(offer.id);
     }
     for (const rule of archived.rules ?? []) {
-      if (!ruleReferencedEntityIds(rule).some((ref) => reachable.has(ref)) || ruleIds.has(rule.id)) return false;
+      if (!ruleReferences(rule).some(({ id }) => reachable.has(id)) || ruleIds.has(rule.id)) return false;
       ruleIds.add(rule.id);
     }
   }
   // Active historical provenance (speech_log, resolved offers) may reference retired/removed entities,
   // but must not remain attached to entities that were archived into suspended_checkpoints.
   for (const entry of remix.speech_log ?? []) {
-    if (archivedEntityIds.has(entry.anchor_id) || archivedEntityIds.has(entry.speaker_id) ||
-        (entry.addressee_id !== undefined && archivedEntityIds.has(entry.addressee_id))) return false;
+    if (speechReferencesAny(entry, archivedEntityIds)) return false;
   }
   for (const offer of remix.offers ?? []) {
     if (archivedEntityIds.has(offer.anchor_id) || archivedEntityIds.has(offer.giver_id) ||

@@ -5592,7 +5592,36 @@ void test("#118 Phase 1 MCP fail-closed gate: remix.rule and remix.interact retu
   const fixture = await harness(directory, true, undefined, "native-z5", Date.now, true, false, undefined, true);
   const read = async (ref: { session_id: string; branch_id: string }) =>
     context.parse(await fixture.call("get_turn_context", { version, ...ref })).context;
+  const db = new DatabaseSync(join(directory, "fixture.sqlite"), { readOnly: true });
+  const readStored = (ref: Omit<Parameters<typeof branchKey>[0], "owner_id">) =>
+    TurnImage.parse(JSON.parse(String(db.prepare("SELECT c.body FROM heads h JOIN checkpoints c ON h.checkpoint=c.id WHERE h.branch=?")
+      .get(branchKey({ owner_id: owner, ...ref }))?.body)));
   try {
+    const discriminator = z.object({ const: z.string() });
+    const branch = z.looseObject({ properties: z.object({ kind: discriminator, verb: discriminator.optional() }) });
+    const catalog = z.object({ tools: z.array(z.object({ name: z.string(), inputSchema: z.unknown() })) })
+      .parse(await fixture.rpc("tools/list", {}));
+    const actionSchema = z.object({ properties: z.object({ action: z.object({ anyOf: z.array(z.object({ oneOf: z.array(branch) })) }) }) });
+    const exactlyOne = (first: string, second: string) => ({ oneOf: [{ required: [first] }, { required: [second] }] });
+    const atMostOne = (first: string, second: string) => ({ not: { required: [first, second] } });
+    for (const tool of ["prepare_turn", "commit_turn", "play_adventure_turn"]) {
+      const schema = actionSchema.parse(catalog.tools.find((entry) => entry.name === tool)?.inputSchema);
+      const alternatives = schema.properties.action.anyOf.flatMap((group) => group.oneOf);
+      const rule = alternatives.find((entry) => entry.properties.kind.const === "remix.rule");
+      if (tool === "play_adventure_turn") assert.equal(rule, undefined);
+      else assert.deepEqual(rule?.oneOf, [
+        { properties: { op: { const: "install" } }, required: ["rule"], not: { required: ["rule_id"] } },
+        { properties: { op: { const: "remove" } }, required: ["rule_id"], not: { required: ["rule"] } },
+      ]);
+      const verb = (name: string) => alternatives.find((entry) => entry.properties.verb?.const === name);
+      const target = exactlyOne("target_id", "target_query");
+      assert.deepEqual(verb("examine")?.oneOf, target.oneOf);
+      assert.deepEqual(verb("talk")?.oneOf, target.oneOf);
+      assert.deepEqual(verb("use")?.allOf, [target, atMostOne("with_target_id", "with_target_query")]);
+      assert.deepEqual(verb("give")?.allOf, [exactlyOne("item_id", "item_query"), exactlyOne("recipient_id", "recipient_query")]);
+      assert.deepEqual(verb("feature")?.not, atMostOne("target_id", "target_query").not);
+    }
+
     const uploaded = take(await fixture.service.uploadBeta(owner, randomUUID(), "original", story));
     const modified = uploaded.modified;
     assert.equal((await fixture.post("/beta-version", { ...uploaded.original, version: "edit" })).status, 303);
@@ -5630,6 +5659,7 @@ void test("#118 Phase 1 MCP fail-closed gate: remix.rule and remix.interact retu
     // Switch to Play Modified and confirm remix.interact fails closed for both remix:* and native:* targets.
     assert.equal((await fixture.post("/beta-version", { ...modified, version: "modified" })).status, 303);
     const playBefore = await read(modified);
+    const storedBefore = readStored(modified);
     const talkOutcome = outcome.parse(await fixture.call("play_adventure_turn", {
       version,
       target: { ...playBefore.head, request_id: "request:p1-talk-blocked" },
@@ -5642,11 +5672,11 @@ void test("#118 Phase 1 MCP fail-closed gate: remix.rule and remix.interact retu
       action: { kind: "remix.interact", verb: "use", target_id: "native:object:42" },
     }));
     assert.equal(nativeUseOutcome.status, "CAPABILITY_MISSING");
-    assert.equal((await read(modified)).head.expected_revision, playBefore.head.expected_revision);
+    assert.deepEqual((await read(modified)).head, playBefore.head);
+    assert.deepEqual(readStored(modified), storedBefore);
   } finally {
+    db.close();
     await fixture.close();
     rmSync(directory, { recursive: true, force: true });
   }
 });
-
-

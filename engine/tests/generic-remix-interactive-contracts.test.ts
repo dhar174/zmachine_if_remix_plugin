@@ -13,6 +13,7 @@ import {
   GenericRemixState,
   GenericSpeechRecord,
   genericRemixWorldCapability,
+  genericSceneCapability,
 } from "../src/turn/generic-remix-contracts.ts";
 import {
   advanceGenericRemixOnNativePlay,
@@ -300,6 +301,73 @@ void test("Finding 2: suspended checkpoint archival moves interactive artifacts 
   assert.equal(genericRemixNativeAdvanceConsistent(cpSpeechOnly, suspendedAfterMove), true);
 });
 
+void test("speech linked only by a witness is archived and replayed with the suspended scene", () => {
+  const witnessOnly = makeSpeech({ addressee_id: undefined, witness_ids: ["remix:player", "remix:keeper"] });
+  const original = GenericRemixState.parse({
+    version: "1.0.0", rooms: {}, dynamic_rooms: [], checkpoint_suspended: true,
+    entities: [{ id: "remix:keeper", kind: "character", label: "Keeper", location_id: "checkpoint" }],
+    facts: [], speech_log: [witnessOnly],
+  });
+  const previous = makeTurnImage(original);
+  const action = { kind: "presentation.scene", name: "New Scene" } as const;
+  const anchor = { location_scope: "checkpoint", anchor_id: "checkpoint", persists_on_revisit: false } as const;
+  const proposal = {
+    version: "1.0.0", ...previous.snapshot.head, request_id: "request:witness-archive",
+    mode: "EDITOR", operations: [action],
+    declared_effects: [{ entity_id: "remix:checkpoint", field: "presentation:scene", change: "write" }], amendment: null,
+  };
+  const archived = applyGenericRemixTransition(previous, action, anchor, canonicalDigest(proposal));
+  assert.ok(archived.ok);
+  const state = archived.value.nextState;
+  assert.ok(state?.suspended_checkpoints?.[0]);
+  assert.equal(state.speech_log, undefined);
+  assert.deepEqual(state.suspended_checkpoints[0].speech_log, [witnessOnly]);
+  const next = makeTurnImage(state, { revision: 3 });
+  assert.equal(genericRemixImageValid(next), true);
+  const [group] = state.suspended_checkpoints;
+  const misplaced = makeTurnImage({
+    ...state, speech_log: [witnessOnly], suspended_checkpoints: [{ ...group, speech_log: undefined }],
+  }, { revision: 3 });
+  assert.equal(genericRemixImageValid(misplaced), false);
+
+  const receipt = DurableReceipt.parse({
+    version: "1.0.0",
+    receipt: {
+      version: "1.0.0", owner_id: previous.checkpoint.owner_id, session_id: previous.checkpoint.session_id,
+      branch_id: previous.checkpoint.branch_id, generation_id: previous.checkpoint.generation_id,
+      request_id: proposal.request_id, status: "COMMITTED", revision: 3, policy_revision: 0, visibility: "owner",
+      pre_checkpoint: previous.checkpoint.checkpoint_id, post_checkpoint: next.checkpoint.checkpoint_id,
+      native_output: [], event_ids: ["event:1"], narration_facts: [], time_cost: 0, in_fiction_result: "success", warnings: [],
+    },
+    rule_ids: [], capability_ids: [genericSceneCapability],
+    generic_remix: { proposal, anchor, semantics: "archive-v2" },
+    recovery: { retry: "same_request", checkpoint: next.checkpoint.checkpoint_id },
+  });
+  const event = { kind: "presentation.scene", scope: "checkpoint", anchor_id: "checkpoint", name: "New Scene" };
+  assert.deepEqual(archived.value.event, event);
+  assert.equal(persistedTransitionValid(previous, next, [event], receipt), true);
+  assert.equal(persistedTransitionValid(previous, misplaced, [event], receipt), false);
+});
+
+void test("Phase 1 remix actions fail closed even when the checkpoint archive is full", () => {
+  const state = GenericRemixState.parse({
+    version: "1.0.0", rooms: {}, dynamic_rooms: [], entities: [], facts: [],
+    checkpoint_suspended: true, checkpoint_presentation: { name: "Current", updated_at_revision: 1 },
+    suspended_checkpoints: Array.from({ length: 128 }, () => ({
+      presentation: { name: "Earlier", updated_at_revision: 1 }, entities: [], facts: [],
+    })),
+  });
+  const anchor = { location_scope: "checkpoint", anchor_id: "checkpoint", persists_on_revisit: false } as const;
+  for (const action of [
+    { kind: "remix.rule", op: "remove", rule_id: "behavior:test" },
+    { kind: "remix.interact", verb: "examine", target_query: "a shelf" },
+  ] as const) {
+    const result = applyGenericRemixTransition({ checkpoint: baseCheckpoint, generic_remix: state }, action, anchor, "0".repeat(64));
+    assert.ok(!result.ok);
+    assert.equal(result.error.status, "CAPABILITY_MISSING");
+  }
+});
+
 void test("Finding 3: interactive-v1 replay semantics explicitly inherit archive-v2 opening lifetime without regressing #117", () => {
   assert.deepEqual(resolveGenericRemixReplayMode(undefined), { transitionSemantics: "legacy", preservesOpeningOnOverlay: false });
   assert.deepEqual(resolveGenericRemixReplayMode("archive-v1"), { transitionSemantics: "archive-v1", preservesOpeningOnOverlay: false });
@@ -385,6 +453,16 @@ void test("Finding 4: image invariants enforce active dependencies and safe enti
   assert.equal(genericRemixImageValid(makeTurnImage({ ...activeState, offers: [makeOffer({ giver_id: "remix:ghost" })] })), false);
   assert.equal(genericRemixImageValid(makeTurnImage({ ...activeState, relationships: [makeRel({ actor_id: "remix:ghost" })] })), false);
   assert.equal(genericRemixImageValid(makeTurnImage({ ...activeState, beliefs: [makeBelief({ actor_id: "remix:ghost" })] })), false);
+  const playerRelationship = { kind: "relationship.set", actor_id: "remix:player", target_id: "remix:barnaby", stance: "friendly" } as const;
+  const revealLantern = { kind: "item.reveal", item_id: "remix:lantern" } as const;
+  for (const [effect, valid] of [
+    [playerRelationship, true], [revealLantern, true],
+    [{ ...playerRelationship, actor_id: "remix:lantern" }, false],
+    [{ ...revealLantern, item_id: "remix:barnaby" }, false],
+  ] as const) {
+    const rule = makeRule({ effects: [effect] });
+    assert.equal(genericRemixImageValid(makeTurnImage({ ...activeState, rules: [rule] })), valid);
+  }
 
   // Removal is blocked while an active rule references the entity.
   const blockedByRule = applyGenericRemixTransition(
