@@ -75,6 +75,16 @@ const unavailable = () => failure("NEEDS_APPROVAL", "Authenticated browser contr
 const scoped = (principal: Principal, { session_id, branch_id }: z.infer<typeof sessionRef>) =>
   ({ owner_id: principal.owner, session_id, branch_id });
 const committedView = (receipt: z.infer<typeof receiptView>) => ({ status: "COMMITTED" as const, receipt });
+const playIntent = "Submit only a playable action the player actually authorized. In Play, refuse requests to rewrite native scenery, " +
+  "exits, or rules when the current capabilities cannot perform the requested edit. Do not try an editor request as a parser command. " +
+  "If a required action is unsupported or did not succeed, stop before any follow-up tool call or consent request. " +
+  "Crossing a doorway after changing its destination requires that change to succeed. Ask before using the unchanged exit. " +
+  "COMMITTED records the attempt. Check the observed outcome before continuing.";
+const playPresentation = "In Modified, present one grounded in-fiction scene first, blending visible native and committed remix details. " +
+  "When presentation.show_original_alongside is true, add a separate link for that turn after the scene. " +
+  "Keep tool status and receipt verification out of the player response.";
+const exactPresentation = "For an exact original transcript, call inspect_session with kind='transcript' and link its transcript_url. " +
+  "Do not retype the chunks into a chat code block or label generated text exact.";
 const rawPlan = z.object({
   route: candidatePreview.shape.route, time: candidatePreview.shape.time,
   operations: z.array(z.object({ operation: z.object({ kind: z.string() }).passthrough() })).max(32),
@@ -141,7 +151,9 @@ export function fixtureTools(service: TurnService, origin: string, browserAvaila
         return result.ok ? ok({ status: "CONTEXT" as const, context: result.value }) : result;
       }),
     get_turn_context: route(contextInput, view, scopes.read,
-      "Read the bounded active scene, generic room inspection, and witnessed context. Supply expected_head to require the exact revision. In Editor, purpose='native_vocabulary' exposes Z5 dictionary words that may contain spoilers. Withheld object lists mean visibility is unknown.",
+      "Read the bounded active scene, generic room inspection, and witnessed context. Supply expected_head to require the exact revision. " +
+      "In Editor, purpose='native_vocabulary' exposes Z5 dictionary words that may contain spoilers. Withheld object lists mean visibility is unknown. " +
+      playIntent + " " + playPresentation + " " + exactPresentation,
       false, false, (who, args) => {
         const access = scoped(who, args);
         if (!args.source_ref) {
@@ -165,7 +177,8 @@ export function fixtureTools(service: TurnService, origin: string, browserAvaila
     }),
     prepare_turn: route(z.strictObject({ version, target, action: preparedAction }),
       z.discriminatedUnion("status", [prepared, inactive, committed]),
-      scopes.stage, "Stage a typed fixture turn or compile an inactive browser-recorded directive. Preparation never activates a draft.",
+      scopes.stage, "Stage a typed fixture turn or compile an inactive browser-recorded directive. Preparation never activates a draft. " +
+      "For a location addition, omit holder. For a Play action: " + playIntent,
       true, false, (who, args) => {
         const result = service.prepareFixture(scoped(who, args.target), args.target, args.action, browserAvailable);
         if (!result.ok) return result;
@@ -192,11 +205,7 @@ export function fixtureTools(service: TurnService, origin: string, browserAvaila
       }),
     ...(service.privateZ5Beta ? {
       play_adventure_turn: route(z.strictObject({ version, target, action: adventurePlayAction }), committed, [scopes.stage, scopes.commit],
-        "Play one bounded native or overlay action. Before calling, resolve the player's intent and its prerequisites. " +
-          "On a refused, unsupported, or unverified prerequisite, stop. Do not propose dependent movement, an unchanged exit, " +
-          "or a substitute action. Ask before continuing differently. COMMITTED records execution; inspect the actual outcome. " +
-          "In Modified, narrate one grounded scene from native and remix evidence first. Use receipts privately. " +
-          "The original-output preference only adds a separate exact transcript link; it never replaces the scene.", true, false,
+        "Play one bounded native or overlay action. " + playIntent + " " + playPresentation + " " + exactPresentation, true, false,
         async (who, args) => {
           const result = await service.playBeta(scoped(who, args.target), args.target, args.action);
           return result.ok ? ok(committedView(service.viewFixtureReceipt(result.value))) : result;
@@ -204,7 +213,7 @@ export function fixtureTools(service: TurnService, origin: string, browserAvaila
     } : {}),
     inspect_session: route(ref.extend({ ...readOptions, query: inspectionQuery }), inspection, scopes.read,
       "Inspect authorized facts, rules, knowledge, native objects, receipts, or the exact ordered native transcript (kind='transcript'). " +
-        "Show the transcript_url verbatim as a link for exact native text instead of retyping tool output. " +
+        exactPresentation + " " +
         "For one turn use its from_revision, limit 1, and include_opening false. " +
         "Native object inspection requires the current expected_head. Check narration against an exact committed receipt. Reads cost no game time.",
       false, false, (who, args) => {

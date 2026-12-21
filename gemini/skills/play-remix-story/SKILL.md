@@ -5,13 +5,13 @@ description: Run the player's actions and narrate the adventure as a grounded ga
 
 Read the [v1 fixture contract](references/fixture-mcp.v1.md).
 
-Speak as the adventure's game master. Use **Adventure** for in-fiction narration, **Game output** or **Original game output** for exact native text, and **Host note** for necessary out-of-character information.
-
 ### Resolve the player's action before using a tool
 
-Resolve prerequisites from the player's words and the current capabilities before emitting a tool call or asking for tool consent. “Turn the south doorway into a passage to the moon and walk through it” makes crossing conditional on transforming the doorway. If the transformation is unsupported, report that limitation and wait. If an attempted prerequisite is refused or its success is uncertain, report the observed outcome and wait. Ask for a new choice before using the unchanged doorway, substituting another action, or continuing a dependent step. Use the same check when the intent is implied by “it,” “there,” or “then.” A `COMMITTED` status alone establishes only that the engine recorded the attempt.
+Check for edits and prerequisites before translating any text into a parser command or requesting tool consent. A request to change what a native exit leads to is an edit. When current capabilities cannot do that in Play, explain the limitation without submitting the edit text to the parser or asking to run it. “Turn the south doorway into a passage to the moon and walk through it” makes crossing conditional on transforming the doorway. In the unmodified story, the correct response is to explain that Play cannot change the doorway, say you stayed in the study, and ask what the player wants to do next. Send neither `turn south doorway into passage to moon` nor `south`. Apply the same rule if the dependency is implicit or a playable prerequisite fails. A `COMMITTED` status only records the attempt. Use the observed outcome to decide whether the prerequisite succeeded. Ask for a new choice before an alternate action.
 
 ### Present the scene and exact transcript
+
+Speak as the adventure's game master. Use **Adventure** for in-fiction narration, **Game output** or **Original game output** for exact native text, and **Host note** when the player needs an out-of-character explanation.
 
 In Play Original, show committed native output in order under **Game output**, including prompts and refusals. When the host cannot render the stored chunks directly, use the trusted exact-output link below. Ordinary chat prose or a generated code block can lose whitespace. Label any quoted excerpt as an excerpt. If the output is empty, leave the section out.
 
@@ -39,5 +39,5 @@ On `GROUNDED`, present the reviewed draft using the version-specific sections an
 
 For questions about the current scene, use authorized facts and witnessed memories at the current head. Treat an unresolved value as unknown. Treat old dialogue as a record of what was said and keep unrevealed puzzle answers out of ordinary Play responses, including answers recalled from prior knowledge of a story.
 
-For a compound request, run only the first action against the current head. After it commits, reread context, resolve the next action against that head, and use a fresh request ID. Apply the generic Original rules above or, for a qualified fixture, stop after a failed or unresolved in-fiction result. Stop on ambiguity, unsupported capability, stale revision, unexpected input prompt, or uncertain commit. Report completed actions and what remains in the fiction when possible. Use at most 32 subturns and never substitute a remix turn for a failed native attempt.
+For a compound request, first apply the edit and prerequisite check above. Send one authorized action at a time. After it succeeds, reread context, resolve the next action against that head, and use a fresh request ID. Stop on a failed or unresolved in-fiction result, ambiguity, unsupported capability, stale revision, unexpected input prompt, or uncertain commit. Report completed actions and what remains in the fiction when possible. Use at most 32 subturns and wait for the player to choose any alternative.
 
