@@ -110,12 +110,21 @@ export function browserControl(authority: Pick<Authority, "display" | "confirm" 
         if (offsetParam !== null && !/^(0|[1-9][0-9]*)$/u.test(offsetParam)) return reply(400, { error: "INVALID_CONTROL" });
         const outputOffset = offsetParam === null ? 0 : Number(offsetParam);
         if (!Number.isSafeInteger(outputOffset)) return reply(400, { error: "INVALID_CONTROL" });
+        const limitParam = url.searchParams.get("limit");
+        const openingParam = url.searchParams.get("include_opening");
+        const format = url.searchParams.get("format");
+        if (limitParam !== null && !/^(?:[1-9]|[1-5][0-9]|6[0-4])$/u.test(limitParam) ||
+          openingParam !== null && openingParam !== "true" && openingParam !== "false" ||
+          format !== null && format !== "json") return reply(400, { error: "INVALID_CONTROL" });
+        const limit = limitParam === null ? 64 : Number(limitParam);
+        const includeOpening = openingParam !== "false";
         const inspected = fixture.inspectFixture(access, {
-          kind: "transcript", limit: 64, from_revision: fromRevision,
+          kind: "transcript", limit, from_revision: fromRevision, include_opening: includeOpening,
           ...(inputOffset > 0 ? { input_offset: inputOffset } : {}),
           ...(outputOffset > 0 ? { output_offset: outputOffset } : {}),
         });
         if (!inspected.ok || !inspected.value.transcript) return reply(404, { error: "UNAVAILABLE" });
+        if (format === "json") return reply(200, inspected.value.transcript);
         const {
           entries, truncated, total_entries, next_from_revision, next_input_offset, next_output_offset,
           backfill_in_progress, backfill_indexed_entries, backfill_min_revision,
@@ -124,8 +133,10 @@ export function browserControl(authority: Pick<Authority, "display" | "confirm" 
         const items = entries.map((entry) => {
           const label = entry.kind === "opening" ? "Opening" : `Revision ${entry.revision}`;
           const cmd = entry.input !== null ? `<p><strong>Input:</strong> <code>${escaped(entry.input)}</code></p>` : "";
+          // A child element prevents the HTML parser from dropping an initial LF after <pre>.
+          // Character references preserve CR without HTML input-stream line ending normalization.
           const text = entry.native_output.length > 0
-            ? `<pre>${escaped(entry.native_output.join("\n"))}</pre>`
+            ? `<pre><samp>${escaped(entry.native_output.join("\n")).replaceAll("\r", "&#13;")}</samp></pre>`
             : entry.kind === "remix_only"
               ? "<p><em>No native output on this turn (remix-only action).</em></p>"
               : "<p><em>No native output produced on this turn.</em></p>";
@@ -137,6 +148,8 @@ export function browserControl(authority: Pick<Authority, "display" | "confirm" 
         const nextParams = next_from_revision !== null ? new URLSearchParams({
           ...scope.data,
           from_revision: String(next_from_revision),
+          ...(limitParam === null ? {} : { limit: String(limit) }),
+          ...(includeOpening ? {} : { include_opening: "false" }),
           ...(next_input_offset !== null && next_input_offset !== undefined && next_input_offset > 0
             ? { input_offset: String(next_input_offset) } : {}),
           ...(next_output_offset !== null && next_output_offset !== undefined && next_output_offset > 0
@@ -151,7 +164,11 @@ export function browserControl(authority: Pick<Authority, "display" | "confirm" 
             ? "<p>Transcript index backfill is still in progress. Continue to index the next batch.</p>"
             : "<p>No committed native output recorded yet.</p>";
         const nextLabel = backfill_in_progress ? "Continue indexing transcript" : "Next page";
-        page("Exact native transcript", `<p><a href="${escaped(backHref)}">Back to adventure</a></p>` +
+        const jsonParams = new URLSearchParams(url.searchParams);
+        jsonParams.set("format", "json");
+        const jsonHref = "/private-session/transcript?" + jsonParams.toString();
+        page("Exact native transcript", `<p><a href="${escaped(backHref)}">Back to adventure</a> · ` +
+          `<a href="${escaped(jsonHref)}">View exact output chunks as JSON</a></p>` +
           summaryLine + bodyHtml +
           (nextParams ? `<p><a href="${escaped("/private-session/transcript?" + nextParams.toString())}">${nextLabel}</a></p>` : ""));
         return;

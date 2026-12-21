@@ -53,6 +53,7 @@ const inspection = z.strictObject({ status: z.literal("INSPECTION"), context: fi
   receipts: z.array(receiptView).max(contextLimits.recent), receipt_on_active_lineage: z.boolean().optional(),
   fact: FactSelection.optional(), rule: fixtureContext.shape.rules.element.optional(),
   memories: z.array(ContextMemory).max(contextLimits.memories).optional(), narration: NarrationCheck.optional(),
+  transcript_url: z.url().optional().describe("Owner-authenticated, server-rendered exact transcript for the requested slice. Link to this view."),
   native_inspection: NativeInspection.optional(), transcript: NativeTranscript.optional() });
 
 function route<T extends z.ZodObject, V extends z.ZodType>(
@@ -74,6 +75,16 @@ const unavailable = () => failure("NEEDS_APPROVAL", "Authenticated browser contr
 const scoped = (principal: Principal, { session_id, branch_id }: z.infer<typeof sessionRef>) =>
   ({ owner_id: principal.owner, session_id, branch_id });
 const committedView = (receipt: z.infer<typeof receiptView>) => ({ status: "COMMITTED" as const, receipt });
+const playIntent = "Submit only a playable action the player actually authorized. In Play, refuse requests to rewrite native scenery, " +
+  "exits, or rules when the current capabilities cannot perform the requested edit. Do not try an editor request as a parser command. " +
+  "If a required action is unsupported or did not succeed, stop before any follow-up tool call or consent request. " +
+  "Crossing a doorway after changing its destination requires that change to succeed. Ask before using the unchanged exit. " +
+  "COMMITTED records the attempt. Check the observed outcome before continuing.";
+const playPresentation = "In Modified, present one grounded in-fiction scene first, blending visible native and committed remix details. " +
+  "When presentation.show_original_alongside is true, add a separate link for that turn after the scene. " +
+  "Keep tool status and receipt verification out of the player response.";
+const exactPresentation = "For an exact original transcript, call inspect_session with kind='transcript' and link its transcript_url. " +
+  "Do not retype the chunks into a chat code block or label generated text exact.";
 const rawPlan = z.object({
   route: candidatePreview.shape.route, time: candidatePreview.shape.time,
   operations: z.array(z.object({ operation: z.object({ kind: z.string() }).passthrough() })).max(32),
@@ -140,7 +151,9 @@ export function fixtureTools(service: TurnService, origin: string, browserAvaila
         return result.ok ? ok({ status: "CONTEXT" as const, context: result.value }) : result;
       }),
     get_turn_context: route(contextInput, view, scopes.read,
-      "Read the bounded active scene, generic room inspection, and witnessed context. Supply expected_head to require the exact revision. In Editor, purpose='native_vocabulary' exposes Z5 dictionary words that may contain spoilers. Withheld object lists mean visibility is unknown.",
+      "Read the bounded active scene, generic room inspection, and witnessed context. Supply expected_head to require the exact revision. " +
+      "In Editor, purpose='native_vocabulary' exposes Z5 dictionary words that may contain spoilers. Withheld object lists mean visibility is unknown. " +
+      playIntent + " " + playPresentation + " " + exactPresentation,
       false, false, (who, args) => {
         const access = scoped(who, args);
         if (!args.source_ref) {
@@ -164,7 +177,8 @@ export function fixtureTools(service: TurnService, origin: string, browserAvaila
     }),
     prepare_turn: route(z.strictObject({ version, target, action: preparedAction }),
       z.discriminatedUnion("status", [prepared, inactive, committed]),
-      scopes.stage, "Stage a typed fixture turn or compile an inactive browser-recorded directive. Preparation never activates a draft.",
+      scopes.stage, "Stage a typed fixture turn or compile an inactive browser-recorded directive. Preparation never activates a draft. " +
+      "For a location addition, omit holder. For a Play action: " + playIntent,
       true, false, (who, args) => {
         const result = service.prepareFixture(scoped(who, args.target), args.target, args.action, browserAvailable);
         if (!result.ok) return result;
@@ -191,17 +205,30 @@ export function fixtureTools(service: TurnService, origin: string, browserAvaila
       }),
     ...(service.privateZ5Beta ? {
       play_adventure_turn: route(z.strictObject({ version, target, action: adventurePlayAction }), committed, [scopes.stage, scopes.commit],
-        "Play one bounded native or overlay remix action on a private adventure and return its committed receipt.", true, false,
+        "Play one bounded native or overlay action. " + playIntent + " " + playPresentation + " " + exactPresentation, true, false,
         async (who, args) => {
           const result = await service.playBeta(scoped(who, args.target), args.target, args.action);
           return result.ok ? ok(committedView(service.viewFixtureReceipt(result.value))) : result;
         }),
     } : {}),
     inspect_session: route(ref.extend({ ...readOptions, query: inspectionQuery }), inspection, scopes.read,
-      "Inspect authorized facts, rules, knowledge, native objects, receipts, or the exact ordered native transcript (kind='transcript'). Native object inspection requires the current expected_head. Check narration against an exact committed receipt. Reads cost no game time.",
+      "Inspect authorized facts, rules, knowledge, native objects, receipts, or the exact ordered native transcript (kind='transcript'). " +
+        exactPresentation + " " +
+        "For one turn use its from_revision, limit 1, and include_opening false. " +
+        "Native object inspection requires the current expected_head. Check narration against an exact committed receipt. Reads cost no game time.",
       false, false, (who, args) => {
-        const result = service.inspectFixture(scoped(who, args), args.query, args);
-        return result.ok ? ok({ status: "INSPECTION" as const, ...result.value }) : result;
+        const { query, session_id, branch_id } = args;
+        const result = service.inspectFixture(scoped(who, args), query, args);
+        if (!result.ok) return result;
+        const link = browserAvailable && service.privateStories && query.kind === "transcript" && result.value.transcript
+          ? browserUrl("/private-session/transcript", {
+            session_id, branch_id, limit: String(query.limit ?? 32),
+            ...(query.from_revision === undefined ? {} : { from_revision: String(query.from_revision) }),
+            ...(query.input_offset === undefined ? {} : { input_offset: String(query.input_offset) }),
+            ...(query.output_offset === undefined ? {} : { output_offset: String(query.output_offset) }),
+            ...(query.include_opening === undefined ? {} : { include_opening: String(query.include_opening) }),
+          }) : undefined;
+        return ok({ status: "INSPECTION" as const, ...result.value, ...(link ? { transcript_url: link } : {}) });
       }),
     save_session: route(z.strictObject({ version, target }), saveResult, scopes.commit,
       "Save the active combined fixture head privately. Keep the returned save ID.", true, false,
