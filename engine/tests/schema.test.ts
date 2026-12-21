@@ -8,8 +8,10 @@ import {
 } from "../src/contracts.ts";
 import { candidate, checkpoint, envelope, manifest, proposal, receipt } from "./fixture.ts";
 import { OpeningPresentationAction, OpeningPresentationState } from "../src/turn/presentation-contracts.ts";
-import { GenericRemixState, RemixEntityAction, RemixFactAction, RemixNavigateAction,
-  ScenePresentationAction } from "../src/turn/generic-remix-contracts.ts";
+import { GenericBehaviorRule, GenericBelief, GenericOffer, GenericPlayRemixContext, GenericRelationship, GenericRemixContext,
+  GenericRemixState, GenericSpeechRecord, RemixEntityAction, RemixFactAction, RemixInteractAction, RemixNavigateAction,
+  RemixRuleAction, ScenePresentationAction, isGenericRemixAction, isGenericRemixEditorAction } from "../src/turn/generic-remix-contracts.ts";
+import { DurableReceipt } from "../src/turn/contracts.ts";
 import { remixStateRef } from "../src/world/model.ts";
 
 const read = (name: string): unknown => JSON.parse(readFileSync(new URL(name, import.meta.url), "utf8"));
@@ -157,4 +159,125 @@ void test("opening presentation schemas enforce bounds, trimming, and backward-c
   const remixState = GenericRemixState.parse({ version: "1.0.0", rooms: {}, dynamic_rooms: [], entities: [], facts: [] });
   assert.equal(remixStateRef([], undefined, state, undefined), remixStateRef([], undefined, state));
   assert.notEqual(remixStateRef([], undefined, state, remixState), remixStateRef([], undefined, state));
+});
+
+void test("#118 Phase 1 interactive remix schemas enforce bounds, target rules, and v1.0.0 backward compatibility", () => {
+  // 1. Existing v1.0.0 GenericRemixState without interactive collections parses with identical digest.
+  const legacyState = GenericRemixState.parse({ version: "1.0.0", rooms: {}, dynamic_rooms: [], entities: [], facts: [] });
+  const withUndefined = GenericRemixState.parse({
+    version: "1.0.0", rooms: {}, dynamic_rooms: [], entities: [], facts: [],
+    speech_log: undefined, beliefs: undefined, relationships: undefined, offers: undefined, rules: undefined,
+  });
+  assert.equal(canonicalDigest(withUndefined), canonicalDigest(legacyState));
+
+  // 2. New interactive state collections validate invariants (distinct actors, witness bounds, strict fields).
+  const speech = GenericSpeechRecord.parse({
+    id: "speech:1", revision: 3, anchor_id: "remix:shop", speaker_id: "remix:player",
+    addressee_id: "remix:barnaby", text: "The bridge is washed out.", witness_ids: ["remix:player", "remix:barnaby"],
+    topic: "topic:bridge",
+  });
+  const belief = GenericBelief.parse({
+    id: "belief:1", actor_id: "remix:barnaby", topic: "topic:bridge", summary: "The north bridge is out.",
+    source_event_id: "event:speech-1", from_revision: 3, visibility: "owner", confidence: "rumor",
+  });
+  assert.equal(GenericBelief.safeParse({ ...belief, visibility: undefined }).success, false);
+  const rel = GenericRelationship.parse({
+    actor_id: "remix:barnaby", target_id: "remix:player", stance: "friendly", updated_at_revision: 3,
+  });
+  assert.equal(GenericRelationship.safeParse({ ...rel, target_id: "remix:barnaby" }).success, false);
+  const offer = GenericOffer.parse({
+    id: "offer:1", anchor_id: "remix:shop", giver_id: "remix:barnaby", recipient_id: "remix:player",
+    item_id: "remix:lantern", requested_item_id: "remix:coin", description: "Trade lantern for coin",
+    status: "open", created_at_revision: 3,
+  });
+  assert.equal(GenericOffer.safeParse({ ...offer, recipient_id: "remix:barnaby" }).success, false);
+  assert.equal(GenericOffer.safeParse({ ...offer, resolved_at_revision: 4 }).success, false); // open offer cannot have resolved_at_revision
+  assert.equal(GenericOffer.safeParse({ ...offer, status: "accepted" }).success, false); // resolved offer requires resolved_at_revision
+  assert.equal(GenericOffer.safeParse({ ...offer, status: "accepted", resolved_at_revision: 2 }).success, false); // resolved_at_revision < created_at_revision
+  assert.equal(GenericOffer.safeParse({ ...offer, status: "accepted", resolved_at_revision: 4 }).success, true);
+  const rule = GenericBehaviorRule.parse({
+    version: "1.0.0", id: "behavior:shop-rumor", owner_id: "remix:barnaby",
+    when: { kind: "speech", topic: "topic:bridge" },
+    conditions: [{ kind: "belief.unknown", actor_id: "remix:barnaby", topic: "topic:bridge" }],
+    effects: [
+      { kind: "belief.record", actor_id: "remix:barnaby", topic: "topic:bridge", summary: "Heard bridge is out." },
+      { kind: "relationship.set", actor_id: "remix:barnaby", target_id: "remix:player", stance: "friendly" },
+    ],
+  });
+  const fullState = GenericRemixState.parse({
+    ...legacyState, speech_log: [speech], beliefs: [belief], relationships: [rel], offers: [offer], rules: [rule],
+  });
+  assert.equal(fullState.rules?.length, 1);
+  assert.equal(GenericRemixState.safeParse({ ...legacyState, offers: [offer, offer] }).success, false);
+  assert.equal(GenericRemixState.safeParse({ ...legacyState, relationships: [rel, rel] }).success, false);
+  // Duplicate IDs across active and suspended_checkpoints must also be rejected.
+  assert.equal(GenericRemixState.safeParse({
+    ...legacyState, speech_log: [speech], suspended_checkpoints: [{ entities: [], facts: [], speech_log: [speech] }],
+  }).success, false);
+  assert.equal(GenericRemixState.safeParse({
+    ...legacyState, beliefs: [belief], suspended_checkpoints: [{ entities: [], facts: [], beliefs: [belief] }],
+  }).success, false);
+  assert.equal(GenericRemixState.safeParse({
+    ...legacyState, relationships: [rel], suspended_checkpoints: [{ entities: [], facts: [], relationships: [rel] }],
+  }).success, false);
+  assert.equal(GenericRemixState.safeParse({
+    ...legacyState, offers: [offer], suspended_checkpoints: [{ entities: [], facts: [], offers: [offer] }],
+  }).success, false);
+  assert.equal(GenericRemixState.safeParse({
+    ...legacyState, rules: [rule], suspended_checkpoints: [{ entities: [], facts: [], rules: [rule] }],
+  }).success, false);
+
+  // 3. Dedicated remix.interact & remix.rule action schemas + target_id/target_query exclusivity & native ID handling.
+  const examineByQuery = RemixInteractAction.parse({ kind: "remix.interact", verb: "examine", target_query: "brass lantern" });
+  assert.equal(isGenericRemixAction(examineByQuery), true);
+  assert.equal(isGenericRemixEditorAction(examineByQuery), false);
+  assert.equal(RemixInteractAction.safeParse({ kind: "remix.interact", verb: "examine" }).success, false);
+  assert.equal(RemixInteractAction.safeParse({
+    kind: "remix.interact", verb: "examine", target_id: "remix:lantern", target_query: "lantern",
+  }).success, false); // target_id and target_query are mutually exclusive
+  assert.equal(RemixInteractAction.safeParse({
+    kind: "remix.interact", verb: "use", target_id: "native:object:42",
+  }).success, true); // Accepted by schema so engine fails closed with CAPABILITY_MISSING.
+  assert.equal(RemixInteractAction.safeParse({
+    kind: "remix.interact", verb: "give", item_query: "coin", recipient_query: "Barnaby",
+  }).success, true);
+  assert.equal(RemixInteractAction.safeParse({
+    kind: "remix.interact", verb: "give", item_query: "coin",
+  }).success, false);
+  assert.equal(RemixInteractAction.safeParse({
+    kind: "remix.interact", verb: "talk", target_id: "remix:barnaby", text: "Hello!",
+    proposed_effects: [{ kind: "fact.set", subject_id: "remix:barnaby", field: "mood:greeting", value: "welcoming" }],
+  }).success, true);
+  assert.equal(RemixInteractAction.safeParse({
+    kind: "remix.interact", verb: "talk", target_id: "remix:barnaby", text: "Hello!",
+    proposed_effects: [{ kind: "fact.set", subject_id: "native:room:1", field: "mood:greeting", value: "bad" }],
+  }).success, false); // proposed_effects strictly forbid native:* subject_id.
+  assert.equal(RemixInteractAction.safeParse({ kind: "remix.interact", verb: "offer.accept", offer_id: "offer:1" }).success, true);
+  assert.equal(RemixInteractAction.safeParse({ kind: "remix.interact", verb: "feature", feature: "pull lever" }).success, true);
+  assert.equal(RemixInteractAction.safeParse({
+    kind: "remix.interact", verb: "feature", feature: "pull lever", target_id: "remix:shop", target_query: "shop",
+  }).success, false);
+
+  const installRule = RemixRuleAction.parse({ kind: "remix.rule", op: "install", rule });
+  assert.equal(isGenericRemixEditorAction(installRule), true);
+  assert.equal(RemixRuleAction.safeParse({ kind: "remix.rule", op: "remove", rule_id: "behavior:shop-rumor" }).success, true);
+  assert.equal(RemixRuleAction.safeParse({ kind: "remix.rule", op: "install", rule_id: "behavior:shop-rumor" }).success, false);
+
+  // 4. GenericRemixContext separates player-visible beliefs from owner-only beliefs; GenericPlayRemixContext excludes owner secrets.
+  const playerBelief = GenericBelief.parse({ ...belief, id: "belief:player-1", visibility: "player" });
+  const baseCtx = {
+    location_scope: "overlay_room" as const, anchor_id: "remix:shop", persists_on_revisit: true,
+    room_entities: [{ id: "remix:barnaby", kind: "character" as const, label: "Barnaby" }],
+    remix_inventory: [], room_facts: [],
+    pending_offers: [offer], recent_speech: [speech], visible_beliefs: [playerBelief], relationships: [rel],
+    available_interactions: [{ entity_id: "remix:barnaby", label: "Barnaby", kind: "character" as const, verbs: ["examine" as const, "talk" as const, "give" as const] }],
+  };
+  const playCtx = GenericPlayRemixContext.parse(baseCtx);
+  assert.equal(playCtx.available_interactions?.[0]?.verbs.includes("talk"), true);
+  assert.equal(GenericRemixContext.safeParse({ ...baseCtx, visible_beliefs: [belief] }).success, false);
+  assert.equal(GenericPlayRemixContext.safeParse({ ...baseCtx, owner_beliefs: [belief] }).success, false);
+  const editorCtx = GenericRemixContext.parse({ ...baseCtx, owner_beliefs: [belief] });
+  assert.equal(editorCtx.owner_beliefs?.length, 1);
+  assert.equal(GenericRemixContext.safeParse({ ...baseCtx, owner_beliefs: [playerBelief] }).success, false);
+  assert.equal(DurableReceipt.shape.generic_remix.unwrap().shape.semantics.safeParse("interactive-v1").success, true);
 });

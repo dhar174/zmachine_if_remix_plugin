@@ -222,7 +222,9 @@ export function deriveFootprint(snapshot: ResolverSnapshot, entities: Map<string
     case "presentation.scene":
     case "remix.entity":
     case "remix.fact":
-    case "remix.navigate": throw missing("generic_remix", "Generic remix actions have their own standalone planning route.");
+    case "remix.rule":
+    case "remix.navigate":
+    case "remix.interact": throw missing("generic_remix", "Generic remix actions have their own standalone planning route.");
     case "dialogue.change": {
       const character = present(operation.character);
       action = "dialogue.adapt";

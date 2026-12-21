@@ -6,6 +6,8 @@ import { isGenericNative } from "../native/generic.ts";
 import { GenericNativeInspection, detectDynamicRoomReuse } from "./z5-inspector.ts";
 import {
   GenericAnchorId,
+  GenericBehaviorRule,
+  GenericPlayRemixContext,
   GenericRemixAction,
   GenericRemixContext,
   GenericRemixDiffPreview,
@@ -14,13 +16,74 @@ import {
   GenericRemixFact,
   GenericRemixPlanningSnapshot,
   GenericRemixState,
+  GenericSpeechRecord,
   NativeRoomId,
+  OwnerOnlyBelief,
+  PlayerVisibleBelief,
   ScenePresentationAction,
   ScenePresentationEntry,
   genericRemixPlayer,
   genericRemixWorldCapability,
   genericSceneCapability,
 } from "./generic-remix-contracts.ts";
+
+export type GenericRemixReplaySemantics = "archive-v1" | "archive-v2" | "interactive-v1";
+
+export function resolveGenericRemixReplayMode(semantics: GenericRemixReplaySemantics | undefined): {
+  transitionSemantics: "archive-v1" | "legacy";
+  preservesOpeningOnOverlay: boolean;
+} {
+  switch (semantics) {
+    case undefined:
+      return { transitionSemantics: "legacy", preservesOpeningOnOverlay: false };
+    case "archive-v1":
+      return { transitionSemantics: "archive-v1", preservesOpeningOnOverlay: false };
+    case "archive-v2":
+    case "interactive-v1":
+      return { transitionSemantics: "archive-v1", preservesOpeningOnOverlay: true };
+  }
+}
+
+type RuleReference = { id: string; kind: "entity" | "actor" | "item" };
+
+function ruleReferences(rule: GenericBehaviorRule): RuleReference[] {
+  const refs: RuleReference[] = [{ id: rule.owner_id, kind: "entity" }];
+  if (rule.when.kind === "interact" && rule.when.target_id) refs.push({ id: rule.when.target_id, kind: "entity" });
+  if (rule.when.kind === "offer.accepted" && rule.when.item_id) refs.push({ id: rule.when.item_id, kind: "item" });
+  for (const condition of rule.conditions) {
+    if (condition.kind === "belief.known" || condition.kind === "belief.unknown") {
+      refs.push({ id: condition.actor_id, kind: "actor" });
+    } else if (condition.kind === "item.held") {
+      refs.push({ id: condition.holder_id, kind: "actor" }, { id: condition.item_id, kind: "item" });
+    } else if (condition.kind === "fact.equals" && condition.subject_id !== "current_anchor") {
+      refs.push({ id: condition.subject_id, kind: "entity" });
+    } else if (condition.kind === "relationship.is") {
+      refs.push({ id: condition.actor_id, kind: "actor" }, { id: condition.target_id, kind: "actor" });
+    }
+  }
+  for (const effect of rule.effects) {
+    if (effect.kind === "fact.set" || effect.kind === "fact.remove") {
+      refs.push({ id: effect.subject_id, kind: "entity" });
+    } else if (effect.kind === "belief.record") {
+      refs.push({ id: effect.actor_id, kind: "actor" });
+    } else if (effect.kind === "relationship.set") {
+      refs.push({ id: effect.actor_id, kind: "actor" }, { id: effect.target_id, kind: "actor" });
+    } else if (effect.kind === "offer.create") {
+      refs.push({ id: effect.giver_id, kind: "actor" }, { id: effect.recipient_id, kind: "actor" });
+      if (effect.item_id) refs.push({ id: effect.item_id, kind: "item" });
+      if (effect.requested_item_id) refs.push({ id: effect.requested_item_id, kind: "item" });
+    } else if (effect.kind === "item.reveal") {
+      refs.push({ id: effect.item_id, kind: "item" });
+    }
+  }
+  return refs;
+}
+
+function speechReferencesAny(entry: GenericSpeechRecord, ids: ReadonlySet<string>): boolean {
+  return ids.has(entry.anchor_id) || ids.has(entry.speaker_id) ||
+    (entry.addressee_id !== undefined && ids.has(entry.addressee_id)) ||
+    entry.witness_ids.some((id) => ids.has(id));
+}
 
 export function emptyGenericRemixState(dynamicRooms: readonly number[] = []): GenericRemixState {
   return { version: "1.0.0", rooms: {}, dynamic_rooms: [...dynamicRooms], entities: [], facts: [] };
@@ -85,13 +148,20 @@ function nativeAnchors(state: GenericRemixState): Set<string> {
 function hasCheckpointArtifacts(state: GenericRemixState): boolean {
   return Boolean(state.checkpoint_presentation) ||
     state.entities.some((entity) => entity.kind === "location" ? entity.anchor_id === "checkpoint" : entity.location_id === "checkpoint") ||
-    state.facts.some((fact) => fact.subject_id === "checkpoint");
+    state.facts.some((fact) => fact.subject_id === "checkpoint") ||
+    (state.speech_log?.some((entry) => entry.anchor_id === "checkpoint") ?? false) ||
+    (state.offers?.some((offer) => offer.anchor_id === "checkpoint") ?? false);
 }
 
 function compactGenericRemixState(state: GenericRemixState): GenericRemixState | undefined {
-  const { version, checkpoint_presentation, checkpoint_suspended, suspended_checkpoints, last_verified_room, provisional_room, rooms, dynamic_rooms, entities, facts, active_overlay_room } = state;
+  const {
+    version, checkpoint_presentation, checkpoint_suspended, suspended_checkpoints, last_verified_room,
+    provisional_room, rooms, dynamic_rooms, entities, facts, active_overlay_room,
+    speech_log, beliefs, relationships, offers, rules,
+  } = state;
   if (!checkpoint_presentation && Object.keys(rooms).length === 0 && dynamic_rooms.length === 0 &&
-      entities.length === 0 && facts.length === 0 && !active_overlay_room && !suspended_checkpoints?.length) {
+      entities.length === 0 && facts.length === 0 && !active_overlay_room && !suspended_checkpoints?.length &&
+      !speech_log?.length && !beliefs?.length && !relationships?.length && !offers?.length && !rules?.length) {
     return undefined;
   }
   const keepSuspended = checkpoint_suspended === true && hasCheckpointArtifacts(state);
@@ -107,6 +177,11 @@ function compactGenericRemixState(state: GenericRemixState): GenericRemixState |
     ...(last_verified_room ? { last_verified_room } : {}),
     ...(provisional_room ? { provisional_room } : {}),
     ...(active_overlay_room ? { active_overlay_room } : {}),
+    ...(speech_log?.length ? { speech_log } : {}),
+    ...(beliefs?.length ? { beliefs } : {}),
+    ...(relationships?.length ? { relationships } : {}),
+    ...(offers?.length ? { offers } : {}),
+    ...(rules?.length ? { rules } : {}),
   });
 }
 
@@ -118,6 +193,7 @@ function archiveSuspendedCheckpoint(state: GenericRemixState): GenericRemixState
   while (changed) {
     changed = false;
     for (const entity of state.entities) {
+      // Carried items (location_id === "remix:player") stay active across checkpoint suspension.
       const parent = entity.kind === "location" ? entity.anchor_id : entity.location_id;
       if (!archivedIds.has(entity.id) && archivedIds.has(parent)) {
         archivedIds.add(entity.id);
@@ -127,11 +203,57 @@ function archiveSuspendedCheckpoint(state: GenericRemixState): GenericRemixState
   }
   const entities = state.entities.filter((entity) => archivedIds.has(entity.id));
   const facts = state.facts.filter((fact) => archivedIds.has(fact.subject_id));
-  const group = { ...(state.checkpoint_presentation ? { presentation: state.checkpoint_presentation } : {}), entities, facts };
-  const candidate = GenericRemixState.safeParse({ ...state, checkpoint_presentation: undefined, checkpoint_suspended: undefined,
+  const speechMatches = (entry: GenericSpeechRecord) => speechReferencesAny(entry, archivedIds);
+  const archivedSpeech = (state.speech_log ?? []).filter(speechMatches);
+  const activeSpeech = (state.speech_log ?? []).filter((entry) => !speechMatches(entry));
+  // Player beliefs (actor_id === "remix:player") remain active as historical provenance.
+  const archivedBeliefs = (state.beliefs ?? []).filter((belief) => archivedIds.has(belief.actor_id));
+  const activeBeliefs = (state.beliefs ?? []).filter((belief) => !archivedIds.has(belief.actor_id));
+  const relMatches = (rel: NonNullable<GenericRemixState["relationships"]>[number]) =>
+    archivedIds.has(rel.actor_id) || archivedIds.has(rel.target_id);
+  const archivedRelationships = (state.relationships ?? []).filter(relMatches);
+  const activeRelationships = (state.relationships ?? []).filter((rel) => !relMatches(rel));
+  const offerMatches = (offer: NonNullable<GenericRemixState["offers"]>[number]) =>
+    archivedIds.has(offer.anchor_id) || archivedIds.has(offer.giver_id) || archivedIds.has(offer.recipient_id) ||
+    (offer.item_id !== undefined && archivedIds.has(offer.item_id)) ||
+    (offer.requested_item_id !== undefined && archivedIds.has(offer.requested_item_id));
+  const archivedOffers = (state.offers ?? []).filter(offerMatches);
+  const activeOffers = (state.offers ?? []).filter((offer) => !offerMatches(offer));
+  const ruleMatches = (rule: GenericBehaviorRule) => ruleReferences(rule).some(({ id }) => archivedIds.has(id));
+  const archivedRules = (state.rules ?? []).filter(ruleMatches);
+  const activeRules = (state.rules ?? []).filter((rule) => !ruleMatches(rule));
+
+  const hasArchived = Boolean(state.checkpoint_presentation) || entities.length > 0 || facts.length > 0 ||
+    archivedSpeech.length > 0 || archivedBeliefs.length > 0 || archivedRelationships.length > 0 ||
+    archivedOffers.length > 0 || archivedRules.length > 0;
+  if (!hasArchived) {
+    const cleared = GenericRemixState.safeParse({ ...state, checkpoint_suspended: undefined });
+    return cleared.success ? cleared.data : undefined;
+  }
+
+  const group = {
+    ...(state.checkpoint_presentation ? { presentation: state.checkpoint_presentation } : {}),
+    entities,
+    facts,
+    ...(archivedSpeech.length ? { speech_log: archivedSpeech } : {}),
+    ...(archivedBeliefs.length ? { beliefs: archivedBeliefs } : {}),
+    ...(archivedRelationships.length ? { relationships: archivedRelationships } : {}),
+    ...(archivedOffers.length ? { offers: archivedOffers } : {}),
+    ...(archivedRules.length ? { rules: archivedRules } : {}),
+  };
+  const candidate = GenericRemixState.safeParse({
+    ...state,
+    checkpoint_presentation: undefined,
+    checkpoint_suspended: undefined,
     entities: state.entities.filter((entity) => !archivedIds.has(entity.id)),
     facts: state.facts.filter((fact) => !archivedIds.has(fact.subject_id)),
-    suspended_checkpoints: [...(state.suspended_checkpoints ?? []), group] });
+    speech_log: activeSpeech.length ? activeSpeech : undefined,
+    beliefs: activeBeliefs.length ? activeBeliefs : undefined,
+    relationships: activeRelationships.length ? activeRelationships : undefined,
+    offers: activeOffers.length ? activeOffers : undefined,
+    rules: activeRules.length ? activeRules : undefined,
+    suspended_checkpoints: [...(state.suspended_checkpoints ?? []), group],
+  });
   return candidate.success ? candidate.data : undefined;
 }
 
@@ -145,6 +267,17 @@ export function genericRemixEffects(action: GenericRemixAction, anchor_id: Gener
   }
   if (action.kind === "remix.fact") {
     return [{ entity_id: action.subject === "room" ? anchorEntity : action.subject, field: action.field, change: "write" as const }];
+  }
+  if (action.kind === "remix.rule") {
+    return [{ entity_id: action.rule?.owner_id ?? anchorEntity, field: `remix:rule:${action.op}`, change: "write" as const }];
+  }
+  if (action.kind === "remix.interact") {
+    const target = ("target_id" in action && action.target_id)
+      ? action.target_id
+      : ("item_id" in action && action.item_id)
+        ? action.item_id
+        : anchorEntity;
+    return [{ entity_id: target, field: `remix:interact:${action.verb}`, change: "write" as const }];
   }
   return [{ entity_id: action.target_id ?? anchorEntity, field: `remix:${action.transition}`, change: "write" as const }];
 }
@@ -244,6 +377,10 @@ export type GenericTransitionSource = {
 export function applyGenericRemixTransition(before: GenericTransitionSource, action: GenericRemixAction,
   planning: Pick<GenericRemixPlanningSnapshot, "location_scope" | "anchor_id" | "persists_on_revisit" | "native_room_name">,
   proposalDigest: string, semantics: "archive-v1" | "legacy" = "archive-v1") {
+  if (action.kind === "remix.rule" || action.kind === "remix.interact") {
+    return failure("CAPABILITY_MISSING", `Generic remix ${action.kind} execution is not enabled yet.`);
+  }
+
   const { location_scope: scope, anchor_id } = planning;
   const original = before.generic_remix ?? emptyGenericRemixState();
   const base = semantics === "archive-v1" && action.kind !== "remix.navigate" && anchor_id === "checkpoint"
@@ -319,9 +456,29 @@ export function applyGenericRemixTransition(before: GenericTransitionSource, act
           return failure("VALIDATION_FAILED", "Remove nested remix items, characters, and connected exits before removing this room.");
         }
       }
+      const hasRuleDependents = (base.rules ?? []).some((rule) => ruleReferences(rule).some(({ id }) => id === existing.id));
+      if (hasRuleDependents) {
+        return failure("VALIDATION_FAILED", "Remove remix behavior rules referencing this entity before removing it.");
+      }
+      const hasOpenOfferDependents = (base.offers ?? []).some((offer) => offer.status === "open" && (
+        offer.anchor_id === existing.id || offer.giver_id === existing.id || offer.recipient_id === existing.id ||
+        offer.item_id === existing.id || offer.requested_item_id === existing.id));
+      if (hasOpenOfferDependents) {
+        return failure("VALIDATION_FAILED", "Resolve or withdraw open offers referencing this entity before removing it.");
+      }
       const nextEntities = base.entities.filter((entity) => entity.id !== existing.id);
       const nextFacts = base.facts.filter((fact) => fact.subject_id !== existing.id);
-      const nextState = compactGenericRemixState({ ...base, entities: nextEntities, facts: nextFacts });
+      // Clean up the removed character's own live beliefs and active relationship edges,
+      // while preserving historical provenance (speech_log, resolved offers, and other actors' beliefs).
+      const nextBeliefs = base.beliefs?.filter((belief) => belief.actor_id !== existing.id);
+      const nextRelationships = base.relationships?.filter((rel) => rel.actor_id !== existing.id && rel.target_id !== existing.id);
+      const nextState = compactGenericRemixState({
+        ...base,
+        entities: nextEntities,
+        facts: nextFacts,
+        beliefs: nextBeliefs?.length ? nextBeliefs : undefined,
+        relationships: nextRelationships?.length ? nextRelationships : undefined,
+      });
       const preview: GenericRemixDiffPreview = {
         action_kind: "remix.entity", location_scope: scope, anchor_id, persists_on_revisit: planning.persists_on_revisit,
         ...(planning.native_room_name ? { native_room_name: planning.native_room_name } : {}),
@@ -550,13 +707,18 @@ export function advanceGenericRemixOnNativePlay(before: GenericRemixState | unde
   });
 }
 
+function hasInteractiveCollections(state: GenericRemixState | undefined): boolean {
+  return Boolean(state?.speech_log?.length || state?.beliefs?.length || state?.relationships?.length ||
+    state?.offers?.length || state?.rules?.length);
+}
+
 /** Structural check between two states on a native Play turn (story-independent for `history.ts`). */
 export function genericRemixNativeAdvanceConsistent(before: GenericRemixState | undefined, after: GenericRemixState | undefined): boolean {
   if (before?.active_overlay_room || after?.active_overlay_room) return false;
   if (!before) {
     return !after || (Object.keys(after.rooms).length === 0 && after.entities.length === 0 &&
       after.facts.length === 0 && !after.checkpoint_presentation && !after.checkpoint_suspended && !after.last_verified_room && !after.provisional_room &&
-      !after.suspended_checkpoints?.length && after.dynamic_rooms.length <= 1);
+      !after.suspended_checkpoints?.length && !hasInteractiveCollections(after) && after.dynamic_rooms.length <= 1);
   }
   if (!after) return false;
   if (before.last_verified_room && !after.last_verified_room) return false;
@@ -577,7 +739,12 @@ export function genericRemixNativeAdvanceConsistent(before: GenericRemixState | 
     canonicalJson(after.suspended_checkpoints ?? []) === canonicalJson(before.suspended_checkpoints ?? []) &&
     canonicalJson(after.rooms) === canonicalJson(before.rooms) &&
     canonicalJson(after.entities) === canonicalJson(before.entities) &&
-    canonicalJson(after.facts) === canonicalJson(before.facts);
+    canonicalJson(after.facts) === canonicalJson(before.facts) &&
+    canonicalJson(after.speech_log ?? []) === canonicalJson(before.speech_log ?? []) &&
+    canonicalJson(after.beliefs ?? []) === canonicalJson(before.beliefs ?? []) &&
+    canonicalJson(after.relationships ?? []) === canonicalJson(before.relationships ?? []) &&
+    canonicalJson(after.offers ?? []) === canonicalJson(before.offers ?? []) &&
+    canonicalJson(after.rules ?? []) === canonicalJson(before.rules ?? []);
 }
 
 /** Validate only the exact native-turn cleanup produced by the earlier generic-edit candidate. */
@@ -586,7 +753,8 @@ export function legacyGenericRemixNativeAdvanceConsistent(before: GenericRemixSt
   if (before?.active_overlay_room || before?.checkpoint_suspended || before?.suspended_checkpoints?.length ||
       before?.last_verified_room || after?.last_verified_room || before?.provisional_room || after?.provisional_room ||
       after?.suspended_checkpoints?.length || after?.active_overlay_room ||
-      after?.checkpoint_presentation || after?.checkpoint_suspended) return false;
+      after?.checkpoint_presentation || after?.checkpoint_suspended ||
+      hasInteractiveCollections(before) || hasInteractiveCollections(after)) return false;
   if (!before) return !after || (Object.keys(after.rooms).length === 0 && after.entities.length === 0 &&
     after.facts.length === 0 && after.dynamic_rooms.length <= 1);
   const removed = new Set<string>(["checkpoint"]);
@@ -643,7 +811,8 @@ export function genericRemixImageValid(image: TurnImage): boolean {
   } else if (image.checkpoint.clocks.policy !== "native_running") {
     return false;
   }
-  const ids = new Set(remix.entities.map((entity) => entity.id));
+  const activeEntities = new Map(remix.entities.map((entity) => [entity.id, entity]));
+  const ids = new Set(activeEntities.keys());
   if (ids.size !== remix.entities.length) return false;
   for (const entity of remix.entities) {
     const parent = entity.kind === "location" ? entity.anchor_id : entity.location_id;
@@ -652,6 +821,47 @@ export function genericRemixImageValid(image: TurnImage): boolean {
   if (!remix.facts.every((fact) => !fact.subject_id.startsWith("remix:") || ids.has(fact.subject_id))) return false;
   const factIds = new Set(remix.facts.map((fact) => fact.id));
   if (factIds.size !== remix.facts.length) return false;
+
+  const isActiveActor = (id: string) => id === genericRemixPlayer || activeEntities.get(id)?.kind === "character";
+  const speechIds = new Set<string>();
+  for (const entry of remix.speech_log ?? []) {
+    if (speechIds.has(entry.id)) return false;
+    speechIds.add(entry.id);
+  }
+  const beliefIds = new Set<string>();
+  for (const belief of remix.beliefs ?? []) {
+    if (beliefIds.has(belief.id) || !isActiveActor(belief.actor_id)) return false;
+    beliefIds.add(belief.id);
+  }
+  const relKeys = new Set<string>();
+  for (const rel of remix.relationships ?? []) {
+    const key = `${rel.actor_id}\0${rel.target_id}`;
+    if (relKeys.has(key) || !isActiveActor(rel.actor_id) || !isActiveActor(rel.target_id)) return false;
+    relKeys.add(key);
+  }
+  const offerIds = new Set<string>();
+  for (const offer of remix.offers ?? []) {
+    if (offerIds.has(offer.id)) return false;
+    offerIds.add(offer.id);
+    if (offer.status === "open") {
+      if (offer.anchor_id.startsWith("remix:") && activeEntities.get(offer.anchor_id)?.kind !== "location") return false;
+      if (!isActiveActor(offer.giver_id) || !isActiveActor(offer.recipient_id)) return false;
+      if (offer.item_id !== undefined && activeEntities.get(offer.item_id)?.kind !== "item") return false;
+      if (offer.requested_item_id !== undefined && activeEntities.get(offer.requested_item_id)?.kind !== "item") return false;
+    }
+  }
+  const ruleIds = new Set<string>();
+  for (const rule of remix.rules ?? []) {
+    if (ruleIds.has(rule.id)) return false;
+    ruleIds.add(rule.id);
+    if (!ruleReferences(rule).every(({ id, kind }) => {
+      if (kind === "actor") return isActiveActor(id);
+      if (kind === "item") return activeEntities.get(id)?.kind === "item";
+      return activeEntities.has(id);
+    })) return false;
+  }
+
+  const archivedEntityIds = new Set<string>();
   for (const archived of remix.suspended_checkpoints ?? []) {
     const reachable = new Set<string>(["checkpoint"]);
     let changed = true;
@@ -665,11 +875,47 @@ export function genericRemixImageValid(image: TurnImage): boolean {
     for (const entity of archived.entities) {
       if (ids.has(entity.id) || !reachable.has(entity.id)) return false;
       ids.add(entity.id);
+      archivedEntityIds.add(entity.id);
     }
     for (const fact of archived.facts) {
       if (!reachable.has(fact.subject_id) || factIds.has(fact.id)) return false;
       factIds.add(fact.id);
     }
+    for (const entry of archived.speech_log ?? []) {
+      if (!speechReferencesAny(entry, reachable) || speechIds.has(entry.id)) return false;
+      speechIds.add(entry.id);
+    }
+    for (const belief of archived.beliefs ?? []) {
+      if (!reachable.has(belief.actor_id) || beliefIds.has(belief.id)) return false;
+      beliefIds.add(belief.id);
+    }
+    for (const rel of archived.relationships ?? []) {
+      const key = `${rel.actor_id}\0${rel.target_id}`;
+      if ((!reachable.has(rel.actor_id) && !reachable.has(rel.target_id)) || relKeys.has(key)) return false;
+      relKeys.add(key);
+    }
+    for (const offer of archived.offers ?? []) {
+      const linked = reachable.has(offer.anchor_id) || reachable.has(offer.giver_id) || reachable.has(offer.recipient_id) ||
+        (offer.item_id !== undefined && reachable.has(offer.item_id)) ||
+        (offer.requested_item_id !== undefined && reachable.has(offer.requested_item_id));
+      if (!linked || offerIds.has(offer.id)) return false;
+      offerIds.add(offer.id);
+    }
+    for (const rule of archived.rules ?? []) {
+      if (!ruleReferences(rule).some(({ id }) => reachable.has(id)) || ruleIds.has(rule.id)) return false;
+      ruleIds.add(rule.id);
+    }
+  }
+  // Active historical provenance (speech_log, resolved offers) may reference retired/removed entities,
+  // but must not remain attached to entities that were archived into suspended_checkpoints.
+  for (const entry of remix.speech_log ?? []) {
+    if (speechReferencesAny(entry, archivedEntityIds)) return false;
+  }
+  for (const offer of remix.offers ?? []) {
+    if (archivedEntityIds.has(offer.anchor_id) || archivedEntityIds.has(offer.giver_id) ||
+        archivedEntityIds.has(offer.recipient_id) ||
+        (offer.item_id !== undefined && archivedEntityIds.has(offer.item_id)) ||
+        (offer.requested_item_id !== undefined && archivedEntityIds.has(offer.requested_item_id))) return false;
   }
   return true;
 }
@@ -720,6 +966,12 @@ export function projectGenericRemixContext(image: TurnImage, inspection: Generic
 
   const roomFacts = (state?.facts ?? []).filter((fact) =>
     visibleIds.has(fact.subject_id) && (editor || fact.visibility === "player"));
+  const beliefActors = new Set<string>([genericRemixPlayer, ...visibleIds]);
+  const scopedBeliefs = (state?.beliefs ?? []).filter((belief) => beliefActors.has(belief.actor_id));
+  const visibleBeliefs = scopedBeliefs.filter((belief): belief is PlayerVisibleBelief => belief.visibility === "player").slice(-64);
+  const ownerBeliefs = editor
+    ? scopedBeliefs.filter((belief): belief is OwnerOnlyBelief => belief.visibility === "owner").slice(-64)
+    : [];
 
   const hasDynamicSuspended = scope === "checkpoint" && Boolean(state?.dynamic_rooms.some((n) =>
     Object.keys(state.rooms).some((id) => id.endsWith(`:room:${n}`)) ||
@@ -740,10 +992,10 @@ export function projectGenericRemixContext(image: TurnImage, inspection: Generic
   const limitation = limitationParts.length ? limitationParts.join(" ") : undefined;
 
   const hasContent = Boolean(scene_presentation || activeOverlayEntity || roomEntities.length > 0 ||
-    remixInventory.length > 0 || roomFacts.length > 0 || limitation);
+    remixInventory.length > 0 || roomFacts.length > 0 || visibleBeliefs.length > 0 || ownerBeliefs.length > 0 || limitation);
   if (!hasContent && scope === "checkpoint") return undefined;
 
-  return GenericRemixContext.parse({
+  const payload = {
     location_scope: scope,
     anchor_id,
     persists_on_revisit,
@@ -764,5 +1016,8 @@ export function projectGenericRemixContext(image: TurnImage, inspection: Generic
       id: item.id, label: item.label, ...(item.description !== undefined ? { description: item.description } : {}),
     })),
     room_facts: roomFacts,
-  });
+    ...(visibleBeliefs.length ? { visible_beliefs: visibleBeliefs } : {}),
+    ...(ownerBeliefs.length ? { owner_beliefs: ownerBeliefs } : {}),
+  };
+  return editor ? GenericRemixContext.parse(payload) : GenericPlayRemixContext.parse(payload);
 }

@@ -34,8 +34,8 @@ import { turnBudget } from "./limits.ts";
 import type { TurnBudget } from "./limits.ts";
 import { buildImage, executeBridge, executeGenericRemix, executeOpeningPresentation, executeWorld, genericOpeningView, isGenericOpeningActive, jsonEvent, supported, validateImage } from "./execution.ts";
 import { OpeningPresentationAction, mergeOpeningPresentation, openingPresentationCapability, openingPresentationContext, openingPresentationEffects } from "./presentation-contracts.ts";
-import { GenericRemixPlanningSnapshot, RemixEntityAction, RemixFactAction, RemixNavigateAction, ScenePresentationAction,
-  isGenericRemixAction, isGenericRemixEditorAction } from "./generic-remix-contracts.ts";
+import { GenericRemixPlanningSnapshot, RemixEntityAction, RemixFactAction, RemixInteractAction, RemixNavigateAction,
+  RemixRuleAction, ScenePresentationAction, isGenericRemixAction, isGenericRemixEditorAction } from "./generic-remix-contracts.ts";
 import { advanceGenericRemixOnNativePlay, applyGenericRemixTransition, genericRemixEffects,
   projectGenericRemixContext, resolveCurrentAnchor } from "./generic-remix.ts";
 import { defaultNativeInspectionProvider, qualifyGenericRoomInspection } from "./z5-inspector.ts";
@@ -54,7 +54,7 @@ import type { UploadPurpose } from "../fixture/portable-session.ts";
 
 const TurnEnvelope = CoreTurnEnvelope.extend({
   input: z.union([CoreTurnEnvelope.shape.input, OfferAccept, BridgeAction, NativeRelocation, OpeningPresentationAction,
-    ScenePresentationAction, RemixEntityAction, RemixFactAction, RemixNavigateAction]),
+    ScenePresentationAction, RemixEntityAction, RemixFactAction, RemixRuleAction, RemixNavigateAction, RemixInteractAction]),
   fixture_action_digest: z.string().regex(/^[0-9a-f]{64}$/u).optional(),
 });
 type TurnEnvelope = z.infer<typeof TurnEnvelope>;
