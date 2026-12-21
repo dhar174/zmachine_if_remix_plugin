@@ -53,6 +53,7 @@ const inspection = z.strictObject({ status: z.literal("INSPECTION"), context: fi
   receipts: z.array(receiptView).max(contextLimits.recent), receipt_on_active_lineage: z.boolean().optional(),
   fact: FactSelection.optional(), rule: fixtureContext.shape.rules.element.optional(),
   memories: z.array(ContextMemory).max(contextLimits.memories).optional(), narration: NarrationCheck.optional(),
+  transcript_url: z.url().optional().describe("Owner-authenticated, server-rendered exact transcript for the requested slice. Link to this view."),
   native_inspection: NativeInspection.optional(), transcript: NativeTranscript.optional() });
 
 function route<T extends z.ZodObject, V extends z.ZodType>(
@@ -191,17 +192,34 @@ export function fixtureTools(service: TurnService, origin: string, browserAvaila
       }),
     ...(service.privateZ5Beta ? {
       play_adventure_turn: route(z.strictObject({ version, target, action: adventurePlayAction }), committed, [scopes.stage, scopes.commit],
-        "Play one bounded native or overlay remix action on a private adventure and return its committed receipt.", true, false,
+        "Play one bounded native or overlay action. Before calling, resolve the player's intent and its prerequisites. " +
+          "On a refused, unsupported, or unverified prerequisite, stop. Do not propose dependent movement, an unchanged exit, " +
+          "or a substitute action. Ask before continuing differently. COMMITTED records execution; inspect the actual outcome. " +
+          "In Modified, narrate one grounded scene from native and remix evidence first. Use receipts privately. " +
+          "The original-output preference only adds a separate exact transcript link; it never replaces the scene.", true, false,
         async (who, args) => {
           const result = await service.playBeta(scoped(who, args.target), args.target, args.action);
           return result.ok ? ok(committedView(service.viewFixtureReceipt(result.value))) : result;
         }),
     } : {}),
     inspect_session: route(ref.extend({ ...readOptions, query: inspectionQuery }), inspection, scopes.read,
-      "Inspect authorized facts, rules, knowledge, native objects, receipts, or the exact ordered native transcript (kind='transcript'). Native object inspection requires the current expected_head. Check narration against an exact committed receipt. Reads cost no game time.",
+      "Inspect authorized facts, rules, knowledge, native objects, receipts, or the exact ordered native transcript (kind='transcript'). " +
+        "Show the transcript_url verbatim as a link for exact native text instead of retyping tool output. " +
+        "For one turn use its from_revision, limit 1, and include_opening false. " +
+        "Native object inspection requires the current expected_head. Check narration against an exact committed receipt. Reads cost no game time.",
       false, false, (who, args) => {
-        const result = service.inspectFixture(scoped(who, args), args.query, args);
-        return result.ok ? ok({ status: "INSPECTION" as const, ...result.value }) : result;
+        const { query, session_id, branch_id } = args;
+        const result = service.inspectFixture(scoped(who, args), query, args);
+        if (!result.ok) return result;
+        const link = browserAvailable && service.privateStories && query.kind === "transcript" && result.value.transcript
+          ? browserUrl("/private-session/transcript", {
+            session_id, branch_id, limit: String(query.limit ?? 32),
+            ...(query.from_revision === undefined ? {} : { from_revision: String(query.from_revision) }),
+            ...(query.input_offset === undefined ? {} : { input_offset: String(query.input_offset) }),
+            ...(query.output_offset === undefined ? {} : { output_offset: String(query.output_offset) }),
+            ...(query.include_opening === undefined ? {} : { include_opening: String(query.include_opening) }),
+          }) : undefined;
+        return ok({ status: "INSPECTION" as const, ...result.value, ...(link ? { transcript_url: link } : {}) });
       }),
     save_session: route(z.strictObject({ version, target }), saveResult, scopes.commit,
       "Save the active combined fixture head privately. Keep the returned save ID.", true, false,

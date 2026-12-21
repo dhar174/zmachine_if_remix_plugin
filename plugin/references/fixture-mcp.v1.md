@@ -63,6 +63,8 @@ The derived retrieval has a 16 KiB UTF-8 budget, with up to 32 facts, 16 memorie
 | `offers` | Read currently eligible offers. |
 | `history` | Read receipts in the active ancestry. The optional `limit` ranges from 1 to 10. |
 | `transcript` | Read committed active-lineage player-visible transcript entries in chronological order (including the opening pseudo-entry at revision 0 by default). Optional `from_revision` (default `0`), `input_offset` (default `0`), `output_offset` (default `0`), `limit` (1 to 64, default `32`), and `include_opening` (default `true`). Responses are bounded to 64 entries and 32 KiB UTF-8; follow `next_from_revision`, `next_input_offset`, and `next_output_offset` when `truncated` is true. Draft sessions return only the opening entry when `include_opening` is true and `from_revision` is 0. |
+
+When browser control is available for private stories, a transcript result includes an owner-authenticated `transcript_url` for that query. Link to this view for character-exact output. Its JSON link preserves each stored chunk independently. Use the live receipt and player-visible context for narration.
 | `receipt` or `narration` | Supply the original `generation_id` and `request_id`. `receipt_on_active_lineage: false` identifies historical evidence displaced by a restore. For `narration`, also supply the typed claims described below. |
 
 ## Synthetic rule fixture

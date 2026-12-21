@@ -4856,7 +4856,7 @@ void test("#120 preserves lineage-aware exact native transcript, authenticated b
   const fixture = await harness(directory, true, undefined, "native-z5", Date.now, true, false, undefined, true);
   const read = async (ref: { session_id: string; branch_id: string }) =>
     context.parse(await fixture.call("get_turn_context", { version, ...ref })).context;
-  const transcriptResult = z.object({ transcript: NativeTranscript });
+  const transcriptResult = z.object({ transcript: NativeTranscript, transcript_url: z.url() });
   const narrationResult = z.object({ narration: NarrationCheck });
   try {
     const uploaded = take(await fixture.service.uploadBeta(owner, randomUUID(), "original", story));
@@ -4950,6 +4950,31 @@ void test("#120 preserves lineage-aware exact native transcript, authenticated b
     assert.ok(transcriptHtml.includes("<code>north</code>"));
     assert.ok(!transcriptHtml.includes("<code>south</code>"));
     assert.equal((await fixture.get("/private-session/transcript?" + queryStr, "other")).status, 404);
+    const formatted = northTurn.native_output.join("\n");
+    assert.match(formatted, /^\nTimber Study\n/u);
+    assert.match(formatted, /\n {80}\n/u);
+    assert.ok(transcriptHtml.includes(`<pre><samp>${formatted.replaceAll(">", "&gt;")}</samp></pre>`));
+
+    const oneTurn = transcriptResult.parse(await fixture.call("inspect_session", {
+      version, ...modified, query: { kind: "transcript", from_revision: northTurn.revision, limit: 1, include_opening: false },
+    }));
+    const transcriptLink = new URL(oneTurn.transcript_url);
+    assert.equal(transcriptLink.pathname, "/private-session/transcript");
+    assert.equal(transcriptLink.searchParams.get("limit"), "1");
+    assert.equal(transcriptLink.searchParams.get("include_opening"), "false");
+    const singleTurn = await fixture.get(transcriptLink.pathname + transcriptLink.search);
+    assert.equal(singleTurn.status, 200);
+    const singleHtml = await singleTurn.text();
+    assert.ok(singleHtml.includes("<code>north</code>"));
+    assert.ok(!singleHtml.includes("<h3>Opening</h3>"));
+    assert.ok(!singleHtml.includes("<code>look</code>"));
+    assert.ok(singleHtml.includes("View exact output chunks as JSON"));
+    transcriptLink.searchParams.set("format", "json");
+    const exactJson = await fixture.get(transcriptLink.pathname + transcriptLink.search);
+    assert.equal(exactJson.status, 200);
+    assert.deepEqual(NativeTranscript.parse(await exactJson.json()), oneTurn.transcript);
+    assert.deepEqual(oneTurn.transcript.entries[0]?.native_output, northTurn.native_output);
+    assert.equal((await fixture.get(transcriptLink.pathname + transcriptLink.search, "other")).status, 404);
 
     // 5. Generic narration grounding verifies native.output & remix.navigate claims, flags inventions, and resolves missing receipts.
     const nativeClaim = look1.grounded_claims?.find((item) => item.claim.kind === "native.output");
