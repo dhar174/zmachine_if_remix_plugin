@@ -835,9 +835,17 @@ void test("a contradictory fact slot cannot satisfy an authored equality conditi
 
   state.facts.push({ id: "fact:shape-other", subject_id: "remix:lantern", field: "clue:shape", value: "Oval", visibility: "player" });
   const ambiguous = planGenericRemixInteraction(makeTurnImage(state), use, phase2Play);
-  assert.ok(ambiguous.ok);
-  assert.equal(ambiguous.value.outcome, "unresolved");
-  assert.deepEqual(ambiguous.value.effects, []);
+  assert.ok(!ambiguous.ok);
+  assert.equal(ambiguous.error.status, "VALIDATION_FAILED");
+
+  state.rules = state.rules?.map(rule => ({ ...rule, when: { kind: "interact", verb: "talk" } }));
+  const beforeTalk = makeTurnImage(state);
+  const original = structuredClone(beforeTalk);
+  const talk = planGenericRemixInteraction(beforeTalk,
+    { kind: "remix.interact", verb: "talk", target_id: "remix:barnaby", text: "Is that lantern round?" }, phase2Play);
+  assert.ok(!talk.ok);
+  assert.equal(talk.error.status, "VALIDATION_FAILED");
+  assert.deepEqual(beforeTalk, original);
 });
 
 void test("authored speech can establish an omitted topic and revise the current belief", () => {

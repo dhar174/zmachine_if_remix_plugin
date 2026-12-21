@@ -249,28 +249,30 @@ function applyEffect(draft: Draft, trigger: Trigger, effect: GenericRuleEffect, 
   }
 }
 
-function conditionMatches(draft: Draft, trigger: Trigger, condition: GenericRuleCondition): boolean {
+function conditionMatches(draft: Draft, trigger: Trigger, condition: GenericRuleCondition): Result<boolean> {
   switch (condition.kind) {
-    case "speech.contains": return trigger.speech !== undefined && labelKey(trigger.speech.text).includes(labelKey(condition.text));
-    case "speech.topic": return trigger.speech?.topic === condition.topic;
+    case "speech.contains":
+      return ok(trigger.speech !== undefined && labelKey(trigger.speech.text).includes(labelKey(condition.text)));
+    case "speech.topic": return ok(trigger.speech?.topic === condition.topic);
     case "belief.known":
     case "belief.unknown": {
-      if (!actorPresent(draft, condition.actor_id)) return false;
+      if (!actorPresent(draft, condition.actor_id)) return ok(false);
       const known = draft.state.beliefs?.some(belief => belief.actor_id === condition.actor_id && belief.topic === condition.topic) ?? false;
-      return condition.kind === "belief.known" ? known : !known;
+      return ok(condition.kind === "belief.known" ? known : !known);
     }
-    case "item.held": return actorPresent(draft, condition.holder_id) && !!itemHeldBy(draft, condition.item_id, condition.holder_id);
+    case "item.held": return ok(actorPresent(draft, condition.holder_id) && !!itemHeldBy(draft, condition.item_id, condition.holder_id));
     case "fact.equals": {
       const subjectId = condition.subject_id === "current_anchor" ? draft.anchor : condition.subject_id;
       if (condition.subject_id !== "current_anchor" &&
-          !draft.state.entities.some(entity => entity.id === subjectId && isEligible(entity, draft))) return false;
+          !draft.state.entities.some(entity => entity.id === subjectId && isEligible(entity, draft))) return ok(false);
       const facts = draft.state.facts.filter(fact => fact.subject_id === subjectId && fact.field === condition.field);
-      return facts.length === 1 && facts[0]?.value === condition.value;
+      if (facts.length > 1) return invalid("An authored rule requires an unambiguous remix fact.");
+      return ok(facts[0]?.value === condition.value);
     }
     case "relationship.is":
-      return actorPresent(draft, condition.actor_id) && actorPresent(draft, condition.target_id) &&
+      return ok(actorPresent(draft, condition.actor_id) && actorPresent(draft, condition.target_id) &&
         (draft.state.relationships?.some(rel => rel.actor_id === condition.actor_id &&
-          rel.target_id === condition.target_id && rel.stance === condition.stance) ?? false);
+          rel.target_id === condition.target_id && rel.stance === condition.stance) ?? false));
   }
 }
 
@@ -294,7 +296,16 @@ function matchingRules(draft: Draft, trigger: Trigger): Result<GenericBehaviorRu
     if (!applies) continue;
     evaluations += 1 + rule.conditions.length;
     if (evaluations > genericRemixLimits.ruleEvaluations) return exceeded();
-    if (!rule.conditions.every(condition => conditionMatches(draft, trigger, condition))) continue;
+    let appliesToDraft = true;
+    for (const condition of rule.conditions) {
+      const result = conditionMatches(draft, trigger, condition);
+      if (!result.ok) return result;
+      if (!result.value) {
+        appliesToDraft = false;
+        break;
+      }
+    }
+    if (!appliesToDraft) continue;
     effects += rule.effects.length;
     if (effects > genericRemixLimits.maxDerivedEffects) return exceeded();
     matching.push(rule);
