@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { HeadExpectation, canonicalDigest } from "../src/contracts.ts";
+import { HeadExpectation, RequestIdentity, canonicalDigest } from "../src/contracts.ts";
 import { fixtureImage } from "../src/fixture/synthetic-world.ts";
 import { genericFormat } from "../src/native/generic.ts";
 import { DurableReceipt, TurnImage } from "../src/turn/contracts.ts";
@@ -12,6 +12,8 @@ import {
   GenericRelationship,
   GenericRemixState,
   GenericSpeechRecord,
+  RemixInteractAction,
+  RemixRuleAction,
   genericRemixWorldCapability,
   genericSceneCapability,
 } from "../src/turn/generic-remix-contracts.ts";
@@ -25,6 +27,7 @@ import {
   projectGenericRemixContext,
   resolveGenericRemixReplayMode,
 } from "../src/turn/generic-remix.ts";
+import { planGenericRemixInteraction } from "../src/turn/generic-remix-interactions.ts";
 import { persistedTransitionValid } from "../src/world/history.ts";
 import { remixStateRef } from "../src/world/model.ts";
 
@@ -530,4 +533,373 @@ void test("Finding 5: projectGenericRemixContext excludes owner-only beliefs in 
   assert.ok(editorCtx);
   assert.deepEqual(editorCtx.visible_beliefs?.map((b) => b.id), ["belief:pub"]);
   assert.deepEqual(editorCtx.owner_beliefs?.map((b) => b.id), ["belief:sec"]);
+});
+
+const phase2Play = {
+  requestId: RequestIdentity.shape.request_id.parse("request:phase2"),
+  mode: "PLAY",
+  anchor: { location_scope: "native_room", anchor_id: room1 },
+} as const;
+const phase2Editor = { ...phase2Play, mode: "EDITOR" } as const;
+
+function interactiveScene(): GenericRemixState {
+  return GenericRemixState.parse({
+    version: "1.0.0", rooms: {}, dynamic_rooms: [],
+    entities: [
+      { kind: "item", id: "remix:lantern", label: "Lantern", location_id: "remix:player" },
+      { kind: "item", id: "remix:coin", label: "Coin", location_id: "remix:player" },
+      { kind: "item", id: "remix:badge", label: "Badge", location_id: "remix:barnaby" },
+      { kind: "character", id: "remix:barnaby", label: "Barnaby", location_id: room1 },
+      { kind: "character", id: "remix:guide", label: "Guide", location_id: room1 },
+      { kind: "character", id: "remix:absent", label: "Absent Keeper", location_id: room2 },
+    ],
+    facts: [
+      { id: "fact:lantern-shape", subject_id: "remix:lantern", field: "clue:shape", value: "Round", visibility: "player" },
+      { id: "fact:lantern-secret", subject_id: "remix:lantern", field: "clue:secret", value: "Owner only", visibility: "owner" },
+    ],
+  });
+}
+
+void test("Phase 2 examine, use and give produce isolated, deterministic remix candidates", () => {
+  const before = makeTurnImage(interactiveScene());
+  const original = structuredClone(before);
+  const examine = planGenericRemixInteraction(before,
+    { kind: "remix.interact", verb: "examine", target_query: "lantern" }, phase2Play);
+  assert.ok(examine.ok);
+  assert.deepEqual(examine.value.examination?.facts.map(fact => fact.field), ["clue:shape"]);
+  assert.deepEqual(examine.value.changes, []);
+  assert.deepEqual(examine.value.nextState, before.generic_remix);
+  assert.notEqual(examine.value.nextState, before.generic_remix);
+  assert.notEqual(examine.value.examination?.facts[0], before.generic_remix?.facts[0]);
+
+  const use = { kind: "remix.interact", verb: "use", target_id: "remix:lantern", proposed_effects: [
+    { kind: "fact.set", subject_id: "remix:lantern", field: "state:flame", value: "lit" },
+  ] } satisfies RemixInteractAction;
+  const lit = planGenericRemixInteraction(before, use, phase2Play);
+  assert.ok(lit.ok);
+  assert.deepEqual(lit, planGenericRemixInteraction(before, use, phase2Play));
+  const planningAnchor = { ...phase2Play.anchor, persists_on_revisit: true, native_room_name: "Hall" };
+  assert.deepEqual(lit, planGenericRemixInteraction(before, use, { ...phase2Play, anchor: planningAnchor }));
+  assert.deepEqual(lit.value.effects, [{ entity_id: "remix:lantern", field: "state:flame", change: "write" }]);
+  assert.equal(lit.value.nextState?.facts.find(fact => fact.field === "state:flame")?.value, "lit");
+
+  const litImage = makeTurnImage(lit.value.nextState, { revision: 3 });
+  const alreadyLit = planGenericRemixInteraction(litImage, use, phase2Play);
+  assert.ok(alreadyLit.ok);
+  assert.equal(alreadyLit.value.outcome, "unresolved");
+  assert.deepEqual(alreadyLit.value.changes, []);
+  const given = planGenericRemixInteraction(litImage,
+    { kind: "remix.interact", verb: "give", item_query: "Lantern", recipient_id: "remix:barnaby" }, phase2Play);
+  assert.ok(given.ok);
+  const handedOver = given.value.nextState?.entities.find(entity => entity.id === "remix:lantern");
+  assert.ok(handedOver?.kind === "item");
+  assert.equal(handedOver.location_id, "remix:barnaby");
+  assert.deepEqual(given.value.effects, [{ entity_id: "remix:lantern", field: "inventory:holder", change: "write" }]);
+  assert.deepEqual(before, original);
+});
+
+void test("Phase 2 target resolution uses a single scene fence for IDs, queries and secondary targets", () => {
+  const state = interactiveScene();
+  state.entities.push({ id: "remix:spare", kind: "item", label: "Lantern", location_id: room1 });
+  const before = makeTurnImage(state);
+  const cases: [RemixInteractAction, string][] = [
+    [{ kind: "remix.interact", verb: "examine", target_query: "Lantern" }, "NEEDS_CLARIFICATION"],
+    [{ kind: "remix.interact", verb: "talk", target_id: "remix:absent", text: "Hello" }, "NEEDS_CLARIFICATION"],
+    [{ kind: "remix.interact", verb: "use", target_id: "remix:lantern", with_target_id: "native:object:2" }, "CAPABILITY_MISSING"],
+    [{ kind: "remix.interact", verb: "use", target_id: "remix:lantern", with_target_query: "Absent Keeper" }, "NEEDS_CLARIFICATION"],
+    [{ kind: "remix.interact", verb: "give", item_id: "remix:spare", recipient_id: "remix:barnaby" }, "NEEDS_CLARIFICATION"],
+  ];
+  const original = structuredClone(before);
+  for (const [action, status] of cases) {
+    const failure = planGenericRemixInteraction(before, action, phase2Play);
+    assert.ok(!failure.ok);
+    assert.equal(failure.error.status, status);
+    assert.doesNotMatch(failure.error.message, /Absent Keeper|remix:absent/u);
+  }
+  const ambiguous = planGenericRemixInteraction(before, cases[0]![0], phase2Play);
+  assert.ok(!ambiguous.ok);
+  assert.match(ambiguous.error.message, /Lantern \(remix:lantern\).*Lantern \(remix:spare\)/u);
+  const given = planGenericRemixInteraction(before,
+    { kind: "remix.interact", verb: "give", item_query: "Lantern", recipient_id: "remix:barnaby" }, phase2Play);
+  assert.ok(given.ok);
+  assert.equal(given.value.effects[0]?.entity_id, "remix:lantern");
+  const missing = planGenericRemixInteraction(before,
+    { kind: "remix.interact", verb: "give", item_query: "unknown", recipient_id: "remix:barnaby" }, phase2Play);
+  assert.ok(!missing.ok);
+  assert.match(missing.error.message, /remix:lantern/u);
+  assert.doesNotMatch(missing.error.message, /remix:spare/u);
+  assert.deepEqual(before, original);
+
+  const fenced = makeTurnImage({ ...state, checkpoint_suspended: true, checkpoint_presentation: { name: "Earlier", updated_at_revision: 1 } });
+  const atCheckpoint = { ...phase2Play, anchor: { location_scope: "checkpoint", anchor_id: "checkpoint" } } as const;
+  assert.equal(planGenericRemixInteraction(fenced,
+    { kind: "remix.interact", verb: "examine", target_id: "remix:lantern" }, atCheckpoint).ok, true);
+  const disallowed = planGenericRemixInteraction(fenced, {
+    kind: "remix.interact", verb: "use", target_id: "remix:lantern",
+    proposed_effects: [{ kind: "fact.set", subject_id: "remix:coin", field: "state:mark", value: "done" }],
+  }, atCheckpoint);
+  assert.ok(!disallowed.ok);
+  assert.equal(disallowed.error.status, "CAPABILITY_MISSING");
+});
+
+void test("Phase 2 records scoped speech, evaluates an authored rule and resolves a barter offer", () => {
+  const before = makeTurnImage(interactiveScene());
+  const install = { kind: "remix.rule", op: "install", rule: makeRule({
+    effects: [
+      { kind: "belief.record", actor_id: "remix:barnaby", topic: "topic:key", summary: "Heard the rumor.", confidence: "rumor" },
+      { kind: "relationship.set", actor_id: "remix:barnaby", target_id: "remix:player", stance: "friendly" },
+      { kind: "offer.create", giver_id: "remix:barnaby", recipient_id: "remix:player", item_id: "remix:badge",
+        requested_item_id: "remix:coin", description: "Badge for coin." },
+    ],
+  }) } as const;
+  const rule = RemixRuleAction.parse(install);
+  const wrongMode = planGenericRemixInteraction(before, rule, phase2Play);
+  assert.ok(!wrongMode.ok);
+  assert.equal(wrongMode.error.status, "NEEDS_APPROVAL");
+  const installed = planGenericRemixInteraction(before, rule, phase2Editor);
+  assert.ok(installed.ok);
+  assert.equal(installed.value.nextState?.rules?.length, 1);
+  const afterInstall = makeTurnImage(installed.value.nextState, { revision: 3 });
+  const talk = planGenericRemixInteraction(afterInstall,
+    { kind: "remix.interact", verb: "talk", target_id: "remix:barnaby", topic: "topic:key", text: "The key is silver." }, phase2Play);
+  assert.ok(talk.ok);
+  const state = talk.value.nextState;
+  assert.ok(state);
+  assert.equal(state.speech_log?.[0]?.text, "The key is silver.");
+  assert.deepEqual(state.speech_log?.[0]?.witness_ids, ["remix:player", "remix:barnaby", "remix:guide"]);
+  assert.deepEqual(state.beliefs?.map(belief => [belief.actor_id, belief.visibility, belief.source_event_id]),
+    [["remix:barnaby", "owner", talk.value.eventId]]);
+  assert.equal(state.relationships?.[0]?.stance, "friendly");
+  const offer = state.offers?.[0];
+  assert.ok(offer);
+  assert.deepEqual(talk.value.changes.map(change => change.origin.kind), ["action", "rule", "rule", "rule"]);
+
+  const offerImage = makeTurnImage(state, { revision: 4 });
+  const accepted = planGenericRemixInteraction(offerImage, { kind: "remix.interact", verb: "offer.accept", offer_id: offer.id }, phase2Play);
+  assert.ok(accepted.ok);
+  assert.deepEqual(accepted.value.nextState?.entities.filter(entity => entity.kind === "item")
+    .map(entity => [entity.id, entity.location_id]), [
+    ["remix:lantern", "remix:player"], ["remix:coin", "remix:barnaby"], ["remix:badge", "remix:player"],
+  ]);
+  assert.equal(accepted.value.nextState?.offers?.[0]?.status, "accepted");
+  assert.equal(accepted.value.nextState?.offers?.[0]?.resolved_at_revision, 5);
+  assert.deepEqual(accepted.value.event, {
+    kind: "remix.interact", verb: "offer.accept", anchor_id: room1, target_id: "remix:barnaby",
+    offer_id: offer.id, applied_effects: 3,
+  });
+  assert.equal(accepted.value.effects.length, 3);
+  assert.equal(planGenericRemixInteraction(makeTurnImage(accepted.value.nextState, { revision: 5 }),
+    { kind: "remix.interact", verb: "offer.accept", offer_id: offer.id }, phase2Play).ok, false);
+  const declined = planGenericRemixInteraction(offerImage, { kind: "remix.interact", verb: "offer.decline", offer_id: offer.id }, phase2Play);
+  assert.ok(declined.ok);
+  assert.deepEqual(declined.value.nextState?.entities, state.entities);
+  assert.equal(declined.value.nextState?.offers?.[0]?.status, "declined");
+
+  const staleState = { ...state, entities: state.entities.map(entity =>
+    entity.id === "remix:coin" && entity.kind === "item" ? { ...entity, location_id: room1 } : entity) };
+  const staleOffer = planGenericRemixInteraction(makeTurnImage(staleState, { revision: 4 }),
+    { kind: "remix.interact", verb: "offer.accept", offer_id: offer.id }, phase2Play);
+  assert.ok(!staleOffer.ok);
+  assert.equal(staleOffer.error.status, "VALIDATION_FAILED");
+  const removed = planGenericRemixInteraction(offerImage,
+    { kind: "remix.rule", op: "remove", rule_id: "behavior:barnaby-key" }, phase2Editor);
+  assert.ok(removed.ok);
+  assert.equal(removed.value.nextState?.rules, undefined);
+});
+
+void test("Phase 2 location actions require a declared player-visible feature in the active overlay", () => {
+  const state = interactiveScene();
+  const room = "remix:workshop";
+  state.entities.push({ kind: "location", id: room, anchor_id: room1, label: "Workshop", description: "A workshop.", exit_label: "Enter" });
+  state.active_overlay_room = { room_id: room, native_anchor_id: room1, capsule_id: `capsule:${"d".repeat(64)}`,
+    native_payload_sha256: payloadSha, pending: "line" };
+  state.facts.push(
+    { id: "fact:switch", subject_id: room, field: "feature:switch", value: "off", visibility: "player" },
+    { id: "fact:secret", subject_id: room, field: "feature:secret", value: "hidden", visibility: "owner" },
+  );
+  const before = makeTurnImage(state, { policyClock: "native_paused" });
+  const context = { ...phase2Play, anchor: { location_scope: "overlay_room", anchor_id: room } } as const;
+  const toggled = planGenericRemixInteraction(before, {
+    kind: "remix.interact", verb: "feature", feature: "switch", target_query: "workshop",
+    proposed_effects: [{ kind: "fact.set", subject_id: room, field: "feature:switch", value: "on" }],
+  }, context);
+  assert.ok(toggled.ok);
+  assert.equal(toggled.value.nextState?.facts.find(fact => fact.id === "fact:switch")?.value, "on");
+  assert.deepEqual(toggled.value.nextState?.active_overlay_room, state.active_overlay_room);
+  for (const feature of ["missing", "secret"]) {
+    const denied = planGenericRemixInteraction(before, { kind: "remix.interact", verb: "feature", feature }, context);
+    assert.ok(!denied.ok);
+    assert.equal(denied.error.status, "CAPABILITY_MISSING");
+  }
+});
+
+void test("Phase 2 discards a speech or transfer draft when any effect fails or conflicts", () => {
+  const before = makeTurnImage(interactiveScene());
+  const original = structuredClone(before);
+  const unseen = planGenericRemixInteraction(before, {
+    kind: "remix.interact", verb: "talk", target_id: "remix:barnaby", topic: "topic:key", text: "Hello",
+    proposed_effects: [{ kind: "belief.record", actor_id: "remix:absent", topic: "topic:key", summary: "Heard it." }],
+  }, phase2Play);
+  assert.ok(!unseen.ok);
+  assert.equal(unseen.error.status, "CAPABILITY_MISSING");
+  const reveal = planGenericRemixInteraction(before, {
+    kind: "remix.interact", verb: "give", item_id: "remix:lantern", recipient_id: "remix:barnaby",
+    proposed_effects: [{ kind: "item.reveal", item_id: "remix:badge" }],
+  }, phase2Play);
+  assert.ok(!reveal.ok);
+  assert.equal(reveal.error.status, "CAPABILITY_MISSING");
+  const conflict = planGenericRemixInteraction(before, {
+    kind: "remix.interact", verb: "use", target_id: "remix:lantern",
+    proposed_effects: [
+      { kind: "fact.set", subject_id: "remix:lantern", field: "state:flame", value: "lit" },
+      { kind: "fact.set", subject_id: "remix:lantern", field: "state:flame", value: "out" },
+    ],
+  }, phase2Play);
+  assert.ok(!conflict.ok);
+  assert.equal(conflict.error.status, "POLICY_CONFLICT");
+  assert.deepEqual(before, original);
+});
+
+void test("Phase 2 orders authored rule writes and does not let derived offers trigger acceptance", () => {
+  const state = interactiveScene();
+  state.rules = [
+    makeRule({ id: "behavior:z", conditions: [], effects: [{ kind: "fact.set", subject_id: "remix:lantern", field: "state:z", value: "set" }] }),
+    makeRule({ id: "behavior:a", conditions: [], effects: [{ kind: "offer.create", giver_id: "remix:barnaby",
+      recipient_id: "remix:player", item_id: "remix:badge", description: "A gift." }] }),
+    makeRule({ id: "behavior:accepted", when: { kind: "offer.accepted" }, conditions: [],
+      effects: [{ kind: "fact.set", subject_id: "remix:lantern", field: "state:accepted", value: "yes" }] }),
+  ];
+  const candidate = planGenericRemixInteraction(makeTurnImage(state),
+    { kind: "remix.interact", verb: "talk", target_id: "remix:barnaby", topic: "topic:key", text: "Hello" }, phase2Play);
+  assert.ok(candidate.ok);
+  assert.deepEqual(candidate.value.changes.flatMap(change => change.origin.kind === "rule" ? [change.origin.ruleId] : []),
+    ["behavior:a", "behavior:z"]);
+  assert.equal(candidate.value.nextState?.offers?.[0]?.status, "open");
+  assert.ok(!candidate.value.nextState?.facts.some(fact => fact.field === "state:accepted"));
+});
+
+void test("Phase 2 bounds matched rules and rejects a role-invalid rule install", () => {
+  const state = interactiveScene();
+  const wrong = planGenericRemixInteraction(makeTurnImage(state), {
+    kind: "remix.rule", op: "install",
+    rule: makeRule({ effects: [{ kind: "belief.record", actor_id: "remix:lantern", topic: "topic:key", summary: "Invalid actor." }] }),
+  }, phase2Editor);
+  assert.ok(!wrong.ok);
+  assert.equal(wrong.error.status, "VALIDATION_FAILED");
+  for (const mode of ["effects", "evaluations"] as const) {
+    state.rules = Array.from({ length: mode === "effects" ? 5 : 15 }, (_, index) => makeRule({
+      id: `behavior:limit-${index}`,
+      conditions: mode === "effects" ? [] : Array.from({ length: 8 }, () => ({
+        kind: "belief.known", actor_id: "remix:barnaby", topic: "topic:other",
+      })),
+      effects: Array.from({ length: 8 }, (_, effect) => ({
+        kind: "fact.set", subject_id: "remix:lantern", field: `state:limit-${index}-${effect}`, value: "applied",
+      })),
+    }));
+    const before = makeTurnImage(state);
+    const original = structuredClone(before);
+    const result = planGenericRemixInteraction(before,
+      { kind: "remix.interact", verb: "talk", target_id: "remix:barnaby", topic: "topic:key", text: "Hello" }, phase2Play);
+    assert.ok(!result.ok);
+    assert.equal(result.error.status, "ABORTED", mode);
+    assert.deepEqual(before, original);
+  }
+});
+
+void test("an examination records the producing fact before an authored rule changes it", () => {
+  const state = interactiveScene();
+  state.rules = [makeRule({
+    owner_id: "remix:lantern", when: { kind: "interact", verb: "examine", target_id: "remix:lantern" }, conditions: [],
+    effects: [{ kind: "fact.set", subject_id: "remix:lantern", field: "clue:shape", value: "Oval" }],
+  })];
+  const result = planGenericRemixInteraction(makeTurnImage(state),
+    { kind: "remix.interact", verb: "examine", target_id: "remix:lantern" }, phase2Play);
+  assert.ok(result.ok);
+  assert.equal(result.value.examination?.timing, "before_effects");
+  assert.deepEqual(result.value.examination.facts.map(fact => fact.value), ["Round"]);
+  assert.equal(result.value.nextState?.facts.find(fact => fact.field === "clue:shape")?.value, "Oval");
+  assert.equal(result.value.changes[0]?.origin.kind, "rule");
+});
+
+void test("a contradictory fact slot cannot satisfy an authored equality condition", () => {
+  const state = interactiveScene();
+  state.rules = [makeRule({
+    owner_id: "remix:lantern", when: { kind: "interact", verb: "use" },
+    conditions: [{ kind: "fact.equals", subject_id: "remix:lantern", field: "clue:shape", value: "Round" }],
+    effects: [{ kind: "fact.set", subject_id: "remix:lantern", field: "state:checked", value: "yes" }],
+  })];
+  const use = { kind: "remix.interact", verb: "use", target_id: "remix:lantern" } as const;
+  const unique = planGenericRemixInteraction(makeTurnImage(state), use, phase2Play);
+  assert.ok(unique.ok);
+  assert.equal(unique.value.effects[0]?.field, "state:checked");
+
+  state.facts.push({ id: "fact:shape-other", subject_id: "remix:lantern", field: "clue:shape", value: "Oval", visibility: "player" });
+  const ambiguous = planGenericRemixInteraction(makeTurnImage(state), use, phase2Play);
+  assert.ok(!ambiguous.ok);
+  assert.equal(ambiguous.error.status, "VALIDATION_FAILED");
+
+  state.rules = state.rules?.map(rule => ({ ...rule, when: { kind: "interact", verb: "talk" } }));
+  const beforeTalk = makeTurnImage(state);
+  const original = structuredClone(beforeTalk);
+  const talk = planGenericRemixInteraction(beforeTalk,
+    { kind: "remix.interact", verb: "talk", target_id: "remix:barnaby", text: "Is that lantern round?" }, phase2Play);
+  assert.ok(!talk.ok);
+  assert.equal(talk.error.status, "VALIDATION_FAILED");
+  assert.deepEqual(beforeTalk, original);
+});
+
+void test("authored speech can establish an omitted topic and revise the current belief", () => {
+  const state = interactiveScene();
+  state.last_verified_room = room1;
+  const topic = "topic:door";
+  state.rules = [
+    makeRule({ id: "behavior:opened", when: { kind: "speech" },
+      conditions: [{ kind: "speech.contains", text: "open" }],
+      effects: [{ kind: "belief.record", actor_id: "remix:player", topic, summary: "The door is open." }] }),
+    makeRule({ id: "behavior:closed", when: { kind: "speech" },
+      conditions: [{ kind: "speech.contains", text: "closed" }, { kind: "belief.known", actor_id: "remix:player", topic }],
+      effects: [{ kind: "belief.record", actor_id: "remix:player", topic, summary: "The door is closed." }] }),
+  ];
+  const talk = { kind: "remix.interact", verb: "talk", target_id: "remix:barnaby" } as const;
+  const opened = planGenericRemixInteraction(makeTurnImage(state), { ...talk, text: "The door is open." }, phase2Play);
+  assert.ok(opened.ok);
+  const previous = opened.value.nextState?.beliefs?.[0];
+  assert.ok(previous);
+  assert.equal(opened.value.nextState?.speech_log?.[0]?.topic, undefined);
+  const openedImage = makeTurnImage(opened.value.nextState, { revision: 3 });
+  const closed = planGenericRemixInteraction(openedImage, { ...talk, text: "The door is closed." }, phase2Play);
+  assert.ok(closed.ok);
+  assert.deepEqual(closed.value.changes.find(change => change.field.field === "belief:topic:door")?.before, previous);
+  const projected = projectGenericRemixContext(makeTurnImage(closed.value.nextState, { revision: 4 }), undefined, false);
+  assert.deepEqual(projected?.visible_beliefs?.map(belief => [belief.summary, belief.source_event_id]),
+    [["The door is closed.", closed.value.eventId]]);
+
+  const mismatched = planGenericRemixInteraction(openedImage, { ...talk, text: "Closed.", topic: "topic:key" }, phase2Play);
+  assert.ok(!mismatched.ok);
+  assert.equal(mismatched.error.status, "CAPABILITY_MISSING");
+  const ungrounded = planGenericRemixInteraction(openedImage, {
+    ...talk, text: "The weather is dull.", proposed_effects: [
+      { kind: "belief.record", actor_id: "remix:player", topic: "topic:weather", summary: "Dull weather." },
+    ],
+  }, phase2Play);
+  assert.ok(!ungrounded.ok);
+  assert.equal(ungrounded.error.status, "CAPABILITY_MISSING");
+});
+
+void test("outgoing offers stay unavailable until there is a recipient resolution path", () => {
+  const before = makeTurnImage(interactiveScene());
+  const offer = { kind: "offer.create", giver_id: "remix:player", recipient_id: "remix:barnaby",
+    item_id: "remix:coin", description: "Here is a coin." } as const;
+  const proposed = planGenericRemixInteraction(before, {
+    kind: "remix.interact", verb: "talk", target_id: "remix:barnaby", text: "Would you like a coin?",
+    proposed_effects: [offer],
+  }, phase2Play);
+  assert.ok(!proposed.ok);
+  assert.equal(proposed.error.status, "CAPABILITY_MISSING");
+  const authored = planGenericRemixInteraction(before,
+    { kind: "remix.rule", op: "install", rule: makeRule({ effects: [offer] }) }, phase2Editor);
+  assert.ok(!authored.ok);
+  assert.equal(authored.error.status, "CAPABILITY_MISSING");
+  assert.equal(before.generic_remix?.offers, undefined);
+  assert.equal(before.generic_remix?.speech_log, undefined);
 });

@@ -153,7 +153,7 @@ function hasCheckpointArtifacts(state: GenericRemixState): boolean {
     (state.offers?.some((offer) => offer.anchor_id === "checkpoint") ?? false);
 }
 
-function compactGenericRemixState(state: GenericRemixState): GenericRemixState | undefined {
+export function compactGenericRemixState(state: GenericRemixState): GenericRemixState | undefined {
   const {
     version, checkpoint_presentation, checkpoint_suspended, suspended_checkpoints, last_verified_room,
     provisional_room, rooms, dynamic_rooms, entities, facts, active_overlay_room,
