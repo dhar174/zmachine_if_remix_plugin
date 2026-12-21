@@ -19,7 +19,7 @@ type InteractionEvent = Extract<GenericRemixEvent, { kind: "remix.interact" }>;
 type Item = Extract<GenericRemixEntity, { kind: "item" }>;
 type Character = Extract<GenericRemixEntity, { kind: "character" }>;
 type RecordValue = Item | GenericRemixFact | GenericSpeechRecord | GenericBelief |
-  GenericRelationship | GenericOffer | GenericBehaviorRule;
+  GenericRelationship | GenericOffer | GenericBehaviorRule | GenericBelief[];
 
 type Change = {
   id: string;
@@ -30,6 +30,8 @@ type Change = {
 };
 
 type Examination = {
+  // The observation is the input to any rules triggered by examining, even if those rules change the observed fact.
+  timing: "before_effects";
   target: Pick<GenericRemixEntity, "id" | "kind" | "label" | "description">;
   facts: PlayerVisibleFact[];
 };
@@ -90,10 +92,11 @@ function witnesses(draft: Draft): string[] {
 }
 
 function resolveTarget<K extends GenericRemixEntity["kind"]>(draft: Draft, role: string, id: string | undefined,
-  query: string | undefined, kinds: readonly K[]): Result<Extract<GenericRemixEntity, { kind: K }>> {
+  query: string | undefined, kinds: readonly K[], carriedOnly = false): Result<Extract<GenericRemixEntity, { kind: K }>> {
   if (id?.startsWith("native:")) return unavailable("This interaction requires a remix-owned target.");
   const eligible = draft.state.entities.filter((entity): entity is Extract<GenericRemixEntity, { kind: K }> =>
-    kinds.some(kind => kind === entity.kind) && isEligible(entity, draft));
+    kinds.some(kind => kind === entity.kind) && isEligible(entity, draft) &&
+    (!carriedOnly || (entity.kind === "item" && entity.location_id === genericRemixPlayer)));
   const matches = eligible.filter(entity => id !== undefined ? entity.id === id :
     query !== undefined && labelKey(entity.label) === labelKey(query)).sort(compareIds);
   if (matches.length === 1) return ok(matches[0]!);
@@ -186,18 +189,24 @@ function applyEffect(draft: Draft, trigger: Trigger, effect: GenericRuleEffect, 
       return changed;
     }
     case "belief.record": {
-      if (!actorPresent(draft, effect.actor_id) || (trigger.speech &&
-          (trigger.speech.topic !== effect.topic || !trigger.speech.witness_ids.includes(effect.actor_id)))) {
+      const speech = trigger.speech;
+      if (!actorPresent(draft, effect.actor_id) || (speech &&
+          (!speech.witness_ids.includes(effect.actor_id) ||
+            (speech.topic !== effect.topic && (speech.topic !== undefined || origin.kind !== "rule"))))) {
         return unavailable("The belief lacks an eligible actor or a witnessed topic.");
       }
+      const beliefs = draft.state.beliefs ?? [];
+      const sameTopic = (belief: GenericBelief) => belief.actor_id === effect.actor_id && belief.topic === effect.topic;
+      const prior = beliefs.filter(sameTopic);
       const after: GenericBelief = {
         id: `belief:${canonicalDigest([draft.eventId, effect.actor_id, effect.topic])}`, actor_id: effect.actor_id,
         topic: effect.topic, summary: effect.summary, source_event_id: draft.eventId, from_revision: draft.revision,
         visibility: effect.actor_id === genericRemixPlayer ? "player" : "owner",
         ...(effect.confidence === undefined ? {} : { confidence: effect.confidence }),
       };
-      const changed = record(draft, origin, effect.actor_id, `belief:${effect.topic}`, null, after);
-      if (changed.ok) draft.state.beliefs = [...(draft.state.beliefs ?? []), after];
+      const changed = record(draft, origin, effect.actor_id, `belief:${effect.topic}`,
+        prior.length > 1 ? prior : prior[0] ?? null, after);
+      if (changed.ok) draft.state.beliefs = [...beliefs.filter(belief => !sameTopic(belief)), after];
       return changed;
     }
     case "relationship.set": {
@@ -217,9 +226,8 @@ function applyEffect(draft: Draft, trigger: Trigger, effect: GenericRuleEffect, 
     }
     case "offer.create": {
       const { giver_id, recipient_id, item_id, requested_item_id, description } = effect;
-      if (draft.fenced || !actorPresent(draft, giver_id) || !actorPresent(draft, recipient_id) ||
-          (giver_id !== genericRemixPlayer && recipient_id !== genericRemixPlayer)) {
-        return unavailable("A local offer must involve the player and another present actor.");
+      if (draft.fenced || recipient_id !== genericRemixPlayer || !actorPresent(draft, giver_id)) {
+        return unavailable("A local offer must come from a present character and be addressed to the player.");
       }
       if (item_id !== undefined && !itemHeldBy(draft, item_id, giver_id) ||
           requested_item_id !== undefined && !itemHeldBy(draft, requested_item_id, recipient_id)) {
@@ -254,9 +262,10 @@ function conditionMatches(draft: Draft, trigger: Trigger, condition: GenericRule
     case "item.held": return actorPresent(draft, condition.holder_id) && !!itemHeldBy(draft, condition.item_id, condition.holder_id);
     case "fact.equals": {
       const subjectId = condition.subject_id === "current_anchor" ? draft.anchor : condition.subject_id;
-      return (condition.subject_id === "current_anchor" || draft.state.entities.some(entity =>
-        entity.id === subjectId && isEligible(entity, draft))) &&
-        draft.state.facts.some(fact => fact.subject_id === subjectId && fact.field === condition.field && fact.value === condition.value);
+      if (condition.subject_id !== "current_anchor" &&
+          !draft.state.entities.some(entity => entity.id === subjectId && isEligible(entity, draft))) return false;
+      const facts = draft.state.facts.filter(fact => fact.subject_id === subjectId && fact.field === condition.field);
+      return facts.length === 1 && facts[0]?.value === condition.value;
     }
     case "relationship.is":
       return actorPresent(draft, condition.actor_id) && actorPresent(draft, condition.target_id) &&
@@ -305,6 +314,9 @@ function authorRule(draft: Draft, scope: Context["anchor"]["location_scope"], ac
   if (action.op === "install" && rule.effects.some(effect => effect.kind === "item.reveal")) {
     return unavailable("Item reveal requires a supported hidden-item state.");
   }
+  if (action.op === "install" && rule.effects.some(effect => effect.kind === "offer.create" && effect.recipient_id !== genericRemixPlayer)) {
+    return unavailable("A local offer must come from a present character and be addressed to the player.");
+  }
   const after = action.op === "install" ? rule : null;
   const changed = record(draft, { kind: "action" }, rule.owner_id, rule.id, prior ?? null, after);
   if (!changed.ok) return changed;
@@ -324,7 +336,7 @@ function primaryInteraction(draft: Draft, action: RemixInteractAction): Result<{
       const { id, kind, label, description } = result.value;
       event.target_id = id;
       const facts = draft.state.facts.filter((fact): fact is PlayerVisibleFact => fact.subject_id === id && fact.visibility === "player");
-      return ok({ trigger: { event }, examination: { target: { id, kind, label, description }, facts } });
+      return ok({ trigger: { event }, examination: { timing: "before_effects", target: { id, kind, label, description }, facts } });
     }
     case "use": {
       const item = resolveTarget(draft, "item", action.target_id, action.target_query, ["item"]);
@@ -338,9 +350,8 @@ function primaryInteraction(draft: Draft, action: RemixInteractAction): Result<{
       break;
     }
     case "give": {
-      const item = resolveTarget(draft, "item", action.item_id, action.item_query, ["item"]);
+      const item = resolveTarget(draft, "carried item", action.item_id, action.item_query, ["item"], true);
       if (!item.ok) return item;
-      if (item.value.location_id !== genericRemixPlayer) return invalid("The player must be carrying the item.");
       const recipient = resolveTarget(draft, "recipient", action.recipient_id, action.recipient_query, ["character"]);
       if (!recipient.ok) return recipient;
       const moved = transfer(draft, item.value, recipient.value.id);
