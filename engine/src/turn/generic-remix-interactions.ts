@@ -5,7 +5,7 @@ import type { Result } from "../ports.ts";
 import { failure, ok } from "./contracts.ts";
 import type { TurnImage } from "./contracts.ts";
 import {
-  GenericRemixState, NativeRoomId, RemixInteractAction, RemixRuleAction, genericRemixLimits, genericRemixPlayer,
+  GenericRemixState, NativeRoomId, RemixInteractAction, RemixNavigateAction, RemixRuleAction, genericRemixLimits, genericRemixPlayer,
 } from "./generic-remix-contracts.ts";
 import type {
   GenericAnchorId, GenericBehaviorRule, GenericBelief, GenericOffer, GenericRelationship, GenericRemixEntity,
@@ -14,12 +14,19 @@ import type {
 } from "./generic-remix-contracts.ts";
 import { compactGenericRemixState, emptyGenericRemixState, genericRemixImageValid } from "./generic-remix.ts";
 
-type Action = RemixInteractAction | RemixRuleAction;
+type InventoryAction = RemixNavigateAction & { transition: "take" | "drop" };
+type Action = RemixInteractAction | RemixRuleAction | InventoryAction;
 type Collection = "entities" | "facts" | "offers" | "relationships" | "beliefs" | "rules" | "speech_log" | "suspended_checkpoints";
 type ReadDependency = { field: Effect; digest: string };
 
-export function isInteractiveRemix(action: { kind: string }): action is Action {
-  return action.kind === "remix.rule" || action.kind === "remix.interact";
+export function isInteractiveRemix(action: { kind: string; transition?: string | undefined }): action is Action {
+  return action.kind === "remix.rule" || action.kind === "remix.interact" ||
+    action.kind === "remix.navigate" && (action.transition === "take" || action.transition === "drop");
+}
+
+export function interactionAnchorDigest(before: TurnImage, anchor: Context["anchor"]): string {
+  return canonicalDigest([before.snapshot.head, before.checkpoint.checkpoint_id, before.checkpoint.story_sha256,
+    before.checkpoint.native_state.payload_sha256, anchor.location_scope, anchor.anchor_id]);
 }
 type InteractionEvent = Extract<GenericRemixEvent, { kind: "remix.interact" }>;
 type Item = Extract<GenericRemixEntity, { kind: "item" }>;
@@ -356,6 +363,15 @@ function authorRule(draft: Draft, scope: Context["anchor"]["location_scope"], ac
   return ok({ kind: "remix.rule", op: action.op, scope, anchor_id: draft.anchor, rule_id: rule.id, owner_id: rule.owner_id });
 }
 
+function navigateInventory(draft: Draft, action: InventoryAction): Result<GenericRemixEvent> {
+  if (draft.fenced) return unavailable("The earlier checkpoint's entities are suspended and cannot be accessed from this scene.");
+  const holder = action.transition === "take" ? draft.anchor : genericRemixPlayer;
+  const item = action.target_id ? itemHeldBy(draft, action.target_id, holder) : undefined;
+  if (!item) return invalid(action.transition === "take" ? "That item is not in the current scene." : "You are not carrying that item.");
+  const result = transfer(draft, item, action.transition === "take" ? genericRemixPlayer : draft.anchor);
+  return result.ok ? ok({ kind: "remix.navigate", transition: action.transition, anchor_id: draft.anchor, target_id: item.id }) : result;
+}
+
 function primaryInteraction(draft: Draft, action: RemixInteractAction): Result<{ trigger: Trigger; examination?: Examination }> {
   const event: InteractionEvent = { kind: "remix.interact", verb: action.verb, anchor_id: draft.anchor, applied_effects: 0 };
   if (draft.fenced && action.verb !== "examine" && action.verb !== "use") {
@@ -451,8 +467,9 @@ export function planGenericRemixInteraction(before: TurnImage, input: Action, co
 /** Derive the same candidate from the service's trusted resolver projection. */
 export function deriveGenericRemixInteraction(head: TurnImage["snapshot"]["head"], story: string,
   state: GenericRemixState | undefined, input: Action, context: Context): Result<GenericInteractionCandidate> {
-  const parsed = input.kind === "remix.rule" ? RemixRuleAction.safeParse(input) : RemixInteractAction.safeParse(input);
-  if (!parsed.success) return invalid("Invalid remix interaction arguments.");
+  const parsed = input.kind === "remix.rule" ? RemixRuleAction.safeParse(input) :
+    input.kind === "remix.navigate" ? RemixNavigateAction.safeParse(input) : RemixInteractAction.safeParse(input);
+  if (!parsed.success || !isInteractiveRemix(parsed.data)) return invalid("Invalid remix interaction arguments.");
   const action = parsed.data;
   if ((action.kind === "remix.rule") !== (context.mode === "EDITOR")) {
     return failure("NEEDS_APPROVAL", "This action is unavailable in the current input mode.");
@@ -479,6 +496,10 @@ export function deriveGenericRemixInteraction(head: TurnImage["snapshot"]["head"
   let outcome: GenericInteractionCandidate["outcome"] = "success";
   if (action.kind === "remix.rule") {
     const result = authorRule(draft, scope, action);
+    if (!result.ok) return result;
+    event = result.value;
+  } else if (action.kind === "remix.navigate") {
+    const result = navigateInventory(draft, action);
     if (!result.ok) return result;
     event = result.value;
   } else {
@@ -519,13 +540,31 @@ export function deriveGenericRemixInteraction(head: TurnImage["snapshot"]["head"
 export function interactionInventoryDependencies(change: Change): Effect[] {
   const { before, after } = change;
   if (!before || !after || !("location_id" in before) || !("location_id" in after)) return [];
-  return [...new Set([before.location_id, after.location_id])].map((entity_id) =>
-    ({ entity_id, field: "inventory:contents", change: "write" }));
+  return [...new Set([before.location_id, after.location_id])].filter((holder) => holder.startsWith("remix:"))
+    .map((entity_id) => ({ entity_id, field: "inventory:contents", change: "write" }));
+}
+
+export function interactionPermissionDependencies(candidate: GenericInteractionCandidate, change: Change): Effect[] {
+  if (candidate.event.kind !== "remix.interact") return [];
+  const { event } = candidate;
+  const { after, field } = change;
+  const subjects = new Set<string | undefined>(
+    change.origin.kind === "proposal" ? [event.target_id, event.with_target_id] : []);
+  if (after && "stance" in after) subjects.add(after.target_id);
+  if (after && "giver_id" in after) {
+    subjects.add(after.recipient_id);
+    subjects.add(after.item_id);
+    subjects.add(after.requested_item_id);
+  }
+  return [...subjects].flatMap((entity_id) => entity_id && entity_id !== field.entity_id ?
+    [{ entity_id, field: "interaction:participant", change: "read" }] : []);
 }
 
 export function interactionEffects(candidate: GenericInteractionCandidate): Effect[] {
   const effects = [...candidate.reads.map(({ field }) => field), ...candidate.effects,
-    ...candidate.changes.flatMap(interactionInventoryDependencies)];
+    ...candidate.changes.flatMap((change) => [
+      ...interactionInventoryDependencies(change), ...interactionPermissionDependencies(candidate, change),
+    ])];
   return [...new Map(effects.map((effect) =>
     [canonicalJson([effect.entity_id, effect.field, effect.change]), effect])).values()];
 }
@@ -536,7 +575,11 @@ export function interactionEventBody(candidate: GenericInteractionCandidate) {
 }
 
 /** These notes use the player-visible before-image or the safe, committed primary event. */
-export function interactionFacts({ event, examination, outcome }: GenericInteractionCandidate): string[] {
+export function interactionFacts({ event, examination, outcome, changes }: GenericInteractionCandidate): string[] {
+  if (event.kind === "remix.navigate") {
+    const item = changes[0]?.after;
+    return item && "location_id" in item ? [(event.transition === "take" ? "Took " : "Dropped ") + item.label + "."] : [];
+  }
   if (event.kind !== "remix.interact") return [];
   if (examination) {
     const { target, facts } = examination;

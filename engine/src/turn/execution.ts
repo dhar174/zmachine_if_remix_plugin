@@ -22,7 +22,7 @@ import { GenericRemixPlanningSnapshot, GenericRemixState, isGenericRemixAction, 
 import { applyGenericRemixTransition, genericRemixCapabilityFor, genericRemixImageValid,
   genericRemixNativeAdvanceConsistent } from "./generic-remix.ts";
 
-import { interactionEffects, interactionEventBody, interactionFacts, interactionTime,
+import { interactionAnchorDigest, interactionEffects, interactionEventBody, interactionFacts, interactionTime,
   isInteractiveRemix, planGenericRemixInteraction } from "./generic-remix-interactions.ts";
 
 export function supported(plan: EffectPlan): boolean {
@@ -103,6 +103,7 @@ export function executeGenericRemix(before: TurnImage, plan: EffectPlan, proposa
       proposal.operations.length !== 1 || canonicalJson(proposal.operations[0]!) !== canonicalJson(action) ||
       proposal.mode !== (isGenericRemixEditorAction(action) ? "EDITOR" : "PLAY")) return invalidEffect();
   if (isInteractiveRemix(action)) {
+    if (proposal.interaction_anchor_digest !== interactionAnchorDigest(before, anchor)) return invalidEffect();
     const next = planGenericRemixInteraction(before, action, { requestId: proposal.request_id, mode: proposal.mode, anchor });
     if (!next.ok) return next;
     const candidate = next.value;

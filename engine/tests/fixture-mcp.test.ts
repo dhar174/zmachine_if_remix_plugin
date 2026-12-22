@@ -4225,6 +4225,9 @@ void test("#118 Generic Z5 interactions authorize, replay and restore an approve
     const inspect = async (result: { request_id: string; generation_id: string }) =>
       inspection.parse(await fixture.call("inspect_session", { ...ref,
         query: { kind: "receipt", request_id: result.request_id, generation_id: result.generation_id } })).receipts[0];
+    const narrate = async (result: { request_id: string; generation_id: string }, claims: object[]) =>
+      z.object({ narration: NarrationCheck }).parse(await fixture.call("inspect_session", { ...ref,
+        query: { kind: "narration", request_id: result.request_id, generation_id: result.generation_id, claims } })).narration;
     const stageEdit = async (id: string, action: object) => {
       const request = await args(id, action);
       const raw = await fixture.call("prepare_turn", request);
@@ -4250,12 +4253,18 @@ void test("#118 Generic Z5 interactions authorize, replay and restore an approve
     });
     await approve(privateFact);
     assert.equal(outcome.parse(await commit(privateFact)).status, "COMMITTED");
+    const publicFact = await stageEdit("request:public-fact", {
+      kind: "remix.fact", op: "set", subject: keeper, field: "clue:keeper", value: "Wears spectacles.", visibility: "player",
+    });
+    await approve(publicFact);
+    assert.equal(outcome.parse(await commit(publicFact)).status, "COMMITTED");
     const rule = {
       version, id: "behavior:keeper-offer", owner_id: keeper, when: { kind: "speech", topic: "topic:coin" },
       conditions: [{ kind: "item.held", item_id: coin, holder_id: keeper }],
       effects: [
         { kind: "offer.create", giver_id: keeper, recipient_id: "remix:player", item_id: coin, description: "Take the coin back." },
         { kind: "belief.record", actor_id: keeper, topic: "topic:coin", summary: "Owner-only belief canary" },
+        { kind: "relationship.set", actor_id: keeper, target_id: "remix:player", stance: "hostile", note: "Owner-only stance canary" },
       ],
     };
     const ruleEdit = await stageEdit("request:offer-rule", { kind: "remix.rule", op: "install", rule });
@@ -4277,6 +4286,12 @@ void test("#118 Generic Z5 interactions authorize, replay and restore an approve
     assert.equal(examined.time_cost, 0);
     assert.equal(examined.generic_examination?.target.id, keeper);
     assert.doesNotMatch(JSON.stringify(examined), /Owner-only/u);
+    const observed = examined.grounded_claims?.find(({ claim }) => claim.kind === "remix.observed_fact");
+    assert.ok(observed?.claim.kind === "remix.observed_fact");
+    assert.equal(observed.claim.fact.value, "Wears spectacles.");
+    assert.equal((await narrate(examined, [observed])).status, "GROUNDED");
+    const fictionalFact = { ...observed, claim: { ...observed.claim, fact: { ...observed.claim.fact, value: "Invented" } } };
+    assert.equal((await narrate(examined, [fictionalFact])).status, "FALLBACK");
     assert.equal(outcome.parse(await play(await args("request:take-coin",
       { kind: "remix.navigate", transition: "take", target_id: coin }))).status, "COMMITTED");
     const given = receipt.parse(await play(await args("request:give-coin",
@@ -4302,6 +4317,16 @@ void test("#118 Generic Z5 interactions authorize, replay and restore an approve
     assert.doesNotMatch(JSON.stringify(spoken), /Owner-only|behavior:keeper-offer/u);
     const offer = spoken.generic_remix?.pending_offers?.[0];
     assert.ok(offer);
+    const groundedOffer = spoken.grounded_claims?.find(({ claim }) => claim.kind === "remix.offer.created");
+    assert.ok(groundedOffer?.claim.kind === "remix.offer.created");
+    assert.deepEqual(groundedOffer.claim.offer, offer);
+    assert.equal((await narrate(spoken, [groundedOffer])).status, "GROUNDED");
+    const inventedOffer = { ...groundedOffer, claim: { ...groundedOffer.claim, offer: { ...offer, description: "Invented" } } };
+    const fallback = await narrate(spoken, [inventedOffer]);
+    assert.equal(fallback.status, "FALLBACK");
+    assert.match(fallback.fallback.summary, /Take the coin back/u);
+    assert.equal(spoken.generic_remix?.relationships, undefined);
+    assert.equal((await read()).generic_remix?.relationships, undefined);
     const saveId = await saveCombined(fixture, (await read()).head, "request:pending-coin-save");
     const accept = await args("request:accept-coin", { kind: "remix.interact", verb: "offer.accept", offer_id: offer.id });
     const accepted = receipt.parse(await play(accept)).receipt;
@@ -4321,8 +4346,16 @@ void test("#118 Generic Z5 interactions authorize, replay and restore an approve
     assert.equal(restored.generic_remix?.recent_speech?.[0]?.text, "May I have the coin back?");
     assert.equal(restored.generic_remix?.remix_inventory.length, 0);
     assert.notEqual(restored.head.generation_id, spoken.generation_id);
-    const decline = await args("request:decline-after-restore", { kind: "remix.interact", verb: "offer.decline", offer_id: offer.id });
-    assert.equal(outcome.parse(await play(decline)).status, "COMMITTED");
+    const decline = await stageEdit("request:decline-after-restore", { kind: "remix.interact", verb: "offer.decline", offer_id: offer.id });
+    const acceptAgain = await stageEdit("request:accept-after-restore", { kind: "remix.interact", verb: "offer.accept", offer_id: offer.id });
+    const competing = await Promise.all([commit(decline), commit(acceptAgain)]);
+    assert.deepEqual(competing.map((value) => outcome.parse(value).status).sort(), ["COMMITTED", "STALE_REVISION"]);
+    const winner = receipt.parse(competing.find((value) => outcome.parse(value).status === "COMMITTED")).receipt;
+    assert.equal(winner.time_cost, 1);
+    assert.equal((await read()).head.expected_revision, restored.head.expected_revision + 1);
+    assert.equal((await fixture.post("/beta-version", { ...modified, version: "edit" })).status, 303);
+    assert.equal((await read()).generic_remix?.relationships?.[0]?.stance, "hostile");
+    assert.equal((await inspect(spoken))?.generic_behavior_steps?.length, 3);
 
     const db = new DatabaseSync(database);
     try {

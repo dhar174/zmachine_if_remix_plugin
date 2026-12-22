@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { z } from "zod";
 import { HeadExpectation, RequestIdentity, canonicalDigest } from "../src/contracts.ts";
 import { fixtureImage } from "../src/fixture/synthetic-world.ts";
 import { genericFormat } from "../src/native/generic.ts";
@@ -28,7 +29,7 @@ import {
   resolveGenericRemixReplayMode,
 } from "../src/turn/generic-remix.ts";
 import { resolvePolicy } from "../src/policy/policy-resolver.ts";
-import { interactionEffects, planGenericRemixInteraction } from "../src/turn/generic-remix-interactions.ts";
+import { interactionAnchorDigest, interactionEffects, interactionEventBody, interactionFacts, planGenericRemixInteraction } from "../src/turn/generic-remix-interactions.ts";
 import { persistedTransitionValid } from "../src/world/history.ts";
 import { remixStateRef } from "../src/world/model.ts";
 
@@ -911,24 +912,43 @@ void test("#118 policy checks generated and rule-derived writes against scoped a
   const policy = { ...base.snapshot.policy, story_sha256: storySha };
   const source = { source_id: policy.sources[0]!.id, start: 0, end: 1 };
   const anchor = { ...phase2Play.anchor, persists_on_revisit: true };
+  const interaction_anchor_digest = interactionAnchorDigest(base, anchor);
   const snapshot = { ...base.snapshot, policy, trigger: "player_attempt" as const,
-    generic_remix: { ...anchor, eligible: true, state } };
+    generic_remix: { ...anchor, eligible: true, state, interaction_anchor_digest } };
   const talk = RemixInteractAction.parse({ kind: "remix.interact", verb: "talk", target_id: "remix:barnaby",
     text: "Greetings", proposed_effects: [{ kind: "relationship.set", actor_id: "remix:barnaby", target_id: "remix:player", stance: "friendly" }] });
   const candidate = planGenericRemixInteraction(base, talk, phase2Play);
   assert.ok(candidate.ok);
   const proposal = { ...snapshot.head, version: "1.0.0", request_id: phase2Play.requestId, mode: "PLAY",
-    operations: [talk], amendment: null, declared_effects: interactionEffects(candidate.value) };
+    operations: [talk], amendment: null, interaction_anchor_digest, declared_effects: interactionEffects(candidate.value) };
   assert.equal(resolvePolicy(snapshot, proposal).ok, false);
   const allow = { id: "rule:allow-dialogue", source, supersedes: [], action: "dialogue.adapt" as const,
     decision: "allow" as const, triggers: ["player_attempt" as const],
-    scope: { origins: ["remix" as const], entity_ids: ["remix:barnaby"], region_ids: [],
+    scope: { origins: ["remix" as const], entity_ids: ["remix:barnaby", "remix:player", "remix:lantern"], region_ids: [],
       domains: ["dialogue" as const, "characterization" as const] } };
   const allowed = { ...snapshot, policy: { ...policy, policy_amendment: { ...policy.policy_amendment, generation_rules: [allow] } } };
   const result = resolvePolicy(allowed, proposal);
   assert.ok(result.ok, JSON.stringify(result));
   assert.deepEqual(result.plan.trace.rule_ids, [allow.id]);
   assert.equal(resolvePolicy(allowed, { ...proposal, declared_effects: candidate.value.effects }).ok, false);
+  assert.equal(resolvePolicy(allowed, { ...proposal, interaction_anchor_digest: "0".repeat(64) }).ok, false);
+
+  const denyActor = { ...allow, id: "rule:deny-affected-actor", decision: "deny", scope: { ...allow.scope, entity_ids: ["remix:player"] } };
+  const denied = { ...allowed, policy: { ...policy, policy_amendment: {
+    ...policy.policy_amendment, generation_rules: [allow, denyActor],
+  } } };
+  const deniedResult = resolvePolicy(denied, proposal);
+  assert.ok(!deniedResult.ok);
+  assert.equal(deniedResult.error.reason, "matching_deny");
+
+  assert.ok(talk.verb === "talk");
+  const use = RemixInteractAction.parse({ kind: "remix.interact", verb: "use", target_id: "remix:lantern",
+    proposed_effects: talk.proposed_effects });
+  const used = planGenericRemixInteraction(base, use, phase2Play);
+  assert.ok(used.ok);
+  const useProposal = { ...proposal, operations: [use], declared_effects: interactionEffects(used.value) };
+  assert.ok(resolvePolicy(allowed, useProposal).ok);
+  assert.equal(resolvePolicy(denied, useProposal).ok, false);
   const unknown = { ...allow, scope: { ...allow.scope, region_ids: ["region:unmapped"] } };
   const unresolved = resolvePolicy({ ...allowed, policy: { ...policy, policy_amendment: {
     ...policy.policy_amendment, generation_rules: [unknown],
@@ -953,4 +973,54 @@ void test("#118 policy checks generated and rule-derived writes against scoped a
   assert.ok(!protectedResult.ok);
   assert.equal(protectedResult.error.status, "POLICY_CONFLICT");
   assert.equal(withRule.generic_remix?.facts.find(({ field }) => field === "clue:shape")?.value, "Round");
+
+  const possession = { ...guard, id: "rule:keep-lantern",
+    scope: { ...guard.scope, domains: ["inventory"] },
+    guard: { id: "inventory.possession", enforcement: "structural", parameters: { item: "remix:lantern", holder: "remix:player" } } };
+  const holding = { ...snapshot, policy: { ...policy, policy_amendment: { ...policy.policy_amendment, invariants: [possession] } } };
+  const drop = { kind: "remix.navigate", transition: "drop", target_id: "remix:lantern" } as const;
+  const give = RemixInteractAction.parse({ kind: "remix.interact", verb: "give", item_id: "remix:lantern", recipient_id: "remix:barnaby" });
+  for (const move of [drop, give]) {
+    const moved = planGenericRemixInteraction(base, move, phase2Play);
+    assert.ok(moved.ok);
+    const resolution = resolvePolicy(holding, { ...proposal, operations: [move], declared_effects: interactionEffects(moved.value) });
+    assert.ok(!resolution.ok);
+    assert.equal(resolution.error.reason, "invariant_violation");
+  }
+});
+
+void test("#118 replay cannot move a label-resolved interaction to a different native room", () => {
+  const state = interactiveScene();
+  state.entities = state.entities.map((entity) => entity.id === "remix:absent" ? { ...entity, label: "Barnaby" } : entity);
+  const prior = makeTurnImage(state);
+  prior.snapshot.policy.story_sha256 = storySha;
+  const visible = RemixInteractAction.parse({ kind: "remix.interact", verb: "examine", target_query: "Barnaby" });
+  const anchor = { ...phase2Play.anchor, persists_on_revisit: true };
+  const wrongAnchor = { ...anchor, anchor_id: room2 };
+  const chosen = planGenericRemixInteraction(prior, visible, { ...phase2Play, anchor });
+  const other = planGenericRemixInteraction(prior, visible, { ...phase2Play, anchor: wrongAnchor });
+  assert.ok(chosen.ok && other.ok);
+  assert.deepEqual(interactionEffects(chosen.value), interactionEffects(other.value));
+
+  const next = makeTurnImage(state, { revision: 3 });
+  next.snapshot.policy.story_sha256 = storySha;
+  next.checkpoint.checkpoint_id = "checkpoint:examined";
+  const proposal = { ...prior.snapshot.head, request_id: phase2Play.requestId, version: "1.0.0", mode: "PLAY",
+    operations: [visible], declared_effects: interactionEffects(chosen.value), amendment: null,
+    interaction_anchor_digest: interactionAnchorDigest(prior, anchor) };
+  const { owner_id, session_id, branch_id, generation_id } = prior.snapshot.head;
+  const recordFor = (value: typeof chosen.value, where: typeof anchor | typeof wrongAnchor) => DurableReceipt.parse({
+    version: "1.0.0", rule_ids: [], capability_ids: [genericRemixWorldCapability],
+    generic_remix: { proposal, anchor: where, semantics: "interactive-v1" },
+    recovery: { retry: "same_request", checkpoint: next.checkpoint.checkpoint_id },
+    receipt: {
+      owner_id, session_id, branch_id, generation_id, request_id: proposal.request_id, version: "1.0.0", status: "COMMITTED",
+      pre_checkpoint: prior.checkpoint.checkpoint_id, post_checkpoint: next.checkpoint.checkpoint_id, revision: 3, policy_revision: 0,
+      time_cost: 0, visibility: "player", in_fiction_result: "success", native_output: [], warnings: [],
+      event_ids: [value.eventId], narration_facts: interactionFacts(value),
+    },
+  });
+  const body = (value: typeof chosen.value) => z.json().parse(JSON.parse(JSON.stringify(interactionEventBody(value))));
+  assert.ok(persistedTransitionValid(prior, next, [body(chosen.value)], recordFor(chosen.value, anchor), canonicalDigest(proposal)));
+  assert.equal(persistedTransitionValid(prior, next, [body(other.value)], recordFor(other.value, wrongAnchor), canonicalDigest(proposal)), false);
 });

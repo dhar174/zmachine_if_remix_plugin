@@ -20,7 +20,7 @@ import { mergeOpeningPresentation, openingPresentationCapability, openingPresent
 import { isGenericRemixAction, isGenericRemixEditorAction } from "../turn/generic-remix-contracts.ts";
 import { applyGenericRemixTransition, genericRemixCapabilityFor, genericRemixEffects } from "../turn/generic-remix.ts";
 
-import { deriveGenericRemixInteraction, interactionEffects, interactionInventoryDependencies, interactionTime, isInteractiveRemix } from "../turn/generic-remix-interactions.ts";
+import { deriveGenericRemixInteraction, interactionEffects, interactionInventoryDependencies, interactionPermissionDependencies, interactionTime, isInteractiveRemix } from "../turn/generic-remix-interactions.ts";
 import type { GenericInteractionCandidate } from "../turn/generic-remix-interactions.ts";
 import type { EffectRef } from "./resolver-contracts.ts";
 
@@ -299,7 +299,7 @@ function interactionSurface(ref: EffectRef, domain: Domain, value: Json | undefi
 }
 
 function checkGenericInteraction(snapshot: ResolverSnapshot,
-  action: Extract<ResolverOperation, { kind: "remix.rule" | "remix.interact" }>, candidate: GenericInteractionCandidate,
+  action: Extract<ResolverOperation, { kind: "remix.rule" | "remix.interact" | "remix.navigate" }>, candidate: GenericInteractionCandidate,
   rules: ActiveRule[], digest: string, ruleIds: Set<string>, evidenceIds: Set<string>, semantic: DecisionTrace["semantic"][number][]) {
   for (const read of candidate.reads) evidenceIds.add("read:" + read.digest);
   for (const change of candidate.changes) {
@@ -321,7 +321,6 @@ function checkGenericInteraction(snapshot: ResolverSnapshot,
       operation = { kind: "inventory.transfer", item: field.entity_id, from: before.location_id, to: after.location_id };
       surfaces = [interactionSurface(field, "inventory", before.location_id, change.id)];
       for (const dependency of interactionInventoryDependencies(change)) {
-        if (!dependency.entity_id.startsWith("remix:")) throw invalid("interaction_ownership", "An inventory endpoint is not remix owned.");
         surfaces.push(interactionSurface(dependency, "inventory", undefined, change.id));
       }
     } else {
@@ -332,12 +331,15 @@ function checkGenericInteraction(snapshot: ResolverSnapshot,
       permission = "when" in value ? "generate.rule" : "dialogue.adapt";
       if ("giver_id" in value && origin.kind === "action") permission = null;
     }
-    if (origin.kind === "proposal" && (!permission || action.kind !== "remix.interact" || action.verb !== "talk")) {
+    if (origin.kind === "proposal" && !permission) {
       throw new ResolutionProblem("POLICY_CONFLICT", "no_allowance", "There is no applicable generation grant for the proposed effect.");
     }
+    const reads = interactionPermissionDependencies(candidate, change).flatMap((dependency) =>
+      [...new Set(surfaces.map(({ surface }) => surface.domain))]
+        .map((domain) => interactionSurface(dependency, domain, undefined, change.id)));
     evidenceIds.add(change.id);
     checkPolicy(snapshot, operation, { route: "remix", effects: surfaces, action: permission, capability_ids: [] },
-      rules, snapshot.applicability, digest, ruleIds, evidenceIds, semantic, [], origin.kind === "proposal");
+      rules, snapshot.applicability, digest, ruleIds, evidenceIds, semantic, reads, origin.kind === "proposal");
   }
 }
 
@@ -440,8 +442,13 @@ function evaluate(rawSnapshot: unknown, rawProposal: unknown, preview: boolean, 
           "Generic remix actions require an eligible Modified Z5 session.");
       }
       if (isInteractiveRemix(genericRemixAction)) {
+        if (!remix.interaction_anchor_digest || proposal.interaction_anchor_digest !== remix.interaction_anchor_digest) {
+          throw invalid("interaction_anchor", "The interaction is not bound to the current checkpoint and scene.");
+        }
+        // Generic facts lack a trusted policy action classification. Dialogue
+        // effects have an existing grant type regardless of the triggering verb.
         if ("proposed_effects" in genericRemixAction && genericRemixAction.proposed_effects?.some(({ kind }) =>
-            genericRemixAction.verb !== "talk" || !["belief.record", "relationship.set", "offer.create"].includes(kind))) {
+            !["belief.record", "relationship.set", "offer.create"].includes(kind))) {
           throw new ResolutionProblem("POLICY_CONFLICT", "no_allowance", "There is no applicable generation grant for the proposed effect.");
         }
         const candidate = deriveGenericRemixInteraction(head, snapshot.story_sha256, remix.state, genericRemixAction,

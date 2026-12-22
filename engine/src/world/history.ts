@@ -21,7 +21,7 @@ import { GenericRemixEvent, GenericRemixPlanningSnapshot, isGenericRemixAction, 
 import { applyGenericRemixTransition, genericRemixCapabilityFor,
   historicalGenericRemixNativeAdvanceConsistent, resolveGenericRemixReplayMode } from "../turn/generic-remix.ts";
 import { genericOpeningView } from "../turn/execution.ts";
-import { interactionEventBody, interactionFacts, interactionTime, isInteractiveRemix,
+import { interactionAnchorDigest, interactionEventBody, interactionFacts, interactionTime, isInteractiveRemix,
   planGenericRemixInteraction } from "../turn/generic-remix-interactions.ts";
 
 const same = (left: CanonicalValue, right: CanonicalValue) => canonicalJson(left) === canonicalJson(right);
@@ -189,13 +189,15 @@ function interactiveTransitionValid(previous: TurnImage | undefined, image: Turn
 
   const { receipt } = record;
   const { proposal, anchor } = gr;
+  const anchorDigest = interactionAnchorDigest(previous, anchor);
+  if (proposal.interaction_anchor_digest !== anchorDigest) return false;
   const { head } = previous.snapshot;
   const old = previous.checkpoint;
   const next = image.checkpoint;
   const digest = canonicalDigest(proposal);
   const mode = action.kind === "remix.rule" ? "EDITOR" : "PLAY";
   if (receipt.request_id !== proposal.request_id || receipt.visibility !== (mode === "EDITOR" ? "owner" : "player") ||
-      proposal.mode !== mode || (durableDigest !== undefined && durableDigest !== digest) ||
+      proposal.mode !== mode || durableDigest !== digest ||
       receipt.owner_id !== head.owner_id || receipt.session_id !== head.session_id || receipt.branch_id !== head.branch_id ||
       receipt.generation_id !== head.generation_id || receipt.pre_checkpoint !== old.checkpoint_id ||
       receipt.post_checkpoint !== next.checkpoint_id || receipt.revision !== next.revision ||
@@ -214,7 +216,8 @@ function interactiveTransitionValid(previous: TurnImage | undefined, image: Turn
   // the service requires exact authority in addition to this policy decision.
   const policy = previewPolicy({
     ...previous.snapshot, mode, trigger: "player_attempt",
-    generic_remix: { ...anchor, eligible: true, ...(previous.generic_remix ? { state: previous.generic_remix } : {}) },
+    generic_remix: { ...anchor, eligible: true, interaction_anchor_digest: anchorDigest,
+      ...(previous.generic_remix ? { state: previous.generic_remix } : {}) },
   }, proposal);
   if (!policy.ok || !same(record.capability_ids, [...policy.preview.trace.capability_ids]) ||
       !same(record.rule_ids, [...policy.preview.trace.rule_ids])) return false;
@@ -278,7 +281,8 @@ export function persistedTransitionValid(previous: TurnImage | undefined, image:
       !same(previous.opening_presentation, presentation);
   }
   const genericAction = record.generic_remix?.proposal.operations[0];
-  if (genericAction && isInteractiveRemix(genericAction)) {
+  if (genericAction && isInteractiveRemix(genericAction) &&
+      (genericAction.kind !== "remix.navigate" || record.generic_remix?.proposal.interaction_anchor_digest !== undefined)) {
     return interactiveTransitionValid(previous, image, rows, record, durableDigest);
   }
   if (isGenericNative(current) && rows.length === 1 && GenericRemixEvent.safeParse(rows[0]).success) {

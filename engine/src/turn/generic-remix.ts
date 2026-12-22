@@ -969,13 +969,9 @@ export function projectGenericRemixContext(image: TurnImage, inspection: Generic
     actors.has(offer.giver_id) && offer.created_at_revision <= image.checkpoint.revision);
   const recentSpeech = checkpointSuspended ? [] : (state?.speech_log ?? [])
     .filter((speech) => speech.anchor_id === anchor_id && speech.witness_ids.includes(genericRemixPlayer)).slice(-32);
-  const relationships = (state?.relationships ?? []).filter(({ actor_id, target_id }) =>
-    actors.has(actor_id) && actors.has(target_id) && (editor || actor_id === genericRemixPlayer || target_id === genericRemixPlayer))
-    .slice(-64).map((relationship) => {
-      if (editor) return relationship;
-      const { actor_id, target_id, stance, updated_at_revision } = relationship;
-      return { actor_id, target_id, stance, updated_at_revision };
-    });
+  // A relationship can be a private rule effect. The current record has no disclosure evidence.
+  const relationships = editor ? (state?.relationships ?? []).filter(({ actor_id, target_id }) =>
+    actors.has(actor_id) && actors.has(target_id)).slice(-64) : [];
   const available: NonNullable<GenericRemixContext["available_interactions"]> = [];
   if (canInteract && !editor && image.checkpoint.native_state.pending_input.kind !== "halted") {
     const carried = new Set(remixInventory.map(({ id }) => id));

@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { RequestIdentity, canonicalJson } from "../contracts.ts";
 import { WorldNote } from "../world/projection.ts";
+import { GenericExamination, GenericOffer, PlayerVisibleFact } from "../turn/generic-remix-contracts.ts";
 
 export const contextLimits = Object.freeze({ bytes: 16 * 1024, facts: 32, memories: 16, recent: 10, recentEvents: 32, protections: 128 });
 export const maxGroundedClaims = 64; // World effects, receipt outcome, remix navigation, and chunked native output claims.
@@ -41,6 +42,9 @@ export const ReadExplanation = z.strictObject({ code: id,
 const result = z.enum(["success", "failure"]);
 const supportedClaim = z.discriminatedUnion("kind", [
   ...WorldNote.options,
+  z.strictObject({ kind: z.literal("remix.offer.created"), offer: GenericOffer }),
+  z.strictObject({ kind: z.literal("remix.examination"), timing: z.literal("before_effects"), target: GenericExamination.shape.target }),
+  z.strictObject({ kind: z.literal("remix.observed_fact"), timing: z.literal("before_effects"), fact: PlayerVisibleFact }),
   z.strictObject({ kind: z.literal("outcome"), result }),
   z.strictObject({ kind: z.literal("native.output"), text: z.string().min(1).max(4096) }),
   z.strictObject({ kind: z.literal("remix.navigate"), transition: z.enum(["enter", "move", "return", "take", "drop", "interact"]),

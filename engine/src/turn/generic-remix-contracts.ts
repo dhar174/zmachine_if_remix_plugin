@@ -641,6 +641,7 @@ export type GenericRemixContext = z.infer<typeof GenericRemixContext>;
 
 export const GenericRemixPlanningSnapshot = z.strictObject({
   eligible: z.boolean(),
+  interaction_anchor_digest: digest.optional(),
   location_scope: z.enum(["native_room", "overlay_room", "checkpoint"]),
   anchor_id: GenericAnchorId,
   persists_on_revisit: z.boolean(),

@@ -36,7 +36,7 @@ import { buildImage, executeBridge, executeGenericRemix, executeOpeningPresentat
 import { OpeningPresentationAction, mergeOpeningPresentation, openingPresentationCapability, openingPresentationContext, openingPresentationEffects } from "./presentation-contracts.ts";
 import { GenericRemixPlanningSnapshot, RemixEntityAction, RemixFactAction, RemixInteractAction, RemixNavigateAction,
   RemixRuleAction, ScenePresentationAction, isGenericRemixAction, isGenericRemixEditorAction } from "./generic-remix-contracts.ts";
-import { interactionEffects, isInteractiveRemix, planGenericRemixInteraction } from "./generic-remix-interactions.ts";
+import { interactionAnchorDigest, interactionEffects, isInteractiveRemix, planGenericRemixInteraction } from "./generic-remix-interactions.ts";
 import { persistedTransitionValid } from "../world/history.ts";
 import { advanceGenericRemixOnNativePlay, applyGenericRemixTransition, genericRemixEffects,
   projectGenericRemixContext, resolveCurrentAnchor } from "./generic-remix.ts";
@@ -958,6 +958,7 @@ export class TurnService {
           const candidate = planGenericRemixInteraction(base.image, action, { requestId: envelope.request_id, mode, anchor: planning });
           if (!candidate.ok) return candidate;
           proposal.declared_effects = interactionEffects(candidate.value);
+          proposal.interaction_anchor_digest = interactionAnchorDigest(base.image, planning);
         } else {
           proposal.declared_effects = genericRemixEffects(action, planning.anchor_id);
           const check = applyGenericRemixTransition(base.image, action, planning, canonicalDigest(proposal));
@@ -1281,6 +1282,9 @@ export class TurnService {
     const genericRemix = isGenericNative(checkpoint)
       ? this.genericPlanning(access, image, Boolean(beta && image.checkpoint.branch_id === beta.modified)).planning
       : undefined;
+    if (genericRemix && proposal.operations.some(isInteractiveRemix)) {
+      genericRemix.interaction_anchor_digest = interactionAnchorDigest(image, genericRemix);
+    }
     return ok({ ...image.snapshot, entities: entities.value, native: native.value, compiler_context: compiler,
       ...(extension ? { extension_anchor: extension } : {}),
       ...(openingEligible ? { opening_presentation: { eligible: true,

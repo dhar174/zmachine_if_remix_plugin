@@ -7,7 +7,7 @@ import { maxGroundedClaims } from "./read-contracts.ts";
 import type { inspectionQuery, GroundedClaim, NarrationCheck } from "./read-contracts.ts";
 import type { receiptView } from "./session-contracts.ts";
 
-import { GenericBehaviorStep, GenericExamination, GenericRemixEvent, GenericSpeechRecord } from "../turn/generic-remix-contracts.ts";
+import { GenericBehaviorStep, GenericExamination, GenericOffer, GenericRemixEvent, GenericSpeechRecord } from "../turn/generic-remix-contracts.ts";
 import type { Json } from "../contracts.ts";
 
 const interactionBody = z.object({
@@ -72,13 +72,25 @@ export function groundedReceipt(record: DurableReceipt, transition: { image: Tur
   }
   const interaction = receipt.visibility === "player" && committedInteraction(record, transition.events ?? []);
   if (interaction && interaction.event.kind === "remix.interact") {
-    const { event, eventId, changes } = interaction;
+    const { event, eventId, changes, examination } = interaction;
     const add = (claim: Claim["claim"], evidence = eventId) => {
       const entry = { evidence_id: evidence, claim };
       priority.set(canonicalJson(entry), entry);
     };
     add({ kind: "remix.interact", verb: event.verb, ...(event.target_id ? { target_id: event.target_id } : {}) });
+    if (examination) {
+      add({ kind: "remix.examination", timing: examination.timing, target: examination.target });
+      for (const fact of examination.facts.slice(0, 16)) {
+        add({ kind: "remix.observed_fact", timing: examination.timing, fact });
+      }
+    }
     for (const change of changes) {
+      const offer = GenericOffer.safeParse(change.after);
+      if (change.before === null && offer.success && offer.data.anchor_id === event.anchor_id &&
+          offer.data.status === "open" && offer.data.recipient_id === "remix:player" &&
+          offer.data.created_at_revision === receipt.revision) {
+        add({ kind: "remix.offer.created", offer: offer.data }, change.id);
+      }
       const speech = GenericSpeechRecord.safeParse(change.after);
       if (speech.success && speech.data.id === event.speech_id) {
         add({ kind: "speech", speaker: speech.data.speaker_id, text: speech.data.text }, change.id);
@@ -131,6 +143,9 @@ function summary(receipt: Receipt, claims: Claim[]): string {
       case "overlay.connect": lines.push("A passage connects " + claim.from + " to " + claim.to + "."); break;
       case "inventory.transfer": lines.push(claim.item + " changed hands."); break;
       case "offer.created": lines.push(claim.giver + " offered " + claim.item + "."); break;
+      case "remix.offer.created": lines.push(claim.offer.description); break;
+      case "remix.examination": lines.push(claim.target.description ?? claim.target.label); break;
+      case "remix.observed_fact": lines.push(claim.fact.value); break;
       case "remix.navigate": lines.push("Remix action (" + claim.transition + (claim.target_id ? ": " + claim.target_id : "") + ") was recorded."); break;
       case "remix.interact": lines.push(claim.summary ?? ("Remix interaction (" + claim.verb + (claim.target_id ? ": " + claim.target_id : "") + ") was recorded.")); break;
       case "native.output":
