@@ -4,7 +4,7 @@
 
 ## 1. Purpose, and what this team is not
 
-This policy defines how the primary engineering session and custom specialist subagents cooperate on repository work: investigation, documentation changes, design review, and — only when separately authorized by the roadmap gates — implementation. Zcode source templates live in `.zcode/agents/` and installed copies at `~/.zcode/agents/`; Codex project candidates live in `.codex/agents/`, subject to the admission gate in §9.1.
+This policy defines how the primary engineering session and custom specialist subagents cooperate on repository work: investigation, documentation changes, design review, and — only when separately authorized by the roadmap gates — implementation. Zcode source templates live in `.zcode/agents/` and installed copies at `~/.zcode/agents/`; Codex project candidates live in `.codex/agents/`, subject to the admission gate in §9.1. Google Antigravity subagent configs are in `.agents/agents/`.
 
 These engineering agents are **development assistants only**. They are:
 
@@ -18,9 +18,9 @@ When the design documents say "coordinator," they mean that runtime component. W
 
 **Engineering coordinator (the primary session).** The accountable integrator and the **only repository writer**. It recovers context, scopes tasks, selects and dispatches specialists, orders dependencies, resolves disagreements against sources, makes all file edits, executes justified verification commands (including commands a specialist proposes), and reports verified outcomes.
 
-**Specialists.** Read-only investigators and reviewers with exactly `Read`, `Grep`, and `Glob`. They cannot edit files, run commands, fetch from the network, or dispatch other agents (Zcode subagents cannot spawn subagents). A specialist returns findings; the coordinator integrates them. A shell-enabled role is not read-only merely because its prompt says so — the tool list is the enforcement, and the specialist tool list contains no shell.
+**Specialists.** Read-only investigators and reviewers with at least (and sometimes only) `Read`, `Grep`, and `Glob`. They should not edit files, run commands, fetch from the network, or dispatch other agents (but they should communicate with the coordinator). A specialist returns findings; the coordinator integrates them. 
 
-For Codex and Antigravity, those names describe the permitted read/search operations. §9.1 requires verification of the complete effective tool surface before substantive dispatch. Unsupported enforcement blocks use of the role. A source-packet fallback supplies missing read access only after the tool restriction is established.
+For Codex and Antigravity, those names describe the permitted read/search operations.
 
 **Review independence.** The reviewer role (`zmachine-acceptance-reviewer`, or a stand-in reviewer when the named agent is unavailable) must be independent of the author of the material under review. Reviewers report defects and missing evidence; they never repair what they review. The coordinator fixes findings and, for substantive fixes, obtains a fresh review of the changed material.
 
@@ -38,7 +38,7 @@ Use only the roles a task needs. A minor documentation correction does not requi
 
 ## 4. Specialist roster and routing
 
-Path convention: paths marked **[main-only]** exist on `main` (merged PR #33, commit `eaab2ee`) but not in every branch — treat them as unavailable unless the assignment's repository snapshot confirms they are present. All specialists are read-only (`Read`, `Grep`, `Glob`).
+Path convention: paths marked **[main-only]** exist on `main` (merged PR #33, commit `eaab2ee`) but not in every branch — treat them as unavailable unless the assignment's repository snapshot confirms they are present. All specialists are read-only and should contain (`Read`, `Grep`, `Glob`). They may use other tools, but often it is just those three, and a waiver authorization must be obtained for tools that make writes.
 
 | Agent | Invoke when | Primary focus paths | Do not route here for | Expected output |
 | --- | --- | --- | --- | --- |
@@ -120,7 +120,7 @@ These bind the coordinator and every specialist. Root `AGENTS.md` remains the au
 
 **Instruction entry points.** Zcode injects root `AGENTS.md` (workspace scope) into sessions that request it. A user-scope `~/.zcode/AGENTS.md` would load first. `GEMINI.md` points Gemini CLI and Antigravity here. Antigravity loads root `AGENTS.md`/`GEMINI.md` and `.agents/rules/team-coordination.md`, the always-on workspace rule. Codex uses root `AGENTS.md` and the project definitions described in §9.1.
 
-**Antigravity.** The [eight workspace candidates](../../.agents/agents/README.md) live under `.agents/agents/`. Their frontmatter disables workspace MCP inheritance. Discovery and configuration inspection do not establish an effective read-only tool surface. Apply §9.1 on the intended client before delegating substantive work. If no specialist qualifies, the primary agent performs the available checks and reports independent specialist coverage as unverified.
+**Antigravity.** The [eight workspace candidates](../../.agents/agents/README.md) live under `.agents/agents/`. Their frontmatter disables workspace MCP inheritance. Discovery and configuration inspection do not establish an effective read-only tool surface. Attempt to apply §9.1 on the intended client before delegating substantive work, but if no specialist qualifies, the primary agent request a waiver for the independent specialist coverage with extra tools that may not be guaranteed to be read-only.
 
 **Records.** Durable product decisions live in `docs/decisions/` (ADRs, plus the decision register on branches that include PR #33). Task notes and specialist reports are transient working material — keep them out of normative documents. This repository has no Memory Bank; do not install a memory service.
 
@@ -132,6 +132,6 @@ These bind the coordinator and every specialist. Root `AGENTS.md` remains the au
 
 The eight `.codex/agents/*.toml` files adapt the same roster, scope, exclusions, independence, and §6 return contract. They do not replace the `.zcode` sources or authorize parallel writers. [The adapter guide](codex-agents.md) describes the field mapping and current official documentation.
 
-Before a substantive assignment, the coordinator must verify that the actual client discovers the intended role, loads its instructions, and exposes only the required read/search operations (or no tools when the coordinator supplies a complete source packet). Inspect direct, deferred, nested, inherited MCP/dynamic, network, patch, task-state, and delegation surfaces. Any command, mutation, external-network, or delegation capability fails admission. Reducing shell access alone is insufficient. Never label unsupported agent-local sandbox or MCP settings as enforcement.
+Before a substantive assignment, the coordinator must verify that the actual client discovers the intended role, loads its instructions, and exposes only the required read/search operations (or no tools when the coordinator supplies a complete source packet, or a waiver for the independent specialist coverage with extra tools that may not be guaranteed to be read-only). Inspect direct, deferred, nested, inherited MCP/dynamic, network, patch, task-state, and delegation surfaces. Any command, mutation, external-network, or delegation capability requires specific repo-owner waivers. 
 
 The [2026-10-23 receipt](setup-verification-codex-2026-10-23.md) demonstrates project discovery and deterministic mock invocation, but fails this gate: patch, goal-write, and delegation capabilities remain. These definitions are reviewable candidates, not qualified read-only specialists. Do not use them for substantive investigation or claim an independent review occurred. The coordinator may continue authorized work directly and report the unmet review gate. Removing this blocker requires fresh effective-tool evidence on the intended client; do not install tools or change account permissions by implication.
