@@ -24,4 +24,11 @@ Use a purpose-written redistributable fixture for host trials. Keep private stor
 
 Separate written source, registered/installed tooling, host discovery, successful invocation, and verified user-visible behavior. Record the actual host/client/model and tested platform; do not infer mobile support from desktop or live-model quality from mocks. Publish a provider, endpoint, deployment, or compatibility claim only within the task's authorization and observed evidence.
 
+## Keep client packages, config, and Modified Play display aligned
+
+- **ChatGPT `.app.json` app IDs:** strip any `plugin_` prefix before packaging; ChatGPT accepts only `asdk_app_`, `connector_`, or `templated_apps_` followed by `[A-Za-z0-9]` and `[A-Za-z0-9_-]*`.
+- **ChatGPT and Gemini skill parity:** when changing `plugin/skills/*/SKILL.md` or `plugin/references/fixture-mcp.v1.md`, mirror the update into `gemini/skills/*/SKILL.md` and every `gemini/skills/*/references/fixture-mcp.v1.md` copy while keeping each client's relative link paths (`../../references/fixture-mcp.v1.md` in `plugin/` vs `references/fixture-mcp.v1.md` in `gemini/`). Keep tool protocol changes additive.
+- **Strict startup config:** `start.ts` (`configSchema`) and `auth.ts` (`authConfig`) use `z.strictObject(...)` and collapse startup errors into a single generic message; check unknown keys, exact `transfer_key_env` hex key presence, and `native-worker-image.json` identity before assuming a database fault.
+- **Modified Play receipts:** attach `generic_remix` on ordinary Modified Play receipts so the host can display the active remix presentation without an extra context read, while keeping raw `native_output` unaltered and available separately.
+
 Relevant regressions: A11–A12, A33, A37–A42; S03, S08–S09, S11–S12, S24. In a host-only probe, keep mutations harmless and fixture-scoped; it does not authorize the product editor or native bridge.

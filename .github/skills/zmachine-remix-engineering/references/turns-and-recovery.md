@@ -40,7 +40,14 @@ Restore game state into a fresh monotonic session generation/head. Preserve hist
 
 Reject wrong story/runtime/schema, corrupt bytes, unsupported pending input, and failed migration without changing the active session. Migrate through a tested new copy/revision rather than reinterpreting bytes in place. Mark stale transcript events; rollback cannot erase spoilers the user/model has already seen.
 
-SQLite turn storage (`PRAGMA user_version = 6`) maintains derived `active_lineage` / `active_lineage_meta` tables (generational backfill, O(log N) ordinal slice totals, `has_stale` incremental pruning) alongside `TurnImage.generic_remix` (Option A) so long-lineage transcript reads and restores stay strictly bounded without touching `engine/src/native/`.
+SQLite turn storage (`PRAGMA user_version = 6`) maintains derived `active_lineage` / `active_lineage_meta` tables (generational backfill, O(log N) ordinal slice totals, `has_stale` incremental pruning) alongside `TurnImage.generic_remix` (Option A) so long-lineage transcript reads and restores stay strictly bounded without touching `engine/src/native/`. Serialized `TurnImage` JSON in the `checkpoints` table lives in column `body` (not `data`).
+
+## Preserve generic remix invariants across TypeScript, Zod, and uncertain room identity
+
+- **JSON/optionality discipline:** omit unset optional properties instead of leaving explicit `undefined` keys on objects validated by `z.json()`. Under `exactOptionalPropertyTypes: true`, annotate optional helper parameters receiving Zod-parsed outputs with `| undefined`.
+- **Effect entity prefixes:** `TurnProposal` `EntityId` values require `^(native|remix):`; map bare `"checkpoint"` anchors to `"remix:checkpoint"` in `EffectRef`s.
+- **Uncertain or reused rooms:** do not silently discard approved `rooms` or `checkpoint_presentation` edits on in-place commands (`look`) or dynamic room reuse; suspend checkpoint-scoped artifacts (`checkpoint_suspended: true`) and surface `generic_remix.limitation` until room identity is verified again.
+- **Unsupported overlay fields:** reject unsupported fields (such as `notes` on overlay `location` entities) rather than dropping them and committing a no-op diff.
 
 ## Prove crash and retry behavior
 

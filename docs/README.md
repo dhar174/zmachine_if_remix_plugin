@@ -31,6 +31,8 @@ Agent-assisted engineering work (Zcode specialist subagents) is configured separ
 - [agents/team-coordination.md](agents/team-coordination.md) — canonical coordination policy: roles, routing table, assignment and return contracts, shared invariants, platform loading behavior.
 - [agents/README.md](agents/README.md) — roster, installation into `~/.zcode/agents/`, invocation examples, and the fresh-session verification checklist.
 - `.zcode/agents/` (repository root) — versioned source templates for the specialist definitions; installed copies are not stored in the repository.
+- `.agents/plugins/zmachine-ops/` (repository root) — Antigravity workspace plugin bundling MCP server setup, ChatGPT/Gemini client parity, and BorgBrain staging/Docker packaging rules and skills without machine-local paths or secrets.
+- [contracts/operator-environment-variables.md](contracts/operator-environment-variables.md) — reference for `ZIRP_*`, secret/tunnel, runtime override, and packaging/rehearsal environment variables used across MCP servers, staging/beta packaging, and Gemini/ChatGPT parity.
 
 ## Evidence records
 
