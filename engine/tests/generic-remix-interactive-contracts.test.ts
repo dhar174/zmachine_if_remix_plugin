@@ -1004,7 +1004,7 @@ void test("#118 replay cannot move a label-resolved interaction to a different n
 
   const next = makeTurnImage(state, { revision: 3 });
   next.snapshot.policy.story_sha256 = storySha;
-  next.checkpoint.checkpoint_id = "checkpoint:examined";
+  next.checkpoint.checkpoint_id = TurnImage.shape.checkpoint.shape.checkpoint_id.parse("checkpoint:examined");
   const proposal = { ...prior.snapshot.head, request_id: phase2Play.requestId, version: "1.0.0", mode: "PLAY",
     operations: [visible], declared_effects: interactionEffects(chosen.value), amendment: null,
     interaction_anchor_digest: interactionAnchorDigest(prior, anchor) };
