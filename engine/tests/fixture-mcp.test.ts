@@ -4204,6 +4204,142 @@ void test("generic Z5 Edit customizes opening scene, isolates Original, clears o
   }
 });
 
+void test("#118 Generic Z5 interactions authorize, replay and restore an approved local offer", async () => {
+  const story = readFileSync(new URL("../../tests/fixtures/zmachine/two-room/two-room.z5", import.meta.url));
+  const directory = mkdtempSync(join(tmpdir(), "zirp-generic-interaction-"));
+  const database = join(directory, "fixture.sqlite");
+  let fault: FaultPoint | undefined;
+  const open = () => harness(directory, true, (point) => {
+    if (point === fault) {
+      fault = undefined;
+      throw new Error("Injected interaction publication failure");
+    }
+  }, "native-z5", Date.now, true, false, undefined, true);
+  let fixture = await open();
+  try {
+    const { original, modified } = take(await fixture.service.uploadBeta(owner, randomUUID(), "original", story));
+    const ref = { version, session_id: modified.session_id, branch_id: modified.branch_id };
+    const read = async () => context.parse(await fixture.call("get_turn_context", ref)).context;
+    const args = async (request_id: string, action: object) => ({ version, target: { ...(await read()).head, request_id }, action });
+    const play = (request: Awaited<ReturnType<typeof args>>) => fixture.call("play_adventure_turn", request);
+    const inspect = async (result: { request_id: string; generation_id: string }) =>
+      inspection.parse(await fixture.call("inspect_session", { ...ref,
+        query: { kind: "receipt", request_id: result.request_id, generation_id: result.generation_id } })).receipts[0];
+    const stageEdit = async (id: string, action: object) => {
+      const request = await args(id, action);
+      const raw = await fixture.call("prepare_turn", request);
+      const stage = prepared.safeParse(raw);
+      assert.ok(stage.success, JSON.stringify(raw));
+      return { ...request, candidate_id: stage.data.candidate_id, diff_digest: stage.data.diff_digest };
+    };
+    const approve = async (edit: Awaited<ReturnType<typeof stageEdit>>) =>
+      assert.equal((await fixture.post("/approve", { candidate: edit.candidate_id, digest: edit.diff_digest })).status, 200);
+    const commit = (request: Awaited<ReturnType<typeof stageEdit>>) => fixture.call("commit_turn", request);
+    assert.equal((await fixture.post("/beta-version", { ...original, version: "edit", origin: "current" })).status, 303);
+    for (const [id, entity_kind, label] of [["request:person", "character", "Keeper"], ["request:item", "item", "Coin"]]) {
+      const edit = await stageEdit(id!, { kind: "remix.entity", op: "add", entity_kind, label });
+      await approve(edit);
+      assert.equal(outcome.parse(await commit(edit)).status, "COMMITTED");
+    }
+    const authored = await read();
+    const keeper = authored.generic_remix?.room_entities.find(({ label }) => label === "Keeper")?.id;
+    const coin = authored.generic_remix?.room_entities.find(({ label }) => label === "Coin")?.id;
+    assert.ok(keeper && coin);
+    const privateFact = await stageEdit("request:owner-fact", {
+      kind: "remix.fact", op: "set", subject: keeper, field: "secret:keeper", value: "Owner-only canary", visibility: "owner",
+    });
+    await approve(privateFact);
+    assert.equal(outcome.parse(await commit(privateFact)).status, "COMMITTED");
+    const rule = {
+      version, id: "behavior:keeper-offer", owner_id: keeper, when: { kind: "speech", topic: "topic:coin" },
+      conditions: [{ kind: "item.held", item_id: coin, holder_id: keeper }],
+      effects: [
+        { kind: "offer.create", giver_id: keeper, recipient_id: "remix:player", item_id: coin, description: "Take the coin back." },
+        { kind: "belief.record", actor_id: keeper, topic: "topic:coin", summary: "Owner-only belief canary" },
+      ],
+    };
+    const ruleEdit = await stageEdit("request:offer-rule", { kind: "remix.rule", op: "install", rule });
+    assert.equal(outcome.parse(await commit(ruleEdit)).status, "NEEDS_APPROVAL");
+    const review = await fixture.get("/candidate?id=" + encodeURIComponent(ruleEdit.candidate_id));
+    assert.equal(review.status, 200);
+    assert.match(await review.text(), /Generic remix change.*remix.rule/u);
+    await approve(ruleEdit);
+    const beforeRule = await read();
+    fault = "before_commit";
+    assert.equal(outcome.parse(await commit(ruleEdit)).status, "ABORTED");
+    assert.deepEqual(await read(), beforeRule);
+    assert.equal(outcome.parse(await commit(ruleEdit)).status, "COMMITTED");
+    assert.equal((await fixture.post("/beta-version", { ...modified, version: "modified" })).status, 303);
+    assert.ok((await read()).operations.includes("remix.interact"));
+
+    const examined = receipt.parse(await play(await args("request:examine-keeper",
+      { kind: "remix.interact", verb: "examine", target_id: keeper }))).receipt;
+    assert.equal(examined.time_cost, 0);
+    assert.equal(examined.generic_examination?.target.id, keeper);
+    assert.doesNotMatch(JSON.stringify(examined), /Owner-only/u);
+    assert.equal(outcome.parse(await play(await args("request:take-coin",
+      { kind: "remix.navigate", transition: "take", target_id: coin }))).status, "COMMITTED");
+    const given = receipt.parse(await play(await args("request:give-coin",
+      { kind: "remix.interact", verb: "give", item_id: coin, recipient_id: keeper }))).receipt;
+    assert.ok(given.grounded_claims?.some(({ claim }) => claim.kind === "inventory.transfer" && claim.item === coin));
+    assert.equal(given.time_cost, 1);
+
+    const before = await read();
+    const denied = await args("request:ungranted", { kind: "remix.interact", verb: "talk", target_id: keeper, text: "Hello.",
+      proposed_effects: [{ kind: "relationship.set", actor_id: keeper, target_id: "remix:player", stance: "allied" }] });
+    assert.equal(outcome.parse(await play(denied)).status, "POLICY_CONFLICT");
+    assert.deepEqual(await read(), before);
+    const ask = await args("request:ask-coin", { kind: "remix.interact", verb: "talk", target_id: keeper, topic: "topic:coin", text: "May I have the coin back?" });
+    fault = "before_commit";
+    assert.equal(outcome.parse(await play(ask)).status, "ABORTED");
+    assert.deepEqual(await read(), before);
+    const [spoken, duplicate] = (await Promise.all([play(ask), play(ask)])).map((raw) => receipt.parse(raw).receipt);
+    assert.ok(spoken);
+    assert.deepEqual(duplicate, spoken);
+    assert.deepEqual(await inspect(spoken), spoken);
+    assert.equal(spoken.generic_remix?.recent_speech?.length, 1);
+    assert.ok(spoken.grounded_claims?.some(({ claim }) => claim.kind === "speech" && claim.text === "May I have the coin back?"));
+    assert.doesNotMatch(JSON.stringify(spoken), /Owner-only|behavior:keeper-offer/u);
+    const offer = spoken.generic_remix?.pending_offers?.[0];
+    assert.ok(offer);
+    const saveId = await saveCombined(fixture, (await read()).head, "request:pending-coin-save");
+    const accept = await args("request:accept-coin", { kind: "remix.interact", verb: "offer.accept", offer_id: offer.id });
+    const accepted = receipt.parse(await play(accept)).receipt;
+    assert.equal(accepted.generic_remix?.pending_offers, undefined);
+    assert.deepEqual(accepted.generic_remix?.remix_inventory.map(({ id }) => id), [coin]);
+    assert.deepEqual(receipt.parse(await play(accept)).receipt, accepted);
+    const staleOffer = await play({ ...accept, target: { ...accept.target, request_id: "request:stale-coin" } });
+    assert.equal(outcome.parse(staleOffer).status, "STALE_REVISION");
+    assert.equal(outcome.parse(await play({ ...accept, action: { ...accept.action, verb: "offer.decline" } })).status, "VALIDATION_FAILED");
+
+    await fixture.close();
+    fixture = await open();
+    assert.deepEqual(await inspect(spoken), spoken);
+    assert.equal((await fixture.post("/beta-load", { ...(await read()).head, save_id: saveId, request_id: "request:restore-coin" })).status, 303);
+    const restored = await read();
+    assert.equal(restored.generic_remix?.pending_offers?.[0]?.id, offer.id);
+    assert.equal(restored.generic_remix?.recent_speech?.[0]?.text, "May I have the coin back?");
+    assert.equal(restored.generic_remix?.remix_inventory.length, 0);
+    assert.notEqual(restored.head.generation_id, spoken.generation_id);
+    const decline = await args("request:decline-after-restore", { kind: "remix.interact", verb: "offer.decline", offer_id: offer.id });
+    assert.equal(outcome.parse(await play(decline)).status, "COMMITTED");
+
+    const db = new DatabaseSync(database);
+    try {
+      assert.equal(db.prepare("UPDATE events SET body=json_set(body, '$.reads[0].digest', 'wrong') WHERE id=?")
+        .run(spoken.event_ids[0]!).changes, 1);
+      const tampered = await inspect(spoken);
+      assert.ok(!tampered?.grounded_claims?.length);
+      assert.ok(!tampered?.event_ids.length);
+    } finally {
+      db.close();
+    }
+  } finally {
+    await fixture.close();
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
 void test("generic Z5 Edit Anywhere customizes mid-game rooms across revisits, anchors entities and overlay rooms, and restores cleanly", async () => {
   const twoRoom = readFileSync(new URL("../../tests/fixtures/zmachine/two-room/two-room.z5", import.meta.url));
   const directory = mkdtempSync(join(tmpdir(), "zirp-generic-anywhere-"));
@@ -5611,7 +5747,7 @@ void test("#120 re-review regressions: lossless multibyte input pagination, boun
   }
 });
 
-void test("#118 Phase 1 MCP fail-closed gate: remix.rule and remix.interact return CAPABILITY_MISSING without mutating head", async () => {
+void test("#118 MCP contracts advertise typed actions and reject authority or ownership violations without mutating head", async () => {
   const story = readFileSync(new URL("../../tests/fixtures/zmachine/two-room/two-room.z5", import.meta.url));
   const directory = mkdtempSync(join(tmpdir(), "zirp-issue-118-p1-"));
   const fixture = await harness(directory, true, undefined, "native-z5", Date.now, true, false, undefined, true);
@@ -5662,7 +5798,7 @@ void test("#118 Phase 1 MCP fail-closed gate: remix.rule and remix.interact retu
     assert.equal(receipt.parse(await fixture.call("commit_turn", { ...addChar, candidate_id: stage.candidate_id, diff_digest: stage.diff_digest })).receipt.status, "COMMITTED");
 
     const editorBefore = await read(modified);
-    const ruleOutcome = outcome.parse(await fixture.call("prepare_turn", {
+    const ruleRequest = {
       version,
       target: { ...editorBefore.head, request_id: "request:p1-rule-blocked" },
       action: {
@@ -5677,20 +5813,23 @@ void test("#118 Phase 1 MCP fail-closed gate: remix.rule and remix.interact retu
           effects: [{ kind: "belief.record", actor_id: "remix:barnaby", topic: "topic:hello", summary: "Player greeted Barnaby." }],
         },
       },
-    }));
-    assert.equal(ruleOutcome.status, "CAPABILITY_MISSING");
+    };
+    const ruleStage = prepared.parse(await fixture.call("prepare_turn", ruleRequest));
+    const unapproved = await fixture.call("commit_turn", { ...ruleRequest,
+      candidate_id: ruleStage.candidate_id, diff_digest: ruleStage.diff_digest });
+    assert.equal(outcome.parse(unapproved).status, "NEEDS_APPROVAL");
     assert.equal((await read(modified)).head.expected_revision, editorBefore.head.expected_revision);
 
-    // Switch to Play Modified and confirm remix.interact fails closed for both remix:* and native:* targets.
+    // Switch to Play Modified and confirm ambiguity and native ownership leave the head unchanged.
     assert.equal((await fixture.post("/beta-version", { ...modified, version: "modified" })).status, 303);
     const playBefore = await read(modified);
     const storedBefore = readStored(modified);
     const talkOutcome = outcome.parse(await fixture.call("play_adventure_turn", {
       version,
       target: { ...playBefore.head, request_id: "request:p1-talk-blocked" },
-      action: { kind: "remix.interact", verb: "talk", target_id: "remix:barnaby", text: "Hello!" },
+      action: { kind: "remix.interact", verb: "talk", target_id: "remix:absent", text: "Hello!" },
     }));
-    assert.equal(talkOutcome.status, "CAPABILITY_MISSING");
+    assert.equal(talkOutcome.status, "NEEDS_CLARIFICATION");
     const nativeUseOutcome = outcome.parse(await fixture.call("play_adventure_turn", {
       version,
       target: { ...playBefore.head, request_id: "request:p1-native-use-blocked" },

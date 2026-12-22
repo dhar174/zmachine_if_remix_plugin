@@ -1,4 +1,4 @@
-import type { z } from "zod";
+import { z } from "zod";
 import { canonicalDigest, canonicalJson } from "../contracts.ts";
 import type { DurableReceipt, TurnImage } from "../turn/contracts.ts";
 import { worldView } from "../world/model.ts";
@@ -6,6 +6,29 @@ import { worldNoteProof } from "../world/projection.ts";
 import { maxGroundedClaims } from "./read-contracts.ts";
 import type { inspectionQuery, GroundedClaim, NarrationCheck } from "./read-contracts.ts";
 import type { receiptView } from "./session-contracts.ts";
+
+import { GenericBehaviorStep, GenericExamination, GenericRemixEvent, GenericSpeechRecord } from "../turn/generic-remix-contracts.ts";
+import type { Json } from "../contracts.ts";
+
+const interactionBody = z.object({
+  kind: z.literal("remix.interaction-commit"),
+  event: GenericRemixEvent,
+  examination: GenericExamination.optional(),
+  changes: z.array(z.object({
+    id: GenericBehaviorStep.shape.result_id,
+    field: GenericBehaviorStep.shape.effect,
+    origin: z.object({ kind: z.enum(["action", "proposal", "rule"]), ruleId: GenericBehaviorStep.shape.rule_id.optional() }),
+    before: z.json(),
+    after: z.json(),
+  })).max(48),
+});
+
+export function committedInteraction(record: DurableReceipt, rows: readonly Json[]) {
+  if (record.generic_remix?.semantics !== "interactive-v1") return;
+  const evidence = interactionBody.safeParse(rows[0]);
+  const eventId = record.receipt.event_ids[0];
+  if (evidence.success && eventId) return { ...evidence.data, eventId };
+}
 
 type Claim = z.infer<typeof GroundedClaim>;
 type Receipt = z.infer<typeof receiptView>;
@@ -27,7 +50,7 @@ function chunkCodePoints(text: string, maxUnits: number): string[] {
   return chunks;
 }
 
-export function groundedReceipt(record: DurableReceipt, transition: { image: TurnImage; worldChanged: boolean }) {
+export function groundedReceipt(record: DurableReceipt, transition: { image: TurnImage; worldChanged: boolean; events?: readonly Json[] }) {
   const receipt = record.receipt;
   const generatedScene = record.bridge?.transition === "bridge.generate" ? record.bridge.scene : undefined;
   const world = transition.worldChanged || generatedScene ? transition.image.snapshot.world : undefined;
@@ -45,6 +68,27 @@ export function groundedReceipt(record: DurableReceipt, transition: { image: Tur
           ...(op.target_id ? { target_id: op.target_id } : {}) },
       } satisfies Claim;
       priority.set(canonicalJson(navClaim), navClaim);
+    }
+  }
+  const interaction = receipt.visibility === "player" && committedInteraction(record, transition.events ?? []);
+  if (interaction && interaction.event.kind === "remix.interact") {
+    const { event, eventId, changes } = interaction;
+    const add = (claim: Claim["claim"], evidence = eventId) => {
+      const entry = { evidence_id: evidence, claim };
+      priority.set(canonicalJson(entry), entry);
+    };
+    add({ kind: "remix.interact", verb: event.verb, ...(event.target_id ? { target_id: event.target_id } : {}) });
+    for (const change of changes) {
+      const speech = GenericSpeechRecord.safeParse(change.after);
+      if (speech.success && speech.data.id === event.speech_id) {
+        add({ kind: "speech", speaker: speech.data.speaker_id, text: speech.data.text }, change.id);
+      }
+      const item = z.object({ id: z.string(), kind: z.literal("item"), location_id: z.string() });
+      const from = item.safeParse(change.before);
+      const to = item.safeParse(change.after);
+      if (from.success && to.success && change.field.field === "inventory:holder") {
+        add({ kind: "inventory.transfer", item: to.data.id, from: from.data.location_id, to: to.data.location_id }, change.id);
+      }
     }
   }
   if (receipt.visibility === "player" && receipt.native_output.length > 0 &&

@@ -257,7 +257,8 @@ function archiveSuspendedCheckpoint(state: GenericRemixState): GenericRemixState
   return candidate.success ? candidate.data : undefined;
 }
 
-export function genericRemixEffects(action: GenericRemixAction, anchor_id: GenericAnchorId) {
+export function genericRemixEffects(action: Exclude<GenericRemixAction, { kind: "remix.rule" | "remix.interact" }>,
+  anchor_id: GenericAnchorId) {
   const anchorEntity = anchor_id === "checkpoint" ? "remix:checkpoint" : anchor_id;
   if (action.kind === "presentation.scene") {
     return [{ entity_id: anchorEntity, field: "presentation:scene", change: "write" as const }];
@@ -267,17 +268,6 @@ export function genericRemixEffects(action: GenericRemixAction, anchor_id: Gener
   }
   if (action.kind === "remix.fact") {
     return [{ entity_id: action.subject === "room" ? anchorEntity : action.subject, field: action.field, change: "write" as const }];
-  }
-  if (action.kind === "remix.rule") {
-    return [{ entity_id: action.rule?.owner_id ?? anchorEntity, field: `remix:rule:${action.op}`, change: "write" as const }];
-  }
-  if (action.kind === "remix.interact") {
-    const target = ("target_id" in action && action.target_id)
-      ? action.target_id
-      : ("item_id" in action && action.item_id)
-        ? action.item_id
-        : anchorEntity;
-    return [{ entity_id: target, field: `remix:interact:${action.verb}`, change: "write" as const }];
   }
   return [{ entity_id: action.target_id ?? anchorEntity, field: `remix:${action.transition}`, change: "write" as const }];
 }
@@ -921,7 +911,7 @@ export function genericRemixImageValid(image: TurnImage): boolean {
 }
 
 export function projectGenericRemixContext(image: TurnImage, inspection: GenericNativeInspection | undefined,
-  editor: boolean, legacyCandidate?: NativeRoomId): GenericRemixContext | undefined {
+  editor: boolean, legacyCandidate?: NativeRoomId, canInteract = true): GenericRemixContext | undefined {
   const state = image.generic_remix;
   const { scope, anchor_id, persists_on_revisit } = resolveCurrentAnchor(state, inspection, legacyCandidate);
   if (!state && scope === "checkpoint" && !editor) return undefined;
@@ -973,6 +963,45 @@ export function projectGenericRemixContext(image: TurnImage, inspection: Generic
     ? scopedBeliefs.filter((belief): belief is OwnerOnlyBelief => belief.visibility === "owner").slice(-64)
     : [];
 
+  const actors = new Set<string>([genericRemixPlayer, ...roomEntities.filter(({ kind }) => kind === "character").map(({ id }) => id)]);
+  const pendingOffers = checkpointSuspended ? [] : (state?.offers ?? []).filter((offer) =>
+    offer.anchor_id === anchor_id && offer.status === "open" && offer.recipient_id === genericRemixPlayer &&
+    actors.has(offer.giver_id) && offer.created_at_revision <= image.checkpoint.revision);
+  const recentSpeech = checkpointSuspended ? [] : (state?.speech_log ?? [])
+    .filter((speech) => speech.anchor_id === anchor_id && speech.witness_ids.includes(genericRemixPlayer)).slice(-32);
+  const relationships = (state?.relationships ?? []).filter(({ actor_id, target_id }) =>
+    actors.has(actor_id) && actors.has(target_id) && (editor || actor_id === genericRemixPlayer || target_id === genericRemixPlayer))
+    .slice(-64).map((relationship) => {
+      if (editor) return relationship;
+      const { actor_id, target_id, stance, updated_at_revision } = relationship;
+      return { actor_id, target_id, stance, updated_at_revision };
+    });
+  const available: NonNullable<GenericRemixContext["available_interactions"]> = [];
+  if (canInteract && !editor && image.checkpoint.native_state.pending_input.kind !== "halted") {
+    const carried = new Set(remixInventory.map(({ id }) => id));
+    const eligible = entities.filter((entity) => carried.has(entity.id) || (!checkpointSuspended &&
+      (entity.kind === "location" ? entity.id === anchor_id || entity.anchor_id === anchor_id : entity.location_id === anchor_id)));
+    for (const { id, label, kind } of eligible.slice(0, 64)) {
+      const verbs: typeof available[number]["verbs"] = ["examine"];
+      if (kind === "character") {
+        verbs.push("talk");
+        if (carried.size > 0) verbs.push("give");
+        const fromActor = pendingOffers.filter(({ giver_id }) => giver_id === id);
+        if (fromActor.length) verbs.push("offer.decline");
+        if (fromActor.some(({ item_id, requested_item_id }) =>
+          (!item_id || entities.some((entity) => entity.kind === "item" && entity.id === item_id && entity.location_id === id)) &&
+          (!requested_item_id || carried.has(requested_item_id)))) verbs.push("offer.accept");
+      } else if (kind === "item") {
+        verbs.push("use");
+        if (!checkpointSuspended) verbs.push(carried.has(id) ? "drop" : "take");
+      } else if (id === overlay?.room_id && roomFacts.some((fact) =>
+        fact.subject_id === id && fact.visibility === "player" && fact.field.startsWith("feature:"))) {
+        verbs.push("feature");
+      }
+      available.push({ entity_id: id, label, kind, verbs });
+    }
+  }
+
   const hasDynamicSuspended = scope === "checkpoint" && Boolean(state?.dynamic_rooms.some((n) =>
     Object.keys(state.rooms).some((id) => id.endsWith(`:room:${n}`)) ||
     state.entities.some((e) => (e.kind === "location" ? e.anchor_id : e.location_id).endsWith(`:room:${n}`))));
@@ -992,7 +1021,8 @@ export function projectGenericRemixContext(image: TurnImage, inspection: Generic
   const limitation = limitationParts.length ? limitationParts.join(" ") : undefined;
 
   const hasContent = Boolean(scene_presentation || activeOverlayEntity || roomEntities.length > 0 ||
-    remixInventory.length > 0 || roomFacts.length > 0 || visibleBeliefs.length > 0 || ownerBeliefs.length > 0 || limitation);
+    remixInventory.length > 0 || roomFacts.length > 0 || visibleBeliefs.length > 0 || ownerBeliefs.length > 0 ||
+    pendingOffers.length > 0 || recentSpeech.length > 0 || relationships.length > 0 || limitation);
   if (!hasContent && scope === "checkpoint") return undefined;
 
   const payload = {
@@ -1016,6 +1046,10 @@ export function projectGenericRemixContext(image: TurnImage, inspection: Generic
       id: item.id, label: item.label, ...(item.description !== undefined ? { description: item.description } : {}),
     })),
     room_facts: roomFacts,
+    ...(pendingOffers.length ? { pending_offers: pendingOffers } : {}),
+    ...(recentSpeech.length ? { recent_speech: recentSpeech } : {}),
+    ...(relationships.length ? { relationships } : {}),
+    ...(available.length ? { available_interactions: available } : {}),
     ...(visibleBeliefs.length ? { visible_beliefs: visibleBeliefs } : {}),
     ...(ownerBeliefs.length ? { owner_beliefs: ownerBeliefs } : {}),
   };

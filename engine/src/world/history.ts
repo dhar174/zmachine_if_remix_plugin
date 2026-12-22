@@ -21,6 +21,8 @@ import { GenericRemixEvent, GenericRemixPlanningSnapshot, isGenericRemixAction, 
 import { applyGenericRemixTransition, genericRemixCapabilityFor,
   historicalGenericRemixNativeAdvanceConsistent, resolveGenericRemixReplayMode } from "../turn/generic-remix.ts";
 import { genericOpeningView } from "../turn/execution.ts";
+import { interactionEventBody, interactionFacts, interactionTime, isInteractiveRemix,
+  planGenericRemixInteraction } from "../turn/generic-remix-interactions.ts";
 
 const same = (left: CanonicalValue, right: CanonicalValue) => canonicalJson(left) === canonicalJson(right);
 const prefix = <T extends CanonicalValue>(old: T[], next: T[]) => same(old, next.slice(0, old.length));
@@ -176,6 +178,61 @@ function nativeRelocationAllowed(previous: TurnImage, record: DurableReceipt, ev
   return observed.ok && observed.preview.route === "native" && observed.preview.time === "none";
 }
 
+function interactiveTransitionValid(previous: TurnImage | undefined, image: TurnImage, rows: readonly Json[],
+  record: DurableReceipt, durableDigest?: string): boolean {
+  const gr = record.generic_remix;
+  const action = gr?.proposal.operations[0];
+  if (!previous || !gr || !action || !isInteractiveRemix(action) || gr.semantics !== "interactive-v1" ||
+      !isGenericNative(previous.checkpoint) || !isGenericNative(image.checkpoint) ||
+      gr.proposal.operations.length !== 1 || gr.proposal.amendment || image.amendment !== null ||
+      record.bridge || record.world_proposal || record.input !== undefined || rows.length !== 1) return false;
+
+  const { receipt } = record;
+  const { proposal, anchor } = gr;
+  const { head } = previous.snapshot;
+  const old = previous.checkpoint;
+  const next = image.checkpoint;
+  const digest = canonicalDigest(proposal);
+  const mode = action.kind === "remix.rule" ? "EDITOR" : "PLAY";
+  if (receipt.request_id !== proposal.request_id || receipt.visibility !== (mode === "EDITOR" ? "owner" : "player") ||
+      proposal.mode !== mode || (durableDigest !== undefined && durableDigest !== digest) ||
+      receipt.owner_id !== head.owner_id || receipt.session_id !== head.session_id || receipt.branch_id !== head.branch_id ||
+      receipt.generation_id !== head.generation_id || receipt.pre_checkpoint !== old.checkpoint_id ||
+      receipt.post_checkpoint !== next.checkpoint_id || receipt.revision !== next.revision ||
+      receipt.policy_revision !== next.policy_revision || next.policy_revision !== old.policy_revision ||
+      next.revision !== old.revision + 1 || next.policy_ref !== old.policy_ref ||
+      !same(previous.snapshot.policy, image.snapshot.policy) ||
+      !same(previous.snapshot.history, image.snapshot.history) ||
+      !same(previous.snapshot.applicability, image.snapshot.applicability) ||
+      !same(previous.snapshot.regions, image.snapshot.regions) ||
+      !same(previous.snapshot.entities, image.snapshot.entities) ||
+      !same(previous.snapshot.world_dependencies ?? [], image.snapshot.world_dependencies ?? []) ||
+      !sameFrozenNative(previous, image) ||
+      !same(previous.opening_presentation ?? null, image.opening_presentation ?? null)) return false;
+
+  // Verify historical policy without reviving the Editor grant. At publication
+  // the service requires exact authority in addition to this policy decision.
+  const policy = previewPolicy({
+    ...previous.snapshot, mode, trigger: "player_attempt",
+    generic_remix: { ...anchor, eligible: true, ...(previous.generic_remix ? { state: previous.generic_remix } : {}) },
+  }, proposal);
+  if (!policy.ok || !same(record.capability_ids, [...policy.preview.trace.capability_ids]) ||
+      !same(record.rule_ids, [...policy.preview.trace.rule_ids])) return false;
+  const replay = planGenericRemixInteraction(previous, action, { requestId: proposal.request_id, mode, anchor });
+  if (!replay.ok) return false;
+  const candidate = replay.value;
+  const time = interactionTime(candidate) === "overlay" ? 1 : 0;
+  return next.clocks.overlay === old.clocks.overlay + time && next.clocks.policy === old.clocks.policy &&
+    receipt.time_cost === time && receipt.native_output.length === 0 &&
+    receipt.in_fiction_result === candidate.outcome && same(receipt.event_ids, [candidate.eventId]) &&
+    same(receipt.warnings, policy.preview.trace.semantic.filter(({ outcome }) => outcome === "best_effort")
+      .map(({ rule_id }) => "Best-effort judgment: " + rule_id)) &&
+    same(receipt.narration_facts, interactionFacts(candidate)) &&
+    same(image.generic_remix ?? null, candidate.nextState ?? null) &&
+    next.remix_state_ref === remixStateRef(image.snapshot.entities, undefined, image.opening_presentation, candidate.nextState) &&
+    same(rows[0]!, z.json().parse(JSON.parse(JSON.stringify(interactionEventBody(candidate)))));
+}
+
 export function persistedTransitionValid(previous: TurnImage | undefined, image: TurnImage,
   rows: readonly Json[], record: DurableReceipt | null | undefined, durableDigest?: string): boolean {
   const prior = previous?.checkpoint;
@@ -219,6 +276,10 @@ export function persistedTransitionValid(previous: TurnImage | undefined, image:
       same(previous.checkpoint.clocks, current.clocks) && previous.checkpoint.policy_ref === current.policy_ref &&
       same(previous.generic_remix ?? null, image.generic_remix ?? null) &&
       !same(previous.opening_presentation, presentation);
+  }
+  const genericAction = record.generic_remix?.proposal.operations[0];
+  if (genericAction && isInteractiveRemix(genericAction)) {
+    return interactiveTransitionValid(previous, image, rows, record, durableDigest);
   }
   if (isGenericNative(current) && rows.length === 1 && GenericRemixEvent.safeParse(rows[0]).success) {
     const gr = record.generic_remix;

@@ -20,6 +20,10 @@ import { mergeOpeningPresentation, openingPresentationCapability, openingPresent
 import { isGenericRemixAction, isGenericRemixEditorAction } from "../turn/generic-remix-contracts.ts";
 import { applyGenericRemixTransition, genericRemixCapabilityFor, genericRemixEffects } from "../turn/generic-remix.ts";
 
+import { deriveGenericRemixInteraction, interactionEffects, interactionInventoryDependencies, interactionTime, isInteractiveRemix } from "../turn/generic-remix-interactions.ts";
+import type { GenericInteractionCandidate } from "../turn/generic-remix-interactions.ts";
+import type { EffectRef } from "./resolver-contracts.ts";
+
 const ordered = (ids: Iterable<string>) => [...new Set(ids)].sort();
 const same = (left: Parameters<typeof canonicalJson>[0], right: Parameters<typeof canonicalJson>[0]) =>
   canonicalJson(left) === canonicalJson(right);
@@ -157,7 +161,7 @@ function structuralGuard(rule: Extract<ActiveRule, { kind: "invariant" }>,
 function checkPolicy(snapshot: ResolverSnapshot, operation: WorldOperation, footprint: Footprint,
   rules: ActiveRule[], windows: ResolverSnapshot["applicability"], digest: string,
   ruleIds: Set<string>, evidenceIds: Set<string>, semantic: DecisionTrace["semantic"][number][],
-  permissionReads: readonly ResolvedEffect[] = []) {
+  permissionReads: readonly ResolvedEffect[] = [], requireAllowance = true) {
   const active = rules.filter(({ id }) => {
     const window = windows.find((window) => window.rule_id === id);
     const turn = snapshot.clock.overlay_turn;
@@ -176,7 +180,7 @@ function checkPolicy(snapshot: ResolverSnapshot, operation: WorldOperation, foot
       if (permissions.some(({ rule, match }) => rule.kind === "permission" && rule.decision === "deny" && match === "unknown")) {
         throw new ResolutionProblem("NEEDS_CLARIFICATION", "unknown_scope", "Unknown region membership may overlap a denial.");
       }
-      if (snapshot.mode !== "EDITOR" &&
+      if (requireAllowance && snapshot.mode !== "EDITOR" &&
           !permissions.some(({ rule, match }) => rule.kind === "permission" && rule.decision === "allow" && match === "yes")) {
         if (permissions.some(({ match }) => match === "unknown")) {
           throw new ResolutionProblem("NEEDS_CLARIFICATION", "unknown_scope", "Unknown region membership cannot establish permission.");
@@ -279,6 +283,64 @@ function bridgeFootprints(snapshot: ResolverSnapshot, proposal: ResolverProposal
     surface(passage, "progression:clock-policy", "progression", "write")])];
 }
 
+// Generic facts have no authoritative domain mapping. Check every possibly
+// applicable invariant for those writes. Scene anchors are not policy regions.
+const genericFactDomains = ["topology", "identity", "characterization", "dialogue", "inventory", "progression", "presentation"] as const;
+type Domain = typeof genericFactDomains[number];
+
+function interactionSurface(ref: EffectRef, domain: Domain, value: Json | undefined, evidence: string): ResolvedEffect {
+  const surface: ResolvedEffect["surface"] = {
+    field: ref.field, owner: "remix", domain, risk: "consequential", direct_assignment: false, coverage: "complete",
+    dependencies: [], fact: value === undefined ? { state: "absent", evidence_id: evidence } :
+      { state: "present", value, evidence_id: evidence },
+  };
+  return { ref, surface, entity: { id: ref.entity_id, origin: "remix", region_ids: null, existence: "present",
+    evidence_id: evidence, surfaces: [surface], takeover_surfaces: null } };
+}
+
+function checkGenericInteraction(snapshot: ResolverSnapshot,
+  action: Extract<ResolverOperation, { kind: "remix.rule" | "remix.interact" }>, candidate: GenericInteractionCandidate,
+  rules: ActiveRule[], digest: string, ruleIds: Set<string>, evidenceIds: Set<string>, semantic: DecisionTrace["semantic"][number][]) {
+  for (const read of candidate.reads) evidenceIds.add("read:" + read.digest);
+  for (const change of candidate.changes) {
+    const { field, before, after, origin } = change;
+    const value = after ?? before;
+    if (!value || Array.isArray(value) || !field.entity_id.startsWith("remix:")) {
+      throw invalid("interaction_ownership", "The interaction has an unsupported effect surface.");
+    }
+    let operation: WorldOperation = action;
+    let permission: Footprint["action"] = null;
+    let surfaces: ResolvedEffect[];
+    if ("subject_id" in value) {
+      if (after && "subject_id" in after) {
+        operation = { kind: "remix.assign", entity_id: field.entity_id, field: field.field, value: after.value };
+      }
+      const prior = before && "subject_id" in before ? before.value : undefined;
+      surfaces = genericFactDomains.map((domain) => interactionSurface(field, domain, prior, change.id));
+    } else if ("location_id" in value && before && "location_id" in before && after && "location_id" in after) {
+      operation = { kind: "inventory.transfer", item: field.entity_id, from: before.location_id, to: after.location_id };
+      surfaces = [interactionSurface(field, "inventory", before.location_id, change.id)];
+      for (const dependency of interactionInventoryDependencies(change)) {
+        if (!dependency.entity_id.startsWith("remix:")) throw invalid("interaction_ownership", "An inventory endpoint is not remix owned.");
+        surfaces.push(interactionSurface(dependency, "inventory", undefined, change.id));
+      }
+    } else {
+      const domains: Domain[] = "when" in value ? ["progression"] :
+        "giver_id" in value ? ["dialogue", "inventory"] :
+          "stance" in value || "source_event_id" in value ? ["dialogue", "characterization"] : ["dialogue"];
+      surfaces = domains.map((domain) => interactionSurface(field, domain, undefined, change.id));
+      permission = "when" in value ? "generate.rule" : "dialogue.adapt";
+      if ("giver_id" in value && origin.kind === "action") permission = null;
+    }
+    if (origin.kind === "proposal" && (!permission || action.kind !== "remix.interact" || action.verb !== "talk")) {
+      throw new ResolutionProblem("POLICY_CONFLICT", "no_allowance", "There is no applicable generation grant for the proposed effect.");
+    }
+    evidenceIds.add(change.id);
+    checkPolicy(snapshot, operation, { route: "remix", effects: surfaces, action: permission, capability_ids: [] },
+      rules, snapshot.applicability, digest, ruleIds, evidenceIds, semantic, [], origin.kind === "proposal");
+  }
+}
+
 function evaluate(rawSnapshot: unknown, rawProposal: unknown, preview: boolean, budget = turnBudget()): Resolution {
   const ruleIds = new Set<string>();
   const capabilityIds = new Set<string>();
@@ -376,6 +438,29 @@ function evaluate(rawSnapshot: unknown, rawProposal: unknown, preview: boolean, 
       if (!remix?.eligible) {
         throw new ResolutionProblem("CAPABILITY_MISSING", "generic_remix",
           "Generic remix actions require an eligible Modified Z5 session.");
+      }
+      if (isInteractiveRemix(genericRemixAction)) {
+        if ("proposed_effects" in genericRemixAction && genericRemixAction.proposed_effects?.some(({ kind }) =>
+            genericRemixAction.verb !== "talk" || !["belief.record", "relationship.set", "offer.create"].includes(kind))) {
+          throw new ResolutionProblem("POLICY_CONFLICT", "no_allowance", "There is no applicable generation grant for the proposed effect.");
+        }
+        const candidate = deriveGenericRemixInteraction(head, snapshot.story_sha256, remix.state, genericRemixAction,
+          { requestId: proposal.request_id, mode: snapshot.mode, anchor: remix });
+        if (!candidate.ok) {
+          const { status, message, retry } = candidate.error;
+          return { ok: false, error: { status, reason: "interaction_candidate", message, retry }, trace: trace() };
+        }
+        const effects = interactionEffects(candidate.value);
+        if (!same(proposal.declared_effects.map(effectKey).sort(), effects.map(effectKey).sort())) {
+          throw invalid("declared_footprint", "The declared effects do not match the complete interaction footprint.");
+        }
+        checkGenericInteraction(snapshot, genericRemixAction, candidate.value, amendment.rules,
+          digest, ruleIds, evidenceIds, semantic);
+        const cap = genericRemixCapabilityFor(genericRemixAction);
+        capabilityIds.add(cap);
+        return { ok: true, plan: { version: "1.0.0", head, request_id: proposal.request_id, proposal_digest: digest,
+          route: "remix", time: interactionTime(candidate.value), amendment: null, trace: trace(),
+          operations: [{ operation: genericRemixAction, effects, capability_ids: [cap] }] } };
       }
       const simulatedBefore = {
         checkpoint: {

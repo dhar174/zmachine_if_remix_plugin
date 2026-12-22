@@ -27,7 +27,8 @@ import {
   projectGenericRemixContext,
   resolveGenericRemixReplayMode,
 } from "../src/turn/generic-remix.ts";
-import { planGenericRemixInteraction } from "../src/turn/generic-remix-interactions.ts";
+import { resolvePolicy } from "../src/policy/policy-resolver.ts";
+import { interactionEffects, planGenericRemixInteraction } from "../src/turn/generic-remix-interactions.ts";
 import { persistedTransitionValid } from "../src/world/history.ts";
 import { remixStateRef } from "../src/world/model.ts";
 
@@ -902,4 +903,54 @@ void test("outgoing offers stay unavailable until there is a recipient resolutio
   assert.equal(authored.error.status, "CAPABILITY_MISSING");
   assert.equal(before.generic_remix?.offers, undefined);
   assert.equal(before.generic_remix?.speech_log, undefined);
+});
+
+void test("#118 policy checks generated and rule-derived writes against scoped authority", () => {
+  const state = interactiveScene();
+  const base = makeTurnImage(state);
+  const policy = { ...base.snapshot.policy, story_sha256: storySha };
+  const source = { source_id: policy.sources[0]!.id, start: 0, end: 1 };
+  const anchor = { ...phase2Play.anchor, persists_on_revisit: true };
+  const snapshot = { ...base.snapshot, policy, trigger: "player_attempt" as const,
+    generic_remix: { ...anchor, eligible: true, state } };
+  const talk = RemixInteractAction.parse({ kind: "remix.interact", verb: "talk", target_id: "remix:barnaby",
+    text: "Greetings", proposed_effects: [{ kind: "relationship.set", actor_id: "remix:barnaby", target_id: "remix:player", stance: "friendly" }] });
+  const candidate = planGenericRemixInteraction(base, talk, phase2Play);
+  assert.ok(candidate.ok);
+  const proposal = { ...snapshot.head, version: "1.0.0", request_id: phase2Play.requestId, mode: "PLAY",
+    operations: [talk], amendment: null, declared_effects: interactionEffects(candidate.value) };
+  assert.equal(resolvePolicy(snapshot, proposal).ok, false);
+  const allow = { id: "rule:allow-dialogue", source, supersedes: [], action: "dialogue.adapt" as const,
+    decision: "allow" as const, triggers: ["player_attempt" as const],
+    scope: { origins: ["remix" as const], entity_ids: ["remix:barnaby"], region_ids: [],
+      domains: ["dialogue" as const, "characterization" as const] } };
+  const allowed = { ...snapshot, policy: { ...policy, policy_amendment: { ...policy.policy_amendment, generation_rules: [allow] } } };
+  const result = resolvePolicy(allowed, proposal);
+  assert.ok(result.ok, JSON.stringify(result));
+  assert.deepEqual(result.plan.trace.rule_ids, [allow.id]);
+  assert.equal(resolvePolicy(allowed, { ...proposal, declared_effects: candidate.value.effects }).ok, false);
+  const unknown = { ...allow, scope: { ...allow.scope, region_ids: ["region:unmapped"] } };
+  const unresolved = resolvePolicy({ ...allowed, policy: { ...policy, policy_amendment: {
+    ...policy.policy_amendment, generation_rules: [unknown],
+  } } }, proposal);
+  assert.ok(!unresolved.ok);
+  assert.equal(unresolved.error.status, "NEEDS_CLARIFICATION");
+
+  const authoredRule = makeRule({ when: { kind: "speech" },
+    effects: [{ kind: "fact.set", subject_id: "remix:lantern", field: "clue:shape", value: "Square" }] });
+  const withRule = makeTurnImage({ ...state, rules: [authoredRule] });
+  const mundaneTalk = RemixInteractAction.parse({ kind: "remix.interact", verb: "talk", target_id: "remix:barnaby", text: "Greetings" });
+  const derived = planGenericRemixInteraction(withRule, mundaneTalk, phase2Play);
+  assert.ok(derived.ok);
+  const guard = { id: "rule:protect-shape", source, supersedes: [], protected: true,
+    scope: { origins: ["remix"], domains: ["progression"], entity_ids: ["remix:lantern"], region_ids: [] },
+    guard: { id: "field.unchanged", enforcement: "structural", parameters: { field: "clue:shape" } } };
+  const protectedSnapshot = { ...snapshot, generic_remix: { ...snapshot.generic_remix, state: withRule.generic_remix },
+    policy: { ...policy, policy_amendment: { ...policy.policy_amendment, invariants: [guard] } } };
+  const protectedResult = resolvePolicy(protectedSnapshot, {
+    ...proposal, operations: [mundaneTalk], declared_effects: interactionEffects(derived.value),
+  });
+  assert.ok(!protectedResult.ok);
+  assert.equal(protectedResult.error.status, "POLICY_CONFLICT");
+  assert.equal(withRule.generic_remix?.facts.find(({ field }) => field === "clue:shape")?.value, "Round");
 });

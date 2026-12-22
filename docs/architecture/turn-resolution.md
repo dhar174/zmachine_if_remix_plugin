@@ -174,3 +174,13 @@ Test planning: [A01–A42](../quality/acceptance-matrix.md) remain existing acce
 ## D18 presentation addendum
 
 The owner-approved D18 addendum in the decision register defines version-specific defaults, source precedence, separate output boundaries and the host fidelity pass. Native output is never rewritten in storage. The pass checks the draft against player-visible receipt and remix evidence; structured-claim grounding only checks submitted claims, not omissions. On unresolved material fidelity, present the exact committed native output and supported remix facts separately. Presentation preferences are independent of gameplay state.
+
+## Generic Z5 interaction turns
+
+In an eligible Modified session, the engine resolves a standalone Play interaction or an exactly approved Editor rule edit against the current scene. The interaction candidate records the bounded state collections it consulted, including negative matches such as an absent target or rule condition, and enumerates the primary and derived effects. Play rechecks effects when an authored rule fires. Generated dialogue effects require a matching active grant. Generic Z5 has no directive-authoring path for those grants at this stage. Native targets and unsupported synthesized outcomes remain unavailable.
+
+An observation-only examination records what the player could see before any rule effects. It costs zero game time when it has no world effects. A committed Play mutation advances the overlay clock by one. Editor rule edits cost zero game time. All three preserve the native continuation and opening presentation.
+
+Interactive commits use the interactive-v1 receipt interpretation for the remix.interact and remix.rule action kinds. The saved event identifies the exact ordered changes and their input evidence. History verification derives them again from the producing checkpoint and its historical policy. Existing navigation events follow their original recorded interpretation. Save, restore, and reattachment use the same verified history as receipt lookup. Current authorization determines which historical material a caller may read.
+
+Play projection uses the current scene, witnesses, and player-visible state. Only Editor receipt views expose detailed rule steps. The exact Original transcript remains available separately from the grounded account of the remix interaction.

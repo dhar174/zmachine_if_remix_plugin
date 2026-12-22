@@ -438,7 +438,7 @@ export class SQLiteTurns {
       if (!events || !persistedTransitionValid(previous, image, events, record, durableDigest)) return;
       const priorWorld = previous?.snapshot.world;
       const worldChanged = priorWorld !== undefined && (image.snapshot.world?.events.length ?? 0) > priorWorld.events.length;
-      return { image, previous, worldChanged };
+      return { image, previous, worldChanged, events };
     } catch { return; }
   }
 

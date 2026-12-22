@@ -22,6 +22,9 @@ import { GenericRemixPlanningSnapshot, GenericRemixState, isGenericRemixAction, 
 import { applyGenericRemixTransition, genericRemixCapabilityFor, genericRemixImageValid,
   genericRemixNativeAdvanceConsistent } from "./generic-remix.ts";
 
+import { interactionEffects, interactionEventBody, interactionFacts, interactionTime,
+  isInteractiveRemix, planGenericRemixInteraction } from "./generic-remix-interactions.ts";
+
 export function supported(plan: EffectPlan): boolean {
   const { operations } = plan;
   const first = operations[0];
@@ -38,8 +41,10 @@ export function supported(plan: EffectPlan): boolean {
       !plan.world_mode && !plan.amendment && first.capability_ids.includes(openingPresentationCapability);
   }
   if (first && isGenericRemixAction(first.operation)) {
-    const expectedTime = first.operation.kind === "remix.navigate" && first.operation.transition === "interact" ? "overlay" : "none";
-    return operations.length === 1 && plan.route === "remix" && plan.time === expectedTime &&
+    const action = first.operation;
+    const expectedTime = action.kind === "remix.navigate" && action.transition === "interact" ? "overlay" : "none";
+    const timeSupported = action.kind === "remix.interact" ? plan.time !== "native" : plan.time === expectedTime;
+    return operations.length === 1 && plan.route === "remix" && timeSupported &&
       !plan.world_mode && !plan.amendment && first.capability_ids.includes(genericRemixCapabilityFor(first.operation));
   }
   if (plan.world_mode) return plan.route === "remix" && operations.length <= limits.operations;
@@ -97,6 +102,21 @@ export function executeGenericRemix(before: TurnImage, plan: EffectPlan, proposa
       plan.proposal_digest !== canonicalDigest(proposal) || canonicalJson(plan.head) !== canonicalJson(before.snapshot.head) ||
       proposal.operations.length !== 1 || canonicalJson(proposal.operations[0]!) !== canonicalJson(action) ||
       proposal.mode !== (isGenericRemixEditorAction(action) ? "EDITOR" : "PLAY")) return invalidEffect();
+  if (isInteractiveRemix(action)) {
+    const next = planGenericRemixInteraction(before, action, { requestId: proposal.request_id, mode: proposal.mode, anchor });
+    if (!next.ok) return next;
+    const candidate = next.value;
+    const effects = interactionEffects(candidate);
+    if (plan.time !== interactionTime(candidate) ||
+        canonicalJson(effects.map(effectKey).sort()) !== canonicalJson(first.effects.map(effectKey).sort())) return invalidEffect();
+    return ok({
+      native: before.native, pending: before.checkpoint.native_state.pending_input, entities: before.snapshot.entities,
+      effects, time_cost: 0, outcome: candidate.outcome, output: [], facts: interactionFacts(candidate),
+      ...(candidate.nextState ? { generic_remix: candidate.nextState } : {}),
+      events: [z.json().parse(JSON.parse(JSON.stringify(interactionEventBody(candidate))))],
+      event_ids: [candidate.eventId],
+    });
+  }
   const next = applyGenericRemixTransition(before, action, anchor, plan.proposal_digest);
   if (!next.ok) return next;
   return ok({

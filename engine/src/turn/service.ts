@@ -6,7 +6,7 @@ import { fixtureGuards, fixtureImage, fixtureNativeWrite, fixtureRoom, fixtureSt
 import type { FixtureProfile } from "../fixture/synthetic-world.ts";
 import { activeRules, buildRetrieval, FixtureContextIndex, publicReference, recentKnowledge, redactPlayerWarnings, readSources, ruleSummary, selectFact,
   visibleRules } from "../fixture/context.ts";
-import { checkNarration, groundedReceipt } from "../fixture/narration.ts";
+import { checkNarration, committedInteraction, groundedReceipt } from "../fixture/narration.ts";
 import { contextLimits } from "../fixture/read-contracts.ts";
 import { pedestalOperation, pedestalPolicy } from "../fixture/pedestal-actions.ts";
 import type { ContextMemory, FactSelection, inspectionQuery, NarrationCheck, NativeInspection, NativeTranscript } from "../fixture/read-contracts.ts";
@@ -36,6 +36,8 @@ import { buildImage, executeBridge, executeGenericRemix, executeOpeningPresentat
 import { OpeningPresentationAction, mergeOpeningPresentation, openingPresentationCapability, openingPresentationContext, openingPresentationEffects } from "./presentation-contracts.ts";
 import { GenericRemixPlanningSnapshot, RemixEntityAction, RemixFactAction, RemixInteractAction, RemixNavigateAction,
   RemixRuleAction, ScenePresentationAction, isGenericRemixAction, isGenericRemixEditorAction } from "./generic-remix-contracts.ts";
+import { interactionEffects, isInteractiveRemix, planGenericRemixInteraction } from "./generic-remix-interactions.ts";
+import { persistedTransitionValid } from "../world/history.ts";
 import { advanceGenericRemixOnNativePlay, applyGenericRemixTransition, genericRemixEffects,
   projectGenericRemixContext, resolveCurrentAnchor } from "./generic-remix.ts";
 import { defaultNativeInspectionProvider, qualifyGenericRoomInspection } from "./z5-inspector.ts";
@@ -711,8 +713,11 @@ export class TurnService {
     const openingEditAvailable = Boolean(modifiedGeneric && editor && isGenericOpeningActive(image));
     const genericInfo = generic ? this.genericPlanning(access, image, modifiedGeneric) : undefined;
     const genericEditAvailable = Boolean(modifiedGeneric && editor && pending !== "halted");
-    const genericContext = generic ? projectGenericRemixContext(image, genericInfo?.inspection, editor, genericInfo?.legacyCandidate) : undefined;
+    const genericContext = generic ? projectGenericRemixContext(image, genericInfo?.inspection, editor, genericInfo?.legacyCandidate, modifiedGeneric && !draft) : undefined;
     const overlayActive = Boolean(image.generic_remix?.active_overlay_room);
+    const canAuthorRemixRules = Boolean(genericEditAvailable && !draft && genericContext &&
+      (genericContext.room_entities.length > 0 || overlayActive || genericContext.remix_inventory.length > 0) &&
+      (genericContext.location_scope !== "checkpoint" || !image.generic_remix?.checkpoint_suspended));
     const canRemixNavigate = Boolean(modifiedGeneric && !draft && !editor &&
       (overlayActive || (genericContext && (genericContext.room_entities.length > 0 || genericContext.remix_inventory.length > 0))));
     const nativeVocabulary = generic && editor && purpose === "native_vocabulary"
@@ -742,8 +747,10 @@ export class TurnService {
       operations: generic ? [
         ...(openingEditAvailable ? ["presentation.opening" as const] : []),
         ...(genericEditAvailable ? ["presentation.scene" as const, "remix.entity" as const, "remix.fact" as const] : []),
+        ...(canAuthorRemixRules ? ["remix.rule" as const] : []),
         ...(!draft && !editor && !overlayActive && pending !== "halted" ? ["play" as const] : []),
         ...(canRemixNavigate ? ["remix.navigate" as const] : []),
+        ...(genericContext?.available_interactions?.length ? ["remix.interact" as const] : []),
       ] : draft ? ["initial_directive"] : [
         ...(!inside ? ["play"] : []), "editor_assignment", "policy_amendment", "inspect",
         ...(inspectionAvailable ? ["native.inspect"] : []),
@@ -944,15 +951,19 @@ export class TurnService {
         if (!planning.eligible) {
           return failure("CAPABILITY_MISSING", "Generic remix actions are unavailable at a halted checkpoint.");
         }
-        const check = applyGenericRemixTransition(base.image, action, planning, canonicalDigest({
-          ...expected(envelope), version: "1.0.0", request_id: envelope.request_id,
-          mode: authoring ? "EDITOR" : "PLAY", operations: [action],
-          declared_effects: genericRemixEffects(action, planning.anchor_id), amendment: null,
-        }));
-        if (!check.ok) return check;
-        return this.prepareTurn(access, envelope, { ...expected(envelope), version: "1.0.0", request_id: envelope.request_id,
-          mode: authoring ? "EDITOR" : "PLAY", operations: [action],
-          declared_effects: genericRemixEffects(action, planning.anchor_id), amendment: null });
+        const mode = authoring ? "EDITOR" as const : "PLAY" as const;
+        const proposal: ResolverProposal = { ...expected(envelope), version: "1.0.0", request_id: envelope.request_id,
+          mode, operations: [action], declared_effects: [], amendment: null };
+        if (isInteractiveRemix(action)) {
+          const candidate = planGenericRemixInteraction(base.image, action, { requestId: envelope.request_id, mode, anchor: planning });
+          if (!candidate.ok) return candidate;
+          proposal.declared_effects = interactionEffects(candidate.value);
+        } else {
+          proposal.declared_effects = genericRemixEffects(action, planning.anchor_id);
+          const check = applyGenericRemixTransition(base.image, action, planning, canonicalDigest(proposal));
+          if (!check.ok) return check;
+        }
+        return this.prepareTurn(access, envelope, proposal);
       }
       if (generic && action.kind !== "play") return failure("CAPABILITY_MISSING", "Edit a separate version to request an edit.");
       if (action.kind === "play") {
@@ -1190,14 +1201,16 @@ export class TurnService {
     const concealed = record.receipt.visibility === "owner" && !editor;
     if (!validTransition || concealed) {
       return receiptView.parse({ ...base, in_fiction_result: validTransition ? base.in_fiction_result : "unresolved",
-        native_output: [], event_ids: concealed ? [] : event_ids, narration_facts: [], warnings: [], rule_ids: [], capability_ids: [] });
+        native_output: [], event_ids: concealed || record.generic_remix?.semantics === "interactive-v1" ? [] : event_ids,
+        narration_facts: [], warnings: [], rule_ids: [], capability_ids: [] });
     }
     let facts = narration_facts;
     const grounded = record.receipt.visibility === "player" &&
       (base.in_fiction_result !== "unresolved" || native_output.length > 0 || record.generic_remix !== undefined)
       ? groundedReceipt(legacyInteraction ? { ...record, receipt: { ...record.receipt, in_fiction_result: "unresolved" } } : record,
         validTransition) : undefined;
-    if (record.receipt.visibility === "player" && narration_facts.length > 0) {
+    const interactive = committedInteraction(record, validTransition.events);
+    if (!interactive && record.receipt.visibility === "player" && narration_facts.length > 0) {
       if (validTransition.worldChanged) {
         facts = grounded?.notes ?? [];
       } else {
@@ -1206,6 +1219,8 @@ export class TurnService {
       }
     }
     if (legacyInteraction) facts = ["An interaction was attempted."];
+    const genericSteps = editor ? interactive?.changes.flatMap(({ id, origin, field }) =>
+      origin.kind === "rule" && origin.ruleId ? [{ rule_id: origin.ruleId, result_id: id, event_id: interactive.eventId, effect: field }] : []) : undefined;
     const steps = editor && validTransition.image.snapshot.world?.events
       .flatMap((event) => event.kind === "rule.effect" && event.revision === revision ? [event.step] : []);
     const relocation = editor && validTransition.previous && record.capability_ids.includes(relocationCapability)
@@ -1232,7 +1247,9 @@ export class TurnService {
         const genericCtx = projectGenericRemixContext(validTransition.image, inspection, editor, legacyCandidate);
         return genericCtx ? { generic_remix: genericCtx } : {};
       })() : {}),
-      ...(steps && steps.length > 0 ? { behavior_steps: steps } : {}) });
+      ...(steps && steps.length > 0 ? { behavior_steps: steps } : {}),
+      ...(genericSteps?.length ? { generic_behavior_steps: genericSteps } : {}),
+      ...(interactive?.examination ? { generic_examination: interactive.examination } : {}) });
   }
 
   lookupApproval(access: Access, head: Head, candidate: CandidateHandle["candidate_id"]) {
@@ -1627,13 +1644,13 @@ export class TurnService {
         ...(isGenericNative(image.checkpoint) && plan.time === "native" ? { generic_native_advance: "preserve-v2" as const } : {}),
         ...(openingEdit ? { opening_presentation_semantics: "native-only-v1" as const } : {}),
         ...(genericRemixOp && work.genericRemixAnchor ? { generic_remix: { proposal: stage.proposal, anchor: work.genericRemixAnchor,
-          semantics: "archive-v2" as const } } : {}),
+          semantics: isInteractiveRemix(genericRemixOp) ? "interactive-v1" as const : "archive-v2" as const } } : {}),
         recovery: { retry: "same_request", checkpoint: candidate.checkpoint.checkpoint_id },
         receipt: {
           ...RequestIdentity.parse(JSON.parse(id) as unknown), version: "1.0.0", status: "COMMITTED",
           revision: candidate.checkpoint.revision, policy_revision: candidate.checkpoint.policy_revision,
           pre_checkpoint: image.checkpoint.checkpoint_id, post_checkpoint: candidate.checkpoint.checkpoint_id,
-          native_output: executed.value.output, event_ids: events.map(() => "event:" + randomUUID()),
+          native_output: executed.value.output, event_ids: executed.value.event_ids ?? events.map(() => "event:" + randomUUID()),
           narration_facts: executed.value.facts, time_cost: plan.time === "overlay" ? 1 : executed.value.time_cost,
           in_fiction_result: executed.value.outcome, visibility: stage.editor ? "owner" : "player",
           warnings: plan.trace.semantic.filter(({ outcome }) => outcome === "best_effort").map(({ rule_id }) => "Best-effort judgment: " + rule_id),
@@ -1641,6 +1658,8 @@ export class TurnService {
       });
       if (!parsedReceipt.success) return invalid();
       const receipt = parsedReceipt.data;
+      if (genericRemixOp && isInteractiveRemix(genericRemixOp) &&
+          !persistedTransitionValid(image, candidate, events, receipt, plan.proposal_digest)) return invalid();
       this.fault("before_checkpoint");
       const staged = this.atomic(() => {
         if (expired()) return timedOut();

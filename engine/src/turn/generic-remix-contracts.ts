@@ -567,6 +567,20 @@ export const GenericRemixEvent = z.discriminatedUnion("kind", [
 ]);
 export type GenericRemixEvent = z.infer<typeof GenericRemixEvent>;
 
+export const GenericExamination = z.strictObject({
+  timing: z.literal("before_effects"),
+  target: z.strictObject({ id: RemixEntityId, kind: z.enum(["item", "character", "location"]),
+    label: nameText, description: bodyText.optional() }),
+  facts: z.array(PlayerVisibleFact).max(512),
+});
+
+export const GenericBehaviorStep = z.strictObject({
+  rule_id: GenericRuleId,
+  event_id: GenericEventRef,
+  result_id: GenericEventRef,
+  effect: z.strictObject({ entity_id: GenericActorId, field: z.string().min(1).max(256), change: z.literal("write") }),
+});
+
 const genericRemixContextBaseFields = {
   location_scope: z.enum(["native_room", "overlay_room", "checkpoint"]),
   anchor_id: GenericAnchorId,
