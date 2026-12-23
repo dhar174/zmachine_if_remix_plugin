@@ -61,11 +61,12 @@ Note: `PORT` env overrides `listen_port` when set to a positive integer.
 
 ## 4. Launch staging coordinator & tunnel
 
-1. **WSL coordinator:** resolve `$env:ZIRP_WSL_NODE_BIN` and `$env:ZIRP_WSL_STAGING_CONFIG` in PowerShell before constructing the WSL command:
-   ```bash
-   "$ZIRP_WSL_NODE_BIN" \
-     /tmp/zirp-qual-<SHORT>/installed/engine/dist/mcp/start.js \
-     "$ZIRP_WSL_STAGING_CONFIG"
+1. **WSL coordinator:** Windows `User`-scope variables are **not** automatically inherited by WSL Bash. From PowerShell, pass the resolved values directly (or export them via `WSLENV=ZIRP_WSL_NODE_BIN:ZIRP_WSL_STAGING_CONFIG`):
+   ```powershell
+   wsl -e bash -lc 'exec "$1" "$2" "$3"' -- `
+     $env:ZIRP_WSL_NODE_BIN `
+     '/tmp/zirp-qual-<SHORT>/installed/engine/dist/mcp/start.js' `
+     $env:ZIRP_WSL_STAGING_CONFIG
    ```
    Wait for `Fixture native-z5 listening on loopback port 3214`.
 2. **PowerShell tunnel (`CONTROL_PLANE_API_KEY` must be set in the shell env):**

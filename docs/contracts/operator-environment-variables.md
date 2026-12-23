@@ -38,7 +38,26 @@ Set permanent `User`-scope values locally (never in tracked scripts or `.env` fi
 [Environment]::GetEnvironmentVariable('ZIRP_WSL_STAGING_CONFIG', 'User')
 ```
 
-Open a new terminal after setting permanent `User` variables so `$env:ZIRP_*` picks them up. When passing a Windows path such as `$env:ZIRP_BETA_ACCEPTANCE_Z5` into WSL, convert it with `wslpath` inside WSL or pass `/mnt/<drive>/...`.
+Open a new terminal after setting permanent `User` variables so `$env:ZIRP_*` picks them up in PowerShell.
+
+**Passing Windows `User` variables into WSL:** Windows `User`-scope variables are **not** automatically inherited by Linux shells inside WSL. Either pass the resolved PowerShell values directly on the `wsl` command line, or opt them into `WSLENV` for that session (omit `/p` on variables that already hold WSL POSIX paths; add `/p` only for Windows paths such as `ZIRP_BETA_ACCEPTANCE_Z5` so WSL translates them automatically):
+
+```powershell
+# Export selected Windows User variables into WSL for the current PowerShell session
+$env:WSLENV = (@(
+  $env:WSLENV
+  'ZIRP_WSL_NODE_BIN'
+  'ZIRP_WSL_NPM_CLI'
+  'ZIRP_WSL_NPM_CACHE'
+  'ZIRP_WSL_BASE_NODE_TAR'
+  'ZIRP_WSL_ZOD_TGZ'
+  'ZIRP_WSL_STAGING_CONFIG'
+  'ZIRP_WSL_PRIOR_ZIP_DIR'
+  'ZIRP_BETA_ACCEPTANCE_Z5/p'
+) | Where-Object { $_ }) -join ':'
+```
+
+Without `WSLENV` (or an explicit PowerShell-resolved argument), `"$ZIRP_WSL_NODE_BIN"` inside a WSL Bash shell expands to an empty string.
 
 ## 2. Secret and tunnel variables (session / secret manager only)
 
@@ -77,7 +96,14 @@ These are read directly by repository scripts and CI workflows.
 ### A. Start or restart the staging MCP server and tunnel (port `3214`)
 
 1. Confirm no unintended coordinator is already holding the port (`ps aux | grep start.js | grep -v grep || true`). Keep port `3213` (`ZIRP_WSL_MAIN_CONFIG`) untouched during staging work.
-2. In WSL, launch the compiled coordinator using `ZIRP_WSL_NODE_BIN` and `ZIRP_WSL_STAGING_CONFIG`:
+2. From PowerShell, pass the resolved values directly into WSL (or set `WSLENV` as shown in Section 1 before running the Bash snippet inside WSL):
+   ```powershell
+   wsl -e bash -lc 'exec "$1" "$2" "$3"' -- `
+     $env:ZIRP_WSL_NODE_BIN `
+     '/tmp/zirp-qual-<SHORT>/installed/engine/dist/mcp/start.js' `
+     $env:ZIRP_WSL_STAGING_CONFIG
+   ```
+   If you are already inside a WSL shell with those variables exported (via `WSLENV` or your shell profile):
    ```bash
    "$ZIRP_WSL_NODE_BIN" \
      /tmp/zirp-qual-<SHORT>/installed/engine/dist/mcp/start.js \
@@ -100,7 +126,7 @@ These are read directly by repository scripts and CI workflows.
 ### B. Package and update a committed revision on WSL
 
 1. Verify remote `main` first (`git ls-remote origin refs/heads/main`) and select the full 40-character commit SHA (`<REV>`). If exporting from a linked Windows worktree whose `.git` points to a host path, use `git bundle create` and clone that bundle inside WSL.
-2. Inside WSL, export `npm_config_cache="$ZIRP_WSL_NPM_CACHE"` and `ZIRP_PACKAGE_NPM_CLI="$ZIRP_WSL_NPM_CLI"`, then use `"$ZIRP_WSL_NODE_BIN"` to run:
+2. Before running packaging commands inside WSL from Windows, export the variables via `WSLENV` (Section 1) or pass the resolved PowerShell values into the WSL command. Inside WSL, confirm each required `ZIRP_WSL_*` variable is non-empty, export `npm_config_cache="$ZIRP_WSL_NPM_CACHE"` and `ZIRP_PACKAGE_NPM_CLI="$ZIRP_WSL_NPM_CLI"`, then use `"$ZIRP_WSL_NODE_BIN"` to run:
    - `engine/scripts/verify-plugin-archive.mjs "$REV"` and `git archive` for canonical `plugin.tar`,
    - `engine/scripts/verify-service-package.mjs "$REV" --output "$DIR/service.tar"` for deterministic `service.tar`.
 3. Assemble and load `worker.tar` with `validation/assemble-native-worker-image.py` using `$DIR/service.tar`, `ZIRP_WSL_BASE_NODE_TAR`, and `ZIRP_WSL_ZOD_TGZ`. Extract `service.tar`, run offline `npm ci` with `ZIRP_WSL_NODE_BIN` and `ZIRP_WSL_NPM_CLI`, verify the signed pin manifest, and write `installed/engine/native-worker-image.json` (`chmod 700`).

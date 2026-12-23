@@ -40,7 +40,23 @@ Package an exact committed revision (`<REV>`, full 40-char lowercase SHA) withou
 
 For linked Windows worktrees (whose `.git` points to another drive), export via `git bundle` to `$env:TEMP\zirp-<SHORT>.bundle` and delete it after cloning. Convert the Windows path to `/mnt/...` when passing to `wsl`.
 
-Inside WSL:
+Windows `User`-scope variables are **not** automatically inherited by WSL Bash. Pass resolved PowerShell values into `wsl` or set `WSLENV` before launching WSL (omit `/p` on already-POSIX WSL paths; use `ZIRP_BETA_ACCEPTANCE_Z5/p` for the Windows story path):
+
+```powershell
+$env:WSLENV = (@(
+  $env:WSLENV
+  'ZIRP_WSL_NODE_BIN'
+  'ZIRP_WSL_NPM_CLI'
+  'ZIRP_WSL_NPM_CACHE'
+  'ZIRP_WSL_BASE_NODE_TAR'
+  'ZIRP_WSL_ZOD_TGZ'
+  'ZIRP_WSL_STAGING_CONFIG'
+  'ZIRP_WSL_PRIOR_ZIP_DIR'
+  'ZIRP_BETA_ACCEPTANCE_Z5/p'
+) | Where-Object { $_ }) -join ':'
+```
+
+Inside WSL (confirm each variable is non-empty first):
 - `NODE="$ZIRP_WSL_NODE_BIN"`
 - `NPM_CLI="$ZIRP_WSL_NPM_CLI"`
 - **`export npm_config_cache="$ZIRP_WSL_NPM_CACHE"`** (do **not** use a partial cache dir that misses `yocto-queue`).
