@@ -4264,6 +4264,7 @@ void test("#118 Generic Z5 interactions authorize, replay and restore an approve
       effects: [
         { kind: "offer.create", giver_id: keeper, recipient_id: "remix:player", item_id: coin, description: "Take the coin back." },
         { kind: "belief.record", actor_id: keeper, topic: "topic:coin", summary: "Owner-only belief canary" },
+        { kind: "belief.record", actor_id: "remix:player", topic: "topic:coin", summary: "The coin was discussed." },
         { kind: "relationship.set", actor_id: keeper, target_id: "remix:player", stance: "hostile", note: "Owner-only stance canary" },
         { kind: "fact.set", subject_id: keeper, field: "clue:keeper", value: "Removes spectacles.", visibility: "player" },
       ],
@@ -4323,6 +4324,8 @@ void test("#118 Generic Z5 interactions authorize, replay and restore an approve
     assert.deepEqual(await inspect(spoken), spoken);
     assert.equal(spoken.generic_remix?.recent_speech?.length, 1);
     assert.ok(spoken.grounded_claims?.some(({ claim }) => claim.kind === "speech" && claim.text === "May I have the coin back?"));
+    assert.ok(spoken.grounded_claims?.some(({ claim }) => claim.kind === "remix.belief.recorded" &&
+      claim.belief.summary === "The coin was discussed."));
     const changedFact = spoken.grounded_claims?.find(({ claim }) => claim.kind === "remix.fact.changed");
     assert.ok(changedFact?.claim.kind === "remix.fact.changed");
     assert.equal(changedFact.claim.after?.value, "Removes spectacles.");
@@ -4367,10 +4370,12 @@ void test("#118 Generic Z5 interactions authorize, replay and restore an approve
     assert.deepEqual(competing.map((value) => outcome.parse(value).status).sort(), ["COMMITTED", "STALE_REVISION"]);
     const winner = receipt.parse(competing.find((value) => outcome.parse(value).status === "COMMITTED")).receipt;
     assert.equal(winner.time_cost, 1);
+    assert.ok(winner.grounded_claims?.some(({ claim }) => claim.kind === "remix.offer.resolved" &&
+      (claim.offer.status === "accepted" || claim.offer.status === "declined")));
     assert.equal((await read()).head.expected_revision, restored.head.expected_revision + 1);
     assert.equal((await fixture.post("/beta-version", { ...modified, version: "edit" })).status, 303);
     assert.equal((await read()).generic_remix?.relationships?.[0]?.stance, "hostile");
-    assert.equal((await inspect(spoken))?.generic_behavior_steps?.length, 4);
+    assert.equal((await inspect(spoken))?.generic_behavior_steps?.length, 5);
 
     const db = new DatabaseSync(database);
     try {
