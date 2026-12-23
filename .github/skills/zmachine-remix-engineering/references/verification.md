@@ -47,6 +47,12 @@ Use the subset relevant to the layer. Preserve redacted reproduction detail with
 
 Run targeted checks and required gates first. Broaden only for a concrete remaining risk or repository requirement. Stop optional testing once the change is adequately verified. Documentation-only work does not justify executing the product or a feasibility probe.
 
+## Avoid common packaging and rehearsal pitfalls
+
+- **Check remote `main` and native identity:** run `git ls-remote origin refs/heads/main` before packaging or opening PRs instead of trusting cached `origin/main`. Whenever `engine/src/native/` changes (including after a rebase), re-check `nativeIdentity()` and `engine/tests/native-adapter.test.ts`.
+- **Offline package checks and linked worktrees:** `verify-service-package.mjs` needs a complete `npm_config_cache` or it fails offline (for example `ENOTCACHED` on transitive packages such as `yocto-queue`). When exporting a linked Windows worktree to WSL/Linux where `.git` references a host path, use `git bundle create`.
+- **Compiled restore rehearsal:** `compiled-restore-rehearsal.mjs` `genericBetaEdit` expects `story` as a `Buffer` plus `expectedSha256` (not a path) and a fresh empty scratch directory per run; after Docker rehearsals, verify no leftover containers remain with `docker ps -a --filter label=org.zirp.worker.archive`.
+
 ## Independent review and handoff
 
 For substantive work, give a read-only reviewer the diff, exact source snapshot, owning contracts, affected decision/acceptance IDs, and raw evidence. Require precise defects and missing proof; do not ask for confirmation of the author's intended conclusion. The coordinator makes fixes and obtains fresh review when substantive changes warrant it.
