@@ -4344,6 +4344,7 @@ void test("#118 Generic Z5 interactions authorize, replay and restore an approve
     const accept = await args("request:accept-coin", { kind: "remix.interact", verb: "offer.accept", offer_id: offer.id });
     const accepted = receipt.parse(await play(accept)).receipt;
     assert.equal(accepted.generic_remix?.pending_offers, undefined);
+    assert.ok(accepted.grounded_claims?.some(({ claim }) => claim.kind === "remix.offer.resolved" && claim.offer.status === "accepted"));
     assert.equal((await inspect(spoken))?.generic_remix?.available_interactions, undefined);
     assert.deepEqual(accepted.generic_remix?.remix_inventory.map(({ id }) => id), [coin]);
     assert.deepEqual(receipt.parse(await play(accept)).receipt, accepted);

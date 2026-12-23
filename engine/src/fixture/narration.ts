@@ -7,7 +7,7 @@ import { maxGroundedClaims } from "./read-contracts.ts";
 import type { inspectionQuery, GroundedClaim, NarrationCheck } from "./read-contracts.ts";
 import type { receiptView } from "./session-contracts.ts";
 
-import { GenericBehaviorStep, GenericExamination, GenericOffer, GenericRemixEvent, GenericSpeechRecord, PlayerVisibleFact, genericRemixLimits } from "../turn/generic-remix-contracts.ts";
+import { GenericBehaviorStep, GenericExamination, GenericOffer, GenericRemixEvent, GenericSpeechRecord, PlayerVisibleBelief, PlayerVisibleFact, genericRemixLimits } from "../turn/generic-remix-contracts.ts";
 import type { Json } from "../contracts.ts";
 
 const interactionBody = z.object({
@@ -93,11 +93,20 @@ export function groundedReceipt(record: DurableReceipt, transition: { image: Tur
         add({ kind: "remix.fact.changed", before: beforeFact.success ? beforeFact.data : null,
           after: afterFact.success ? afterFact.data : null }, change.id);
       }
+      const belief = PlayerVisibleBelief.safeParse(change.after);
+      if (belief.success && belief.data.actor_id === "remix:player") {
+        add({ kind: "remix.belief.recorded", belief: belief.data }, change.id);
+      }
       const offer = GenericOffer.safeParse(change.after);
       if (change.before === null && offer.success && offer.data.anchor_id === event.anchor_id &&
           offer.data.status === "open" && offer.data.recipient_id === "remix:player" &&
           offer.data.created_at_revision === receipt.revision) {
         add({ kind: "remix.offer.created", offer: offer.data }, change.id);
+      }
+      if (event.kind === "remix.interact" && (event.verb === "offer.accept" || event.verb === "offer.decline") &&
+          offer.success && offer.data.id === event.offer_id && offer.data.recipient_id === "remix:player" &&
+          offer.data.resolved_at_revision === receipt.revision) {
+        add({ kind: "remix.offer.resolved", offer: offer.data }, change.id);
       }
       const speech = GenericSpeechRecord.safeParse(change.after);
       if (event.kind === "remix.interact" && speech.success && speech.data.id === event.speech_id) {
@@ -155,6 +164,8 @@ function summary(receipt: Receipt, claims: Claim[]): string {
       case "remix.examination": lines.push(claim.target.description ?? claim.target.label); break;
       case "remix.observed_fact": lines.push(claim.fact.value); break;
       case "remix.fact.changed": if (claim.after) lines.push(claim.after.value); break;
+      case "remix.belief.recorded": lines.push(claim.belief.summary); break;
+      case "remix.offer.resolved": lines.push("The offer was " + claim.offer.status + "."); break;
       case "remix.navigate": lines.push("Remix action (" + claim.transition + (claim.target_id ? ": " + claim.target_id : "") + ") was recorded."); break;
       case "remix.interact": lines.push(claim.summary ?? ("Remix interaction (" + claim.verb + (claim.target_id ? ": " + claim.target_id : "") + ") was recorded.")); break;
       case "native.output":
