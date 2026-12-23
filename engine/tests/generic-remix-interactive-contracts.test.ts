@@ -1055,5 +1055,33 @@ void test("#118 replay cannot move a label-resolved interaction to a different n
   });
   const body = (value: typeof chosen.value) => z.json().parse(JSON.parse(JSON.stringify(interactionEventBody(value))));
   assert.ok(persistedTransitionValid(prior, next, [body(chosen.value)], recordFor(chosen.value, anchor), canonicalDigest(proposal)));
+  assert.ok(persistedTransitionValid(prior, next, [body(chosen.value)], recordFor(chosen.value, anchor)));
+  assert.equal(persistedTransitionValid(prior, next, [body(chosen.value)], recordFor(chosen.value, anchor), "0".repeat(64)), false);
   assert.equal(persistedTransitionValid(prior, next, [body(other.value)], recordFor(other.value, wrongAnchor), canonicalDigest(proposal)), false);
+});
+
+void test("#129 interactive inventory receipts cannot downgrade to legacy replay without the anchor digest", () => {
+  const state = interactiveScene();
+  const previous = makeTurnImage(state);
+  const anchor = { ...phase2Play.anchor, persists_on_revisit: true };
+  const action = { kind: "remix.navigate", transition: "drop", target_id: "remix:lantern" } as const;
+  const legacy = applyGenericRemixTransition(previous, action, anchor, "0".repeat(64));
+  assert.ok(legacy.ok);
+  const next = makeTurnImage(legacy.value.nextState, { revision: 3 });
+  const proposal = { ...previous.snapshot.head, version: "1.0.0", request_id: phase2Play.requestId,
+    mode: "PLAY", operations: [action], declared_effects: [], amendment: null };
+  const record = DurableReceipt.parse({ version: "1.0.0", rule_ids: [], capability_ids: [genericRemixWorldCapability],
+    generic_remix: { proposal, anchor, semantics: "archive-v2" },
+    recovery: { retry: "same_request", checkpoint: next.checkpoint.checkpoint_id },
+    receipt: { owner_id: previous.checkpoint.owner_id, session_id: previous.checkpoint.session_id,
+      branch_id: previous.checkpoint.branch_id, generation_id: previous.checkpoint.generation_id,
+      request_id: phase2Play.requestId, version: "1.0.0", status: "COMMITTED",
+      revision: 3, policy_revision: 0, pre_checkpoint: previous.checkpoint.checkpoint_id,
+      post_checkpoint: next.checkpoint.checkpoint_id, native_output: [], event_ids: ["event:legacy"],
+      narration_facts: legacy.value.facts, time_cost: 0, in_fiction_result: "success", visibility: "player", warnings: [] },
+  });
+  const legacyEvent = z.json().parse(JSON.parse(JSON.stringify(legacy.value.event)));
+  assert.ok(persistedTransitionValid(previous, next, [legacyEvent], record));
+  const downgraded = DurableReceipt.parse({ ...record, generic_remix: { ...record.generic_remix, semantics: "interactive-v1" } });
+  assert.equal(persistedTransitionValid(previous, next, [legacyEvent], downgraded), false);
 });

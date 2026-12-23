@@ -4283,6 +4283,13 @@ void test("#118 Generic Z5 interactions authorize, replay and restore an approve
     assert.equal((await fixture.post("/beta-version", { ...modified, version: "modified" })).status, 303);
     assert.ok((await read()).operations.includes("remix.interact"));
 
+    const ruleResults = await Promise.all(["behavior:keeper-offer", "behavior:missing"].map(async (rule_id, index) =>
+      outcome.parse(await fixture.call("prepare_turn", await args(`request:play-rule-${index}`,
+        { kind: "remix.rule", op: "remove", rule_id })))));
+    assert.equal(ruleResults[0]?.status, "NEEDS_APPROVAL");
+    assert.equal(ruleResults[1]?.status, "NEEDS_APPROVAL");
+    assert.deepEqual(ruleResults[0], ruleResults[1]);
+
     const examined = receipt.parse(await play(await args("request:examine-keeper",
       { kind: "remix.interact", verb: "examine", target_id: keeper }))).receipt;
     assert.equal(examined.time_cost, 0);

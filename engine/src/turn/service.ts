@@ -947,6 +947,11 @@ export class TurnService {
         }
         if (authoring && !browserAvailable) return failure("NEEDS_APPROVAL", "Authenticated browser control is unavailable.");
         if (canonicalDigest(base.image.snapshot.head) !== canonicalDigest(expected(envelope))) return stale();
+        if (action.kind === "remix.rule") {
+          const authority = this.authority.context(access.owner_id, base.image.snapshot.head, envelope.request_id);
+          if (!authority.ok) return authority;
+          if (authority.value.mode !== "EDITOR") return failure("NEEDS_APPROVAL", "Editor mode is required for rule changes.");
+        }
         const { planning } = this.genericPlanning(access, base.image, true);
         if (!planning.eligible) {
           return failure("CAPABILITY_MISSING", "Generic remix actions are unavailable at a halted checkpoint.");

@@ -197,7 +197,7 @@ function interactiveTransitionValid(previous: TurnImage | undefined, image: Turn
   const digest = canonicalDigest(proposal);
   const mode = action.kind === "remix.rule" ? "EDITOR" : "PLAY";
   if (receipt.request_id !== proposal.request_id || receipt.visibility !== (mode === "EDITOR" ? "owner" : "player") ||
-      proposal.mode !== mode || durableDigest !== digest ||
+      proposal.mode !== mode || (durableDigest !== undefined && durableDigest !== digest) ||
       receipt.owner_id !== head.owner_id || receipt.session_id !== head.session_id || receipt.branch_id !== head.branch_id ||
       receipt.generation_id !== head.generation_id || receipt.pre_checkpoint !== old.checkpoint_id ||
       receipt.post_checkpoint !== next.checkpoint_id || receipt.revision !== next.revision ||
@@ -282,7 +282,8 @@ export function persistedTransitionValid(previous: TurnImage | undefined, image:
   }
   const genericAction = record.generic_remix?.proposal.operations[0];
   if (genericAction && isInteractiveRemix(genericAction) &&
-      (genericAction.kind !== "remix.navigate" || record.generic_remix?.proposal.interaction_anchor_digest !== undefined)) {
+      (genericAction.kind !== "remix.navigate" || record.generic_remix?.semantics === "interactive-v1" ||
+        record.generic_remix?.proposal.interaction_anchor_digest !== undefined)) {
     return interactiveTransitionValid(previous, image, rows, record, durableDigest);
   }
   if (isGenericNative(current) && rows.length === 1 && GenericRemixEvent.safeParse(rows[0]).success) {
