@@ -5,7 +5,7 @@ import type { Result } from "../ports.ts";
 import { failure, ok } from "./contracts.ts";
 import type { TurnImage } from "./contracts.ts";
 import {
-  GenericRemixState, NativeRoomId, RemixInteractAction, RemixRuleAction, genericRemixLimits, genericRemixPlayer,
+  GenericRemixState, NativeRoomId, RemixInteractAction, RemixNavigateAction, RemixRuleAction, genericRemixLimits, genericRemixPlayer,
 } from "./generic-remix-contracts.ts";
 import type {
   GenericAnchorId, GenericBehaviorRule, GenericBelief, GenericOffer, GenericRelationship, GenericRemixEntity,
@@ -14,7 +14,20 @@ import type {
 } from "./generic-remix-contracts.ts";
 import { compactGenericRemixState, emptyGenericRemixState, genericRemixImageValid } from "./generic-remix.ts";
 
-type Action = RemixInteractAction | RemixRuleAction;
+type InventoryAction = RemixNavigateAction & { transition: "take" | "drop" };
+type Action = RemixInteractAction | RemixRuleAction | InventoryAction;
+type Collection = "entities" | "facts" | "offers" | "relationships" | "beliefs" | "rules" | "speech_log" | "suspended_checkpoints";
+type ReadDependency = { field: Effect; digest: string };
+
+export function isInteractiveRemix(action: { kind: string; transition?: string | undefined }): action is Action {
+  return action.kind === "remix.rule" || action.kind === "remix.interact" ||
+    action.kind === "remix.navigate" && (action.transition === "take" || action.transition === "drop");
+}
+
+export function interactionAnchorDigest(before: TurnImage, anchor: Context["anchor"]): string {
+  return canonicalDigest([before.snapshot.head, before.checkpoint.checkpoint_id, before.checkpoint.story_sha256,
+    before.checkpoint.native_state.payload_sha256, anchor.location_scope, anchor.anchor_id]);
+}
 type InteractionEvent = Extract<GenericRemixEvent, { kind: "remix.interact" }>;
 type Item = Extract<GenericRemixEntity, { kind: "item" }>;
 type Character = Extract<GenericRemixEntity, { kind: "character" }>;
@@ -36,12 +49,13 @@ type Examination = {
   facts: PlayerVisibleFact[];
 };
 
-type Candidate = {
+export type GenericInteractionCandidate = {
   nextState: GenericRemixState | undefined;
   eventId: string;
   event: GenericRemixEvent;
   changes: Change[];
   effects: Effect[];
+  reads: ReadDependency[];
   outcome: "success" | "unresolved";
   examination?: Examination;
 };
@@ -60,6 +74,8 @@ type Draft = {
   revision: number;
   eventId: string;
   changes: Change[];
+  reads: Map<Collection | "scene", ReadDependency>;
+  basis: GenericRemixState;
   writes: Set<string>;
 };
 
@@ -80,13 +96,25 @@ function isEligible(entity: GenericRemixEntity, draft: Draft): boolean {
     (!draft.fenced && isPresent(entity, draft.anchor));
 }
 
+// A bounded collection read includes absence, uniqueness and negative matches. Its
+// evidence is from the committed input even when a rule consults the primary delta.
+function read<K extends Collection>(draft: Draft, key: K): NonNullable<GenericRemixState[K]> {
+  if (!draft.reads.has(key)) {
+    draft.reads.set(key, {
+      field: { entity_id: "remix:interaction-state", field: "collection:" + key, change: "read" },
+      digest: canonicalDigest(draft.basis[key] ?? []),
+    });
+  }
+  return draft.state[key] ?? [];
+}
+
 function actorPresent(draft: Draft, id: string): boolean {
   return id === genericRemixPlayer || (!draft.fenced &&
-    draft.state.entities.some(entity => entity.id === id && entity.kind === "character" && isPresent(entity, draft.anchor)));
+    read(draft, "entities").some(entity => entity.id === id && entity.kind === "character" && isPresent(entity, draft.anchor)));
 }
 
 function witnesses(draft: Draft): string[] {
-  const local = draft.fenced ? [] : draft.state.entities.filter((entity): entity is Character =>
+  const local = draft.fenced ? [] : read(draft, "entities").filter((entity): entity is Character =>
     entity.kind === "character" && entity.location_id === draft.anchor);
   return [genericRemixPlayer, ...local.sort(compareIds).map(entity => entity.id)];
 }
@@ -94,7 +122,7 @@ function witnesses(draft: Draft): string[] {
 function resolveTarget<K extends GenericRemixEntity["kind"]>(draft: Draft, role: string, id: string | undefined,
   query: string | undefined, kinds: readonly K[], carriedOnly = false): Result<Extract<GenericRemixEntity, { kind: K }>> {
   if (id?.startsWith("native:")) return unavailable("This interaction requires a remix-owned target.");
-  const eligible = draft.state.entities.filter((entity): entity is Extract<GenericRemixEntity, { kind: K }> =>
+  const eligible = read(draft, "entities").filter((entity): entity is Extract<GenericRemixEntity, { kind: K }> =>
     kinds.some(kind => kind === entity.kind) && isEligible(entity, draft) &&
     (!carriedOnly || (entity.kind === "item" && entity.location_id === genericRemixPlayer)));
   const matches = eligible.filter(entity => id !== undefined ? entity.id === id :
@@ -123,7 +151,7 @@ function record(draft: Draft, origin: Change["origin"], entityId: string, field:
 }
 
 function itemHeldBy(draft: Draft, id: string, holder: string): Item | undefined {
-  return draft.state.entities.find((entity): entity is Item =>
+  return read(draft, "entities").find((entity): entity is Item =>
     entity.kind === "item" && entity.id === id && entity.location_id === holder);
 }
 
@@ -135,7 +163,7 @@ function transfer(draft: Draft, item: Item, holder: string): Result<Change> {
 }
 
 function resolveOffer(draft: Draft, id: string, accept: boolean): Result<GenericOffer> {
-  const offer = draft.state.offers?.find(offer => offer.id === id);
+  const offer = read(draft, "offers").find(offer => offer.id === id);
   if (!offer || offer.status !== "open" || offer.anchor_id !== draft.anchor ||
       offer.recipient_id !== genericRemixPlayer || offer.created_at_revision >= draft.revision || !actorPresent(draft, offer.giver_id)) {
     return unavailable("That offer is unavailable to the player in this scene.");
@@ -166,9 +194,9 @@ function applyEffect(draft: Draft, trigger: Trigger, effect: GenericRuleEffect, 
   switch (effect.kind) {
     case "fact.set":
     case "fact.remove": {
-      const subject = draft.state.entities.find(entity => entity.id === effect.subject_id);
+      const subject = read(draft, "entities").find(entity => entity.id === effect.subject_id);
       if (!subject || !isEligible(subject, draft)) return unavailable("The effect targets an unavailable remix entity.");
-      const matches = draft.state.facts.filter(fact => fact.subject_id === subject.id && fact.field === effect.field);
+      const matches = read(draft, "facts").filter(fact => fact.subject_id === subject.id && fact.field === effect.field);
       if (matches.length > 1) return invalid("The effect must name a unique remix fact.");
       const prior = matches[0];
       if (origin.kind === "proposal" && (prior?.visibility === "owner" ||
@@ -184,7 +212,7 @@ function applyEffect(draft: Draft, trigger: Trigger, effect: GenericRuleEffect, 
       if (prior && after && canonicalJson(prior) === canonicalJson(after)) return ok(undefined);
       const changed = record(draft, origin, subject.id, effect.field, prior ?? null, after);
       if (!changed.ok) return changed;
-      draft.state.facts = after === null ? draft.state.facts.filter(fact => fact !== prior) :
+      draft.state.facts = after === null ? read(draft, "facts").filter(fact => fact !== prior) :
         prior ? draft.state.facts.map(fact => fact === prior ? after : fact) : [...draft.state.facts, after];
       return changed;
     }
@@ -195,7 +223,7 @@ function applyEffect(draft: Draft, trigger: Trigger, effect: GenericRuleEffect, 
             (speech.topic !== effect.topic && (speech.topic !== undefined || origin.kind !== "rule"))))) {
         return unavailable("The belief lacks an eligible actor or a witnessed topic.");
       }
-      const beliefs = draft.state.beliefs ?? [];
+      const beliefs = read(draft, "beliefs");
       const sameTopic = (belief: GenericBelief) => belief.actor_id === effect.actor_id && belief.topic === effect.topic;
       const prior = beliefs.filter(sameTopic);
       const after: GenericBelief = {
@@ -213,7 +241,7 @@ function applyEffect(draft: Draft, trigger: Trigger, effect: GenericRuleEffect, 
       if (!actorPresent(draft, effect.actor_id) || !actorPresent(draft, effect.target_id)) {
         return unavailable("Both actors must be present for a relationship change.");
       }
-      const prior = draft.state.relationships?.find(entry => entry.actor_id === effect.actor_id && entry.target_id === effect.target_id);
+      const prior = read(draft, "relationships").find(entry => entry.actor_id === effect.actor_id && entry.target_id === effect.target_id);
       const after: GenericRelationship = {
         actor_id: effect.actor_id, target_id: effect.target_id, stance: effect.stance, updated_at_revision: draft.revision,
         ...(effect.note === undefined ? {} : { note: effect.note }),
@@ -221,7 +249,7 @@ function applyEffect(draft: Draft, trigger: Trigger, effect: GenericRuleEffect, 
       const changed = record(draft, origin, effect.actor_id, `relationship:${effect.target_id}`, prior ?? null, after);
       if (changed.ok) draft.state.relationships = prior
         ? draft.state.relationships?.map(entry => entry === prior ? after : entry)
-        : [...(draft.state.relationships ?? []), after];
+        : [...read(draft, "relationships"), after];
       return changed;
     }
     case "offer.create": {
@@ -241,7 +269,7 @@ function applyEffect(draft: Draft, trigger: Trigger, effect: GenericRuleEffect, 
         ...(requested_item_id === undefined ? {} : { requested_item_id }),
       };
       const changed = record(draft, origin, giver_id, id, null, after);
-      if (changed.ok) draft.state.offers = [...(draft.state.offers ?? []), after];
+      if (changed.ok) draft.state.offers = [...read(draft, "offers"), after];
       return changed;
     }
     case "item.reveal":
@@ -257,34 +285,34 @@ function conditionMatches(draft: Draft, trigger: Trigger, condition: GenericRule
     case "belief.known":
     case "belief.unknown": {
       if (!actorPresent(draft, condition.actor_id)) return ok(false);
-      const known = draft.state.beliefs?.some(belief => belief.actor_id === condition.actor_id && belief.topic === condition.topic) ?? false;
+      const known = read(draft, "beliefs").some(belief => belief.actor_id === condition.actor_id && belief.topic === condition.topic);
       return ok(condition.kind === "belief.known" ? known : !known);
     }
     case "item.held": return ok(actorPresent(draft, condition.holder_id) && !!itemHeldBy(draft, condition.item_id, condition.holder_id));
     case "fact.equals": {
       const subjectId = condition.subject_id === "current_anchor" ? draft.anchor : condition.subject_id;
       if (condition.subject_id !== "current_anchor" &&
-          !draft.state.entities.some(entity => entity.id === subjectId && isEligible(entity, draft))) return ok(false);
-      const facts = draft.state.facts.filter(fact => fact.subject_id === subjectId && fact.field === condition.field);
+          !read(draft, "entities").some(entity => entity.id === subjectId && isEligible(entity, draft))) return ok(false);
+      const facts = read(draft, "facts").filter(fact => fact.subject_id === subjectId && fact.field === condition.field);
       if (facts.length > 1) return invalid("An authored rule requires an unambiguous remix fact.");
       return ok(facts[0]?.value === condition.value);
     }
     case "relationship.is":
       return ok(actorPresent(draft, condition.actor_id) && actorPresent(draft, condition.target_id) &&
-        (draft.state.relationships?.some(rel => rel.actor_id === condition.actor_id &&
-          rel.target_id === condition.target_id && rel.stance === condition.stance) ?? false));
+        read(draft, "relationships").some(rel => rel.actor_id === condition.actor_id &&
+          rel.target_id === condition.target_id && rel.stance === condition.stance));
   }
 }
 
 function matchingRules(draft: Draft, trigger: Trigger): Result<GenericBehaviorRule[]> {
   // These schemas only produce triggers from the primary action. Derived effects cannot trigger a second round.
   if (draft.fenced) return ok([]);
-  const active = [...(draft.state.rules ?? [])].sort(compareIds);
+  const active = [...read(draft, "rules")].sort(compareIds);
   const matching: GenericBehaviorRule[] = [];
   let evaluations = 0;
   let effects = 0;
   for (const rule of active) {
-    const owner = draft.state.entities.find(entity => entity.id === rule.owner_id);
+    const owner = read(draft, "entities").find(entity => entity.id === rule.owner_id);
     if (!owner || !isEligible(owner, draft)) continue;
     const when = rule.when;
     const event = trigger.event;
@@ -292,7 +320,8 @@ function matchingRules(draft: Draft, trigger: Trigger): Result<GenericBehaviorRu
       (when.topic === undefined || when.topic === trigger.speech.topic) :
       when.kind === "offer.accepted" ? event.verb === "offer.accept" &&
         (when.item_id === undefined || when.item_id === trigger.acceptedItem) :
-        event.verb === when.verb && (when.target_id === undefined || when.target_id === event.target_id);
+        event.verb === when.verb && (when.target_id === undefined || when.target_id === event.target_id) &&
+        (when.with_target_id === undefined || when.with_target_id === event.with_target_id);
     if (!applies) continue;
     evaluations += 1 + rule.conditions.length;
     if (evaluations > genericRemixLimits.ruleEvaluations) return exceeded();
@@ -314,12 +343,12 @@ function matchingRules(draft: Draft, trigger: Trigger): Result<GenericBehaviorRu
 }
 
 function authorRule(draft: Draft, scope: Context["anchor"]["location_scope"], action: RemixRuleAction): Result<GenericRemixEvent> {
-  const rule = action.rule ?? draft.state.rules?.find(entry => entry.id === action.rule_id);
+  const rule = action.rule ?? read(draft, "rules").find(entry => entry.id === action.rule_id);
   if (!rule) return invalid("That rule is not active.");
-  const owner = draft.state.entities.find(entity => entity.id === rule.owner_id);
+  const owner = read(draft, "entities").find(entity => entity.id === rule.owner_id);
   if (!owner || draft.fenced || !isEligible(owner, draft)) return unavailable("The rule owner is unavailable in this scene.");
-  const prior = draft.state.rules?.find(entry => entry.id === rule.id);
-  if (action.op === "install" && (prior || draft.state.suspended_checkpoints?.some(group => group.rules?.some(entry => entry.id === rule.id)))) {
+  const prior = read(draft, "rules").find(entry => entry.id === rule.id);
+  if (action.op === "install" && (prior || read(draft, "suspended_checkpoints").some(group => group.rules?.some(entry => entry.id === rule.id)))) {
     return invalid("This rule ID already exists in the active or suspended remix state.");
   }
   if (action.op === "install" && rule.effects.some(effect => effect.kind === "item.reveal")) {
@@ -331,8 +360,17 @@ function authorRule(draft: Draft, scope: Context["anchor"]["location_scope"], ac
   const after = action.op === "install" ? rule : null;
   const changed = record(draft, { kind: "action" }, rule.owner_id, rule.id, prior ?? null, after);
   if (!changed.ok) return changed;
-  draft.state.rules = after ? [...(draft.state.rules ?? []), after] : draft.state.rules?.filter(entry => entry.id !== rule.id);
+  draft.state.rules = after ? [...read(draft, "rules"), after] : draft.state.rules?.filter(entry => entry.id !== rule.id);
   return ok({ kind: "remix.rule", op: action.op, scope, anchor_id: draft.anchor, rule_id: rule.id, owner_id: rule.owner_id });
+}
+
+function navigateInventory(draft: Draft, action: InventoryAction): Result<GenericRemixEvent> {
+  if (draft.fenced) return unavailable("The earlier checkpoint's entities are suspended and cannot be accessed from this scene.");
+  const holder = action.transition === "take" ? draft.anchor : genericRemixPlayer;
+  const item = action.target_id ? itemHeldBy(draft, action.target_id, holder) : undefined;
+  if (!item) return invalid(action.transition === "take" ? "That item is not in the current scene." : "You are not carrying that item.");
+  const result = transfer(draft, item, action.transition === "take" ? genericRemixPlayer : draft.anchor);
+  return result.ok ? ok({ kind: "remix.navigate", transition: action.transition, anchor_id: draft.anchor, target_id: item.id }) : result;
 }
 
 function primaryInteraction(draft: Draft, action: RemixInteractAction): Result<{ trigger: Trigger; examination?: Examination }> {
@@ -346,7 +384,7 @@ function primaryInteraction(draft: Draft, action: RemixInteractAction): Result<{
       if (!result.ok) return result;
       const { id, kind, label, description } = result.value;
       event.target_id = id;
-      const facts = draft.state.facts.filter((fact): fact is PlayerVisibleFact => fact.subject_id === id && fact.visibility === "player");
+      const facts = read(draft, "facts").filter((fact): fact is PlayerVisibleFact => fact.subject_id === id && fact.visibility === "player");
       return ok({ trigger: { event }, examination: { timing: "before_effects", target: { id, kind, label, description }, facts } });
     }
     case "use": {
@@ -383,7 +421,7 @@ function primaryInteraction(draft: Draft, action: RemixInteractAction): Result<{
       };
       const added = record(draft, { kind: "action" }, genericRemixPlayer, speech.id, null, speech);
       if (!added.ok) return added;
-      draft.state.speech_log = [...(draft.state.speech_log ?? []), speech];
+      draft.state.speech_log = [...read(draft, "speech_log"), speech];
       return ok({ trigger: { event: { ...event, target_id: addressee.value.id, speech_id: speech.id, witness_ids: witnessIds }, speech } });
     }
     case "offer.accept":
@@ -406,7 +444,7 @@ function primaryInteraction(draft: Draft, action: RemixInteractAction): Result<{
       }
       // A visible, namespaced fact on the current location declares the feature.
       const field = `feature:${action.feature}`;
-      if (!draft.state.facts.some(fact => fact.subject_id === location && fact.field === field && fact.visibility === "player")) {
+      if (!read(draft, "facts").some(fact => fact.subject_id === location && fact.field === field && fact.visibility === "player")) {
         return unavailable("No accessible feature is declared with that name here.");
       }
       event.target_id = location;
@@ -416,36 +454,53 @@ function primaryInteraction(draft: Draft, action: RemixInteractAction): Result<{
   return ok({ trigger: { event } });
 }
 
-/** Build a disposable Phase 2 candidate. Public planning still rejects these actions until policy and replay are wired. */
-export function planGenericRemixInteraction(before: TurnImage, input: Action, context: Context): Result<Candidate> {
-  const parsed = input.kind === "remix.rule" ? RemixRuleAction.safeParse(input) : RemixInteractAction.safeParse(input);
-  if (!parsed.success) return invalid("Invalid remix interaction arguments.");
+export function planGenericRemixInteraction(before: TurnImage, input: Action, context: Context): Result<GenericInteractionCandidate> {
+  if (!isGenericNative(before.checkpoint) || !genericRemixImageValid(before) || before.checkpoint.native_state.pending_input.kind === "halted") {
+    return unavailable("The checkpoint cannot host a generic remix interaction.");
+  }
+  const candidate = deriveGenericRemixInteraction(before.snapshot.head, before.checkpoint.story_sha256, before.generic_remix, input, context);
+  if (candidate.ok && !genericRemixImageValid({ ...before, generic_remix: candidate.value.nextState })) {
+    return invalid("The candidate has invalid remix references.");
+  }
+  return candidate;
+}
+
+/** Derive the same candidate from the service's trusted resolver projection. */
+export function deriveGenericRemixInteraction(head: TurnImage["snapshot"]["head"], story: string,
+  state: GenericRemixState | undefined, input: Action, context: Context): Result<GenericInteractionCandidate> {
+  const parsed = input.kind === "remix.rule" ? RemixRuleAction.safeParse(input) :
+    input.kind === "remix.navigate" ? RemixNavigateAction.safeParse(input) : RemixInteractAction.safeParse(input);
+  if (!parsed.success || !isInteractiveRemix(parsed.data)) return invalid("Invalid remix interaction arguments.");
   const action = parsed.data;
   if ((action.kind === "remix.rule") !== (context.mode === "EDITOR")) {
     return failure("NEEDS_APPROVAL", "This action is unavailable in the current input mode.");
   }
-  if (!isGenericNative(before.checkpoint) || !genericRemixImageValid(before) || before.checkpoint.native_state.pending_input.kind === "halted") {
-    return unavailable("The checkpoint cannot host a generic remix interaction.");
-  }
   const { anchor_id: anchor, location_scope: scope } = context.anchor;
-  const base = before.generic_remix ?? emptyGenericRemixState();
+  const base = state ?? emptyGenericRemixState();
   const overlay = base.active_overlay_room?.room_id;
   if (overlay !== undefined ? scope !== "overlay_room" || anchor !== overlay :
     scope === "checkpoint" ? anchor !== "checkpoint" :
-      scope !== "native_room" || !NativeRoomId.safeParse(anchor).success || !anchor.startsWith(`native:${before.checkpoint.story_sha256}:room:`)) {
+      scope !== "native_room" || !NativeRoomId.safeParse(anchor).success || !anchor.startsWith(`native:${story}:room:`)) {
     return unavailable("The interaction anchor does not match the current checkpoint.");
   }
   const draft: Draft = {
     state: structuredClone(base), anchor, fenced: scope === "checkpoint" && base.checkpoint_suspended === true,
-    revision: before.checkpoint.revision + 1,
-    eventId: `event:${canonicalDigest([before.snapshot.head, context.requestId, { location_scope: scope, anchor_id: anchor }, action])}`,
-    changes: [], writes: new Set(),
+    revision: head.expected_revision + 1,
+    eventId: `event:${canonicalDigest([head, context.requestId, { location_scope: scope, anchor_id: anchor }, action])}`,
+    changes: [], reads: new Map([["scene", {
+      field: { entity_id: "remix:interaction-state", field: "scene:anchor", change: "read" },
+      digest: canonicalDigest([scope, anchor, overlay ?? null, base.checkpoint_suspended ?? false]),
+    }]]), basis: base, writes: new Set(),
   };
   let event: GenericRemixEvent;
   let examination: Examination | undefined;
-  let outcome: Candidate["outcome"] = "success";
+  let outcome: GenericInteractionCandidate["outcome"] = "success";
   if (action.kind === "remix.rule") {
     const result = authorRule(draft, scope, action);
+    if (!result.ok) return result;
+    event = result.value;
+  } else if (action.kind === "remix.navigate") {
+    const result = navigateInventory(draft, action);
     if (!result.ok) return result;
     event = result.value;
   } else {
@@ -473,14 +528,75 @@ export function planGenericRemixInteraction(before: TurnImage, input: Action, co
     if ((action.verb === "use" || action.verb === "feature") && draft.changes.length === 0) outcome = "unresolved";
   }
 
-  if (draft.changes.length === 0) {
-    return ok({ nextState: before.generic_remix ? draft.state : undefined, eventId: draft.eventId, event, changes: [], effects: [], outcome,
-      ...(examination ? { examination } : {}) });
-  }
+  const result = {
+    eventId: draft.eventId, event, changes: draft.changes, effects: draft.changes.map(change => change.field),
+    reads: [...draft.reads.values()], outcome, ...(examination ? { examination } : {}),
+  };
+  if (draft.changes.length === 0) return ok({ nextState: state ? draft.state : undefined, ...result });
   const parsedState = GenericRemixState.safeParse(draft.state);
   if (!parsedState.success) return exceeded();
-  const nextState = compactGenericRemixState(parsedState.data);
-  if (!genericRemixImageValid({ ...before, generic_remix: nextState })) return invalid("The candidate has invalid remix references.");
-  return ok({ nextState, eventId: draft.eventId, event, changes: draft.changes, effects: draft.changes.map(change => change.field),
-    outcome, ...(examination ? { examination } : {}) });
+  return ok({ nextState: compactGenericRemixState(parsedState.data), ...result });
+}
+
+export function interactionInventoryDependencies(change: Change): Effect[] {
+  const { before, after } = change;
+  if (!before || !after || !("location_id" in before) || !("location_id" in after)) return [];
+  return [...new Set([before.location_id, after.location_id])].filter((holder) => holder.startsWith("remix:"))
+    .map((entity_id) => ({ entity_id, field: "inventory:contents", change: "write" }));
+}
+
+export function interactionPermissionDependencies(candidate: GenericInteractionCandidate, change: Change): Effect[] {
+  if (candidate.event.kind !== "remix.interact") return [];
+  const { event } = candidate;
+  const { after, field } = change;
+  const subjects = new Set<string | undefined>(
+    change.origin.kind === "proposal" ? [event.target_id, event.with_target_id] : []);
+  if (after && "stance" in after) subjects.add(after.target_id);
+  if (after && "giver_id" in after) {
+    subjects.add(after.recipient_id);
+    subjects.add(after.item_id);
+    subjects.add(after.requested_item_id);
+  }
+  return [...subjects].flatMap((entity_id) => entity_id && entity_id !== field.entity_id ?
+    [{ entity_id, field: "interaction:participant", change: "read" }] : []);
+}
+
+export function interactionEffects(candidate: GenericInteractionCandidate): Effect[] {
+  const effects = [...candidate.reads.map(({ field }) => field), ...candidate.effects,
+    ...candidate.changes.flatMap((change) => [
+      ...interactionInventoryDependencies(change), ...interactionPermissionDependencies(candidate, change),
+    ])];
+  return [...new Map(effects.map((effect) =>
+    [canonicalJson([effect.entity_id, effect.field, effect.change]), effect])).values()];
+}
+
+export function interactionEventBody(candidate: GenericInteractionCandidate) {
+  return { kind: "remix.interaction-commit", event: candidate.event, reads: candidate.reads, changes: candidate.changes,
+    ...(candidate.examination ? { examination: candidate.examination } : {}) };
+}
+
+/** These notes use the player-visible before-image or the safe, committed primary event. */
+export function interactionFacts({ event, examination, outcome, changes }: GenericInteractionCandidate): string[] {
+  if (event.kind === "remix.navigate") {
+    const item = changes[0]?.after;
+    return item && "location_id" in item ? [(event.transition === "take" ? "Took " : "Dropped ") + item.label + "."] : [];
+  }
+  if (event.kind !== "remix.interact") return [];
+  if (examination) {
+    const { target, facts } = examination;
+    return [target.label, ...(target.description ? [target.description] : []),
+      ...facts.slice(0, 16).map(({ field, value }) => field + ": " + value)];
+  }
+  if (outcome === "unresolved") return ["The interaction produced no confirmed change."];
+  switch (event.verb) {
+    case "talk": return ["The player's speech was recorded in this scene."];
+    case "give": return ["The remix item changed hands."];
+    case "offer.accept": return ["The offer was accepted."];
+    case "offer.decline": return ["The offer was declined."];
+    default: return ["The remix interaction changed the scene state."];
+  }
+}
+
+export function interactionTime(candidate: GenericInteractionCandidate): "none" | "overlay" {
+  return candidate.event.kind === "remix.interact" && candidate.changes.length > 0 ? "overlay" : "none";
 }

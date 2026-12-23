@@ -112,6 +112,7 @@ export const ResolverProposal = HeadExpectation.extend({
   version, request_id: RequestIdentity.shape.request_id, mode: z.enum(["PLAY", "EDITOR"]),
   operations: z.array(operation).max(32),
   declared_effects: z.array(effect).max(512),
+  interaction_anchor_digest: digest.optional(),
   amendment: z.strictObject({
     compiled: CompilationProposal, interpretation: ModelInterpretation, selection: SupportedSubsetSelection.nullable(),
   }).nullable(),

@@ -268,7 +268,8 @@ export const GenericBehaviorRule = z.strictObject({
   id: GenericRuleId,
   owner_id: RemixEntityId,
   when: z.discriminatedUnion("kind", [
-    z.strictObject({ kind: z.literal("interact"), verb: GenericInteractVerb, target_id: RemixEntityId.optional() }),
+    z.strictObject({ kind: z.literal("interact"), verb: GenericInteractVerb, target_id: RemixEntityId.optional(),
+      with_target_id: RemixEntityId.optional() }),
     z.strictObject({ kind: z.literal("speech"), topic: GenericTopicId.optional() }),
     z.strictObject({ kind: z.literal("offer.accepted"), item_id: RemixEntityId.optional() }),
   ]),
@@ -567,6 +568,20 @@ export const GenericRemixEvent = z.discriminatedUnion("kind", [
 ]);
 export type GenericRemixEvent = z.infer<typeof GenericRemixEvent>;
 
+export const GenericExamination = z.strictObject({
+  timing: z.literal("before_effects"),
+  target: z.strictObject({ id: RemixEntityId, kind: z.enum(["item", "character", "location"]),
+    label: nameText, description: bodyText.optional() }),
+  facts: z.array(PlayerVisibleFact).max(512),
+});
+
+export const GenericBehaviorStep = z.strictObject({
+  rule_id: GenericRuleId,
+  event_id: GenericEventRef,
+  result_id: GenericEventRef,
+  effect: z.strictObject({ entity_id: GenericActorId, field: z.string().min(1).max(256), change: z.literal("write") }),
+});
+
 const genericRemixContextBaseFields = {
   location_scope: z.enum(["native_room", "overlay_room", "checkpoint"]),
   anchor_id: GenericAnchorId,
@@ -590,6 +605,7 @@ const genericRemixContextBaseFields = {
     id: RemixEntityId,
     kind: z.enum(["item", "character", "location"]),
     label: nameText,
+    holder_id: RemixEntityId.optional(),
     description: bodyText.optional(),
     exit_label: shortLabel.optional(),
   })).max(256),
@@ -627,6 +643,7 @@ export type GenericRemixContext = z.infer<typeof GenericRemixContext>;
 
 export const GenericRemixPlanningSnapshot = z.strictObject({
   eligible: z.boolean(),
+  interaction_anchor_digest: digest.optional(),
   location_scope: z.enum(["native_room", "overlay_room", "checkpoint"]),
   anchor_id: GenericAnchorId,
   persists_on_revisit: z.boolean(),

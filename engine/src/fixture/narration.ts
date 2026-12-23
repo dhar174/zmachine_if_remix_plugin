@@ -1,4 +1,4 @@
-import type { z } from "zod";
+import { z } from "zod";
 import { canonicalDigest, canonicalJson } from "../contracts.ts";
 import type { DurableReceipt, TurnImage } from "../turn/contracts.ts";
 import { worldView } from "../world/model.ts";
@@ -6,6 +6,29 @@ import { worldNoteProof } from "../world/projection.ts";
 import { maxGroundedClaims } from "./read-contracts.ts";
 import type { inspectionQuery, GroundedClaim, NarrationCheck } from "./read-contracts.ts";
 import type { receiptView } from "./session-contracts.ts";
+
+import { GenericBehaviorStep, GenericExamination, GenericOffer, GenericRemixEvent, GenericSpeechRecord, PlayerVisibleBelief, PlayerVisibleFact, genericRemixLimits } from "../turn/generic-remix-contracts.ts";
+import type { Json } from "../contracts.ts";
+
+const interactionBody = z.object({
+  kind: z.literal("remix.interaction-commit"),
+  event: GenericRemixEvent,
+  examination: GenericExamination.optional(),
+  changes: z.array(z.object({
+    id: GenericBehaviorStep.shape.result_id,
+    field: GenericBehaviorStep.shape.effect,
+    origin: z.object({ kind: z.enum(["action", "proposal", "rule"]), ruleId: GenericBehaviorStep.shape.rule_id.optional() }),
+    before: z.json(),
+    after: z.json(),
+  })).max(3 + genericRemixLimits.maxProposedEffects + genericRemixLimits.maxDerivedEffects),
+});
+
+export function committedInteraction(record: DurableReceipt, rows: readonly Json[]) {
+  if (record.generic_remix?.semantics !== "interactive-v1") return;
+  const evidence = interactionBody.safeParse(rows[0]);
+  const eventId = record.receipt.event_ids[0];
+  if (evidence.success && eventId) return { ...evidence.data, eventId };
+}
 
 type Claim = z.infer<typeof GroundedClaim>;
 type Receipt = z.infer<typeof receiptView>;
@@ -27,7 +50,7 @@ function chunkCodePoints(text: string, maxUnits: number): string[] {
   return chunks;
 }
 
-export function groundedReceipt(record: DurableReceipt, transition: { image: TurnImage; worldChanged: boolean }) {
+export function groundedReceipt(record: DurableReceipt, transition: { image: TurnImage; worldChanged: boolean; events?: readonly Json[] }) {
   const receipt = record.receipt;
   const generatedScene = record.bridge?.transition === "bridge.generate" ? record.bridge.scene : undefined;
   const world = transition.worldChanged || generatedScene ? transition.image.snapshot.world : undefined;
@@ -45,6 +68,56 @@ export function groundedReceipt(record: DurableReceipt, transition: { image: Tur
           ...(op.target_id ? { target_id: op.target_id } : {}) },
       } satisfies Claim;
       priority.set(canonicalJson(navClaim), navClaim);
+    }
+  }
+  const interaction = receipt.visibility === "player" && committedInteraction(record, transition.events ?? []);
+  if (interaction && (interaction.event.kind === "remix.interact" || interaction.event.kind === "remix.navigate")) {
+    const { event, eventId, changes, examination } = interaction;
+    const add = (claim: Claim["claim"], evidence = eventId) => {
+      const entry = { evidence_id: evidence, claim };
+      priority.set(canonicalJson(entry), entry);
+    };
+    if (event.kind === "remix.interact") {
+      add({ kind: "remix.interact", verb: event.verb, ...(event.target_id ? { target_id: event.target_id } : {}) });
+    }
+    if (examination) {
+      add({ kind: "remix.examination", timing: examination.timing, target: examination.target });
+      for (const fact of examination.facts.slice(0, 16)) {
+        add({ kind: "remix.observed_fact", timing: examination.timing, fact });
+      }
+    }
+    for (const change of changes) {
+      const beforeFact = PlayerVisibleFact.safeParse(change.before);
+      const afterFact = PlayerVisibleFact.safeParse(change.after);
+      if (change.origin.kind === "rule" && (beforeFact.success || afterFact.success)) {
+        add({ kind: "remix.fact.changed", before: beforeFact.success ? beforeFact.data : null,
+          after: afterFact.success ? afterFact.data : null }, change.id);
+      }
+      const belief = PlayerVisibleBelief.safeParse(change.after);
+      if (belief.success && belief.data.actor_id === "remix:player") {
+        add({ kind: "remix.belief.recorded", belief: belief.data }, change.id);
+      }
+      const offer = GenericOffer.safeParse(change.after);
+      if (change.before === null && offer.success && offer.data.anchor_id === event.anchor_id &&
+          offer.data.status === "open" && offer.data.recipient_id === "remix:player" &&
+          offer.data.created_at_revision === receipt.revision) {
+        add({ kind: "remix.offer.created", offer: offer.data }, change.id);
+      }
+      if (event.kind === "remix.interact" && (event.verb === "offer.accept" || event.verb === "offer.decline") &&
+          offer.success && offer.data.id === event.offer_id && offer.data.recipient_id === "remix:player" &&
+          offer.data.resolved_at_revision === receipt.revision) {
+        add({ kind: "remix.offer.resolved", offer: offer.data }, change.id);
+      }
+      const speech = GenericSpeechRecord.safeParse(change.after);
+      if (event.kind === "remix.interact" && speech.success && speech.data.id === event.speech_id) {
+        add({ kind: "speech", speaker: speech.data.speaker_id, text: speech.data.text }, change.id);
+      }
+      const item = z.object({ id: z.string(), kind: z.literal("item"), location_id: z.string() });
+      const from = item.safeParse(change.before);
+      const to = item.safeParse(change.after);
+      if (from.success && to.success && change.field.field === "inventory:holder") {
+        add({ kind: "inventory.transfer", item: to.data.id, from: from.data.location_id, to: to.data.location_id }, change.id);
+      }
     }
   }
   if (receipt.visibility === "player" && receipt.native_output.length > 0 &&
@@ -87,6 +160,12 @@ function summary(receipt: Receipt, claims: Claim[]): string {
       case "overlay.connect": lines.push("A passage connects " + claim.from + " to " + claim.to + "."); break;
       case "inventory.transfer": lines.push(claim.item + " changed hands."); break;
       case "offer.created": lines.push(claim.giver + " offered " + claim.item + "."); break;
+      case "remix.offer.created": lines.push(claim.offer.description); break;
+      case "remix.examination": lines.push(claim.target.description ?? claim.target.label); break;
+      case "remix.observed_fact": lines.push(claim.fact.value); break;
+      case "remix.fact.changed": if (claim.after) lines.push(claim.after.value); break;
+      case "remix.belief.recorded": lines.push(claim.belief.summary); break;
+      case "remix.offer.resolved": lines.push("The offer was " + claim.offer.status + "."); break;
       case "remix.navigate": lines.push("Remix action (" + claim.transition + (claim.target_id ? ": " + claim.target_id : "") + ") was recorded."); break;
       case "remix.interact": lines.push(claim.summary ?? ("Remix interaction (" + claim.verb + (claim.target_id ? ": " + claim.target_id : "") + ") was recorded.")); break;
       case "native.output":

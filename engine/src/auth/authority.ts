@@ -77,6 +77,17 @@ function displayDiff(snapshot: ResolverSnapshot, handle: Handle, preview: Previe
         prior: current ? openingPresentationFields(current) : null, proposed: openingPresentationFields(merged) } };
     }
   }
+  if (opening?.kind === "remix.rule" && snapshot.generic_remix?.eligible) {
+    const { location_scope, anchor_id, persists_on_revisit, native_room_name, state } = snapshot.generic_remix;
+    const ruleId = opening.rule?.id ?? opening.rule_id;
+    const existing = state?.rules?.find(({ id }) => id === ruleId);
+    return { handle, preview, before, generic_remix: {
+      action_kind: "remix.rule", location_scope, anchor_id, persists_on_revisit,
+      ...(native_room_name ? { native_room_name } : {}),
+      prior: z.json().parse(JSON.parse(JSON.stringify(existing ?? null))),
+      proposed: z.json().parse(JSON.parse(JSON.stringify(opening.rule ?? null))),
+    } };
+  }
   if (opening && isGenericRemixEditorAction(opening) && snapshot.generic_remix?.eligible) {
     const head = snapshot.head;
     const simulatedBefore = {

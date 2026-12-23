@@ -72,6 +72,7 @@ export type Execution = {
   outcome: "success" | "failure" | "unresolved";
   output: readonly string[];
   events: readonly Json[];
+  event_ids?: readonly string[];
   facts: readonly string[];
 };
 

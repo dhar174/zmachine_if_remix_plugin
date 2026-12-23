@@ -1,3 +1,4 @@
+import { GenericBehaviorStep, GenericExamination } from "../turn/generic-remix-contracts.ts";
 import { z } from "zod";
 import { NativeRelocation, NativeRelocationEvent } from "../native/relocation-contract.ts";
 import { HeadExpectation, RequestIdentity, TurnEnvelope } from "../contracts.ts";
@@ -122,6 +123,8 @@ export const receiptView = z.strictObject({
   claims_omitted: z.int().nonnegative().optional(),
   why: ReadExplanation.optional(),
   behavior_steps: z.array(RuleStep).max(32).optional(),
+  generic_behavior_steps: z.array(GenericBehaviorStep).max(32).optional(),
+  generic_examination: GenericExamination.optional(),
   bridge: BridgeReceipt.optional(),
   opening_presentation: OpeningPresentationContext.optional(),
   generic_remix: GenericRemixContext.optional(),

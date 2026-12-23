@@ -434,11 +434,11 @@ export class SQLiteTurns {
       }
 
       const events = this.receiptEventBodies(id, receipt.event_ids);
-      const durableDigest = row.envelope === "" ? undefined : z.string().parse(row.proposal ?? "");
+      const durableDigest = row.envelope === "" && row.proposal === null ? undefined : z.string().parse(row.proposal ?? "");
       if (!events || !persistedTransitionValid(previous, image, events, record, durableDigest)) return;
       const priorWorld = previous?.snapshot.world;
       const worldChanged = priorWorld !== undefined && (image.snapshot.world?.events.length ?? 0) > priorWorld.events.length;
-      return { image, previous, worldChanged };
+      return { image, previous, worldChanged, events };
     } catch { return; }
   }
 
@@ -962,7 +962,7 @@ export class SQLiteTurns {
         const record = row.receipt === null ? undefined : DurableReceipt.parse(parseJson(z.string().parse(row.receipt)));
         const receipt = record?.receipt;
         const bodies = receipt ? this.receiptEventBodies(z.string().parse(row.request), receipt.event_ids) : [];
-        const durableDigest = row.envelope === "" ? undefined : z.string().parse(row.proposal ?? "");
+        const durableDigest = row.envelope === "" && row.proposal === null ? undefined : z.string().parse(row.proposal ?? "");
         if (!bodies || !persistedTransitionValid(previous, current, bodies, record, durableDigest)) return false;
         previous = current;
       }
