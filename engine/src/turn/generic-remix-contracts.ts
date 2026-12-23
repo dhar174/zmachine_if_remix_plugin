@@ -268,7 +268,8 @@ export const GenericBehaviorRule = z.strictObject({
   id: GenericRuleId,
   owner_id: RemixEntityId,
   when: z.discriminatedUnion("kind", [
-    z.strictObject({ kind: z.literal("interact"), verb: GenericInteractVerb, target_id: RemixEntityId.optional() }),
+    z.strictObject({ kind: z.literal("interact"), verb: GenericInteractVerb, target_id: RemixEntityId.optional(),
+      with_target_id: RemixEntityId.optional() }),
     z.strictObject({ kind: z.literal("speech"), topic: GenericTopicId.optional() }),
     z.strictObject({ kind: z.literal("offer.accepted"), item_id: RemixEntityId.optional() }),
   ]),
@@ -604,6 +605,7 @@ const genericRemixContextBaseFields = {
     id: RemixEntityId,
     kind: z.enum(["item", "character", "location"]),
     label: nameText,
+    holder_id: RemixEntityId.optional(),
     description: bodyText.optional(),
     exit_label: shortLabel.optional(),
   })).max(256),

@@ -544,6 +544,39 @@ const phase2Play = {
 } as const;
 const phase2Editor = { ...phase2Play, mode: "EDITOR" } as const;
 
+void test("#129 Editor can recover items held by a present character", () => {
+  const state = interactiveScene();
+  state.last_verified_room = room1;
+  const image = makeTurnImage(state);
+  const context = projectGenericRemixContext(image, undefined, true);
+  assert.equal(context?.room_entities.find((entity) => entity.id === "remix:badge")?.holder_id, "remix:barnaby");
+  const remove = applyGenericRemixTransition(image, { kind: "remix.entity", op: "remove", entity_id: "remix:barnaby" },
+    { ...phase2Editor.anchor, persists_on_revisit: true }, "0".repeat(64));
+  assert.ok(!remove.ok);
+  assert.match(remove.error.message, /items held/);
+  const move = applyGenericRemixTransition(image, { kind: "remix.entity", op: "update", entity_id: "remix:badge", holder: "player" },
+    { ...phase2Editor.anchor, persists_on_revisit: true }, "0".repeat(64));
+  assert.ok(move.ok);
+  const moved = move.value.nextState?.entities.find((entity) => entity.id === "remix:badge");
+  assert.ok(moved && moved.kind === "item");
+  assert.equal(moved.location_id, "remix:player");
+});
+
+void test("#129 interaction rules can select both an item and its recipient", () => {
+  const state = interactiveScene();
+  state.rules = [makeRule({ owner_id: "remix:barnaby",
+    when: { kind: "interact", verb: "give", target_id: "remix:lantern", with_target_id: "remix:barnaby" },
+    effects: [{ kind: "fact.set", subject_id: "remix:barnaby", field: "clue:gift", value: "received" }] })];
+  const image = makeTurnImage(state);
+  const give = (recipient_id: string) => planGenericRemixInteraction(image,
+    { kind: "remix.interact", verb: "give", item_id: "remix:lantern", recipient_id }, phase2Play);
+  const matched = give("remix:barnaby");
+  const other = give("remix:guide");
+  assert.ok(matched.ok && other.ok);
+  assert.ok(matched.value.changes.some((change) => change.field.field === "clue:gift"));
+  assert.ok(!other.value.changes.some((change) => change.field.field === "clue:gift"));
+});
+
 function interactiveScene(): GenericRemixState {
   return GenericRemixState.parse({
     version: "1.0.0", rooms: {}, dynamic_rooms: [],

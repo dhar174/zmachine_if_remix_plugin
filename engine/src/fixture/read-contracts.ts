@@ -45,6 +45,7 @@ const supportedClaim = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("remix.offer.created"), offer: GenericOffer }),
   z.strictObject({ kind: z.literal("remix.examination"), timing: z.literal("before_effects"), target: GenericExamination.shape.target }),
   z.strictObject({ kind: z.literal("remix.observed_fact"), timing: z.literal("before_effects"), fact: PlayerVisibleFact }),
+  z.strictObject({ kind: z.literal("remix.fact.changed"), before: PlayerVisibleFact.nullable(), after: PlayerVisibleFact.nullable() }),
   z.strictObject({ kind: z.literal("outcome"), result }),
   z.strictObject({ kind: z.literal("native.output"), text: z.string().min(1).max(4096) }),
   z.strictObject({ kind: z.literal("remix.navigate"), transition: z.enum(["enter", "move", "return", "take", "drop", "interact"]),

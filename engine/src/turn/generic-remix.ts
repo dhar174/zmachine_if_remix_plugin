@@ -49,6 +49,7 @@ type RuleReference = { id: string; kind: "entity" | "actor" | "item" };
 function ruleReferences(rule: GenericBehaviorRule): RuleReference[] {
   const refs: RuleReference[] = [{ id: rule.owner_id, kind: "entity" }];
   if (rule.when.kind === "interact" && rule.when.target_id) refs.push({ id: rule.when.target_id, kind: "entity" });
+  if (rule.when.kind === "interact" && rule.when.with_target_id) refs.push({ id: rule.when.with_target_id, kind: "entity" });
   if (rule.when.kind === "offer.accepted" && rule.when.item_id) refs.push({ id: rule.when.item_id, kind: "item" });
   for (const condition of rule.conditions) {
     if (condition.kind === "belief.known" || condition.kind === "belief.unknown") {
@@ -433,9 +434,13 @@ export function applyGenericRemixTransition(before: GenericTransitionSource, act
     if (!existing) return failure("VALIDATION_FAILED", "Target remix entity does not exist.");
     const accessible = existing.kind === "location"
       ? existing.anchor_id === anchor_id || existing.id === anchor_id
-      : existing.location_id === anchor_id || (existing.kind === "item" && existing.location_id === genericRemixPlayer);
+      : existing.location_id === anchor_id || (existing.kind === "item" && (existing.location_id === genericRemixPlayer ||
+        base.entities.some((entity) => entity.kind === "character" && entity.id === existing.location_id && entity.location_id === anchor_id)));
     if (!accessible) return failure("CAPABILITY_MISSING", "That remix entity is not in the current scene.");
     if (action.op === "remove") {
+      if (existing.kind === "character" && base.entities.some((entity) => entity.kind === "item" && entity.location_id === existing.id)) {
+        return failure("VALIDATION_FAILED", "Move or remove the items held by this character before removing them.");
+      }
       if (existing.kind === "location") {
         if (base.active_overlay_room?.room_id === existing.id) {
           return failure("VALIDATION_FAILED", "Return to the prior room before removing the room you are standing in.");
@@ -942,6 +947,10 @@ export function projectGenericRemixContext(image: TurnImage, inspection: Generic
   const roomEntities = checkpointSuspended ? []
     : entities.filter((entity) =>
       entity.kind === "location" ? entity.anchor_id === anchor_id : entity.location_id === anchor_id);
+  const sceneCharacters = new Set(roomEntities.filter((entity) => entity.kind === "character").map((entity) => entity.id));
+  if (editor && !checkpointSuspended) {
+    roomEntities.push(...entities.filter((entity) => entity.kind === "item" && sceneCharacters.has(entity.location_id)));
+  }
   const visibleIds = checkpointSuspended ? new Set<string>() : new Set<string>([anchor_id, ...roomEntities.map((e) => e.id)]);
   const remixInventory = entities.filter((entity) => entity.kind === "item" && entity.location_id === genericRemixPlayer);
   for (const item of remixInventory) visibleIds.add(item.id);
@@ -1035,6 +1044,7 @@ export function projectGenericRemixContext(image: TurnImage, inspection: Generic
     } : {}),
     room_entities: roomEntities.map((entity) => ({
       id: entity.id, kind: entity.kind, label: entity.label,
+      ...(editor && entity.kind === "item" && sceneCharacters.has(entity.location_id) ? { holder_id: entity.location_id } : {}),
       ...(entity.kind !== "location" && entity.description !== undefined ? { description: entity.description } : {}),
       ...(entity.kind === "location" ? { description: entity.description, exit_label: entity.exit_label } : {}),
     })),

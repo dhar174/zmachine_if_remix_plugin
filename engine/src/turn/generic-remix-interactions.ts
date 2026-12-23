@@ -320,7 +320,8 @@ function matchingRules(draft: Draft, trigger: Trigger): Result<GenericBehaviorRu
       (when.topic === undefined || when.topic === trigger.speech.topic) :
       when.kind === "offer.accepted" ? event.verb === "offer.accept" &&
         (when.item_id === undefined || when.item_id === trigger.acceptedItem) :
-        event.verb === when.verb && (when.target_id === undefined || when.target_id === event.target_id);
+        event.verb === when.verb && (when.target_id === undefined || when.target_id === event.target_id) &&
+        (when.with_target_id === undefined || when.with_target_id === event.with_target_id);
     if (!applies) continue;
     evaluations += 1 + rule.conditions.length;
     if (evaluations > genericRemixLimits.ruleEvaluations) return exceeded();

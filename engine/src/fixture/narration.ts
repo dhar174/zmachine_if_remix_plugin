@@ -7,7 +7,7 @@ import { maxGroundedClaims } from "./read-contracts.ts";
 import type { inspectionQuery, GroundedClaim, NarrationCheck } from "./read-contracts.ts";
 import type { receiptView } from "./session-contracts.ts";
 
-import { GenericBehaviorStep, GenericExamination, GenericOffer, GenericRemixEvent, GenericSpeechRecord } from "../turn/generic-remix-contracts.ts";
+import { GenericBehaviorStep, GenericExamination, GenericOffer, GenericRemixEvent, GenericSpeechRecord, PlayerVisibleFact, genericRemixLimits } from "../turn/generic-remix-contracts.ts";
 import type { Json } from "../contracts.ts";
 
 const interactionBody = z.object({
@@ -20,7 +20,7 @@ const interactionBody = z.object({
     origin: z.object({ kind: z.enum(["action", "proposal", "rule"]), ruleId: GenericBehaviorStep.shape.rule_id.optional() }),
     before: z.json(),
     after: z.json(),
-  })).max(48),
+  })).max(3 + genericRemixLimits.maxProposedEffects + genericRemixLimits.maxDerivedEffects),
 });
 
 export function committedInteraction(record: DurableReceipt, rows: readonly Json[]) {
@@ -71,13 +71,15 @@ export function groundedReceipt(record: DurableReceipt, transition: { image: Tur
     }
   }
   const interaction = receipt.visibility === "player" && committedInteraction(record, transition.events ?? []);
-  if (interaction && interaction.event.kind === "remix.interact") {
+  if (interaction && (interaction.event.kind === "remix.interact" || interaction.event.kind === "remix.navigate")) {
     const { event, eventId, changes, examination } = interaction;
     const add = (claim: Claim["claim"], evidence = eventId) => {
       const entry = { evidence_id: evidence, claim };
       priority.set(canonicalJson(entry), entry);
     };
-    add({ kind: "remix.interact", verb: event.verb, ...(event.target_id ? { target_id: event.target_id } : {}) });
+    if (event.kind === "remix.interact") {
+      add({ kind: "remix.interact", verb: event.verb, ...(event.target_id ? { target_id: event.target_id } : {}) });
+    }
     if (examination) {
       add({ kind: "remix.examination", timing: examination.timing, target: examination.target });
       for (const fact of examination.facts.slice(0, 16)) {
@@ -85,6 +87,12 @@ export function groundedReceipt(record: DurableReceipt, transition: { image: Tur
       }
     }
     for (const change of changes) {
+      const beforeFact = PlayerVisibleFact.safeParse(change.before);
+      const afterFact = PlayerVisibleFact.safeParse(change.after);
+      if (change.origin.kind === "rule" && (beforeFact.success || afterFact.success)) {
+        add({ kind: "remix.fact.changed", before: beforeFact.success ? beforeFact.data : null,
+          after: afterFact.success ? afterFact.data : null }, change.id);
+      }
       const offer = GenericOffer.safeParse(change.after);
       if (change.before === null && offer.success && offer.data.anchor_id === event.anchor_id &&
           offer.data.status === "open" && offer.data.recipient_id === "remix:player" &&
@@ -92,7 +100,7 @@ export function groundedReceipt(record: DurableReceipt, transition: { image: Tur
         add({ kind: "remix.offer.created", offer: offer.data }, change.id);
       }
       const speech = GenericSpeechRecord.safeParse(change.after);
-      if (speech.success && speech.data.id === event.speech_id) {
+      if (event.kind === "remix.interact" && speech.success && speech.data.id === event.speech_id) {
         add({ kind: "speech", speaker: speech.data.speaker_id, text: speech.data.text }, change.id);
       }
       const item = z.object({ id: z.string(), kind: z.literal("item"), location_id: z.string() });
@@ -146,6 +154,7 @@ function summary(receipt: Receipt, claims: Claim[]): string {
       case "remix.offer.created": lines.push(claim.offer.description); break;
       case "remix.examination": lines.push(claim.target.description ?? claim.target.label); break;
       case "remix.observed_fact": lines.push(claim.fact.value); break;
+      case "remix.fact.changed": if (claim.after) lines.push(claim.after.value); break;
       case "remix.navigate": lines.push("Remix action (" + claim.transition + (claim.target_id ? ": " + claim.target_id : "") + ") was recorded."); break;
       case "remix.interact": lines.push(claim.summary ?? ("Remix interaction (" + claim.verb + (claim.target_id ? ": " + claim.target_id : "") + ") was recorded.")); break;
       case "native.output":

@@ -4265,6 +4265,7 @@ void test("#118 Generic Z5 interactions authorize, replay and restore an approve
         { kind: "offer.create", giver_id: keeper, recipient_id: "remix:player", item_id: coin, description: "Take the coin back." },
         { kind: "belief.record", actor_id: keeper, topic: "topic:coin", summary: "Owner-only belief canary" },
         { kind: "relationship.set", actor_id: keeper, target_id: "remix:player", stance: "hostile", note: "Owner-only stance canary" },
+        { kind: "fact.set", subject_id: keeper, field: "clue:keeper", value: "Removes spectacles.", visibility: "player" },
       ],
     };
     const ruleEdit = await stageEdit("request:offer-rule", { kind: "remix.rule", op: "install", rule });
@@ -4292,7 +4293,15 @@ void test("#118 Generic Z5 interactions authorize, replay and restore an approve
     assert.equal((await narrate(examined, [observed])).status, "GROUNDED");
     const fictionalFact = { ...observed, claim: { ...observed.claim, fact: { ...observed.claim.fact, value: "Invented" } } };
     assert.equal((await narrate(examined, [fictionalFact])).status, "FALLBACK");
-    assert.equal(outcome.parse(await play(await args("request:take-coin",
+    const taken = receipt.parse(await play(await args("request:take-coin",
+      { kind: "remix.navigate", transition: "take", target_id: coin }))).receipt;
+    assert.equal(taken.time_cost, 0);
+    assert.ok(taken.grounded_claims?.some(({ claim }) => claim.kind === "inventory.transfer" && claim.item === coin));
+    const dropped = receipt.parse(await play(await args("request:drop-coin",
+      { kind: "remix.navigate", transition: "drop", target_id: coin }))).receipt;
+    assert.equal(dropped.time_cost, 0);
+    assert.ok(dropped.grounded_claims?.some(({ claim }) => claim.kind === "inventory.transfer" && claim.item === coin));
+    assert.equal(outcome.parse(await play(await args("request:retake-coin",
       { kind: "remix.navigate", transition: "take", target_id: coin }))).status, "COMMITTED");
     const given = receipt.parse(await play(await args("request:give-coin",
       { kind: "remix.interact", verb: "give", item_id: coin, recipient_id: keeper }))).receipt;
@@ -4314,6 +4323,10 @@ void test("#118 Generic Z5 interactions authorize, replay and restore an approve
     assert.deepEqual(await inspect(spoken), spoken);
     assert.equal(spoken.generic_remix?.recent_speech?.length, 1);
     assert.ok(spoken.grounded_claims?.some(({ claim }) => claim.kind === "speech" && claim.text === "May I have the coin back?"));
+    const changedFact = spoken.grounded_claims?.find(({ claim }) => claim.kind === "remix.fact.changed");
+    assert.ok(changedFact?.claim.kind === "remix.fact.changed");
+    assert.equal(changedFact.claim.after?.value, "Removes spectacles.");
+    assert.equal((await narrate(spoken, [changedFact])).status, "GROUNDED");
     assert.doesNotMatch(JSON.stringify(spoken), /Owner-only|behavior:keeper-offer/u);
     const offer = spoken.generic_remix?.pending_offers?.[0];
     assert.ok(offer);
@@ -4331,6 +4344,7 @@ void test("#118 Generic Z5 interactions authorize, replay and restore an approve
     const accept = await args("request:accept-coin", { kind: "remix.interact", verb: "offer.accept", offer_id: offer.id });
     const accepted = receipt.parse(await play(accept)).receipt;
     assert.equal(accepted.generic_remix?.pending_offers, undefined);
+    assert.equal((await inspect(spoken))?.generic_remix?.available_interactions, undefined);
     assert.deepEqual(accepted.generic_remix?.remix_inventory.map(({ id }) => id), [coin]);
     assert.deepEqual(receipt.parse(await play(accept)).receipt, accepted);
     const staleOffer = await play({ ...accept, target: { ...accept.target, request_id: "request:stale-coin" } });
@@ -4355,7 +4369,7 @@ void test("#118 Generic Z5 interactions authorize, replay and restore an approve
     assert.equal((await read()).head.expected_revision, restored.head.expected_revision + 1);
     assert.equal((await fixture.post("/beta-version", { ...modified, version: "edit" })).status, 303);
     assert.equal((await read()).generic_remix?.relationships?.[0]?.stance, "hostile");
-    assert.equal((await inspect(spoken))?.generic_behavior_steps?.length, 3);
+    assert.equal((await inspect(spoken))?.generic_behavior_steps?.length, 4);
 
     const db = new DatabaseSync(database);
     try {

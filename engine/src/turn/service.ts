@@ -1211,6 +1211,11 @@ export class TurnService {
       ? groundedReceipt(legacyInteraction ? { ...record, receipt: { ...record.receipt, in_fiction_result: "unresolved" } } : record,
         validTransition) : undefined;
     const interactive = committedInteraction(record, validTransition.events);
+    if (record.generic_remix?.semantics === "interactive-v1" && interaction && isInteractiveRemix(interaction) &&
+        (interaction.kind !== "remix.navigate" || record.generic_remix.proposal.interaction_anchor_digest !== undefined) && !interactive) {
+      return receiptView.parse({ ...base, in_fiction_result: "unresolved", native_output: [], event_ids: [],
+        narration_facts: [], warnings: [], rule_ids: [], capability_ids: [] });
+    }
     if (!interactive && record.receipt.visibility === "player" && narration_facts.length > 0) {
       if (validTransition.worldChanged) {
         facts = grounded?.notes ?? [];
@@ -1245,7 +1250,7 @@ export class TurnService {
       ...(record.generic_remix || isGenericNative(validTransition.image.checkpoint) &&
           this.store.betaAdventure(record.receipt)?.modified === validTransition.image.checkpoint.branch_id ? (() => {
         const { inspection, legacyCandidate } = this.inspectGeneric(record.receipt, validTransition.image);
-        const genericCtx = projectGenericRemixContext(validTransition.image, inspection, editor, legacyCandidate);
+        const genericCtx = projectGenericRemixContext(validTransition.image, inspection, editor, legacyCandidate, false);
         return genericCtx ? { generic_remix: genericCtx } : {};
       })() : {}),
       ...(steps && steps.length > 0 ? { behavior_steps: steps } : {}),
