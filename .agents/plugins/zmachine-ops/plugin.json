@@ -1,0 +1,12 @@
+{
+  "name": "zmachine-ops",
+  "displayName": "Z-machine Ops",
+  "description": "Repeatable MCP server configuration, ChatGPT/Gemini client parity, generic Z5 remix invariants, and BorgBrain staging/Docker packaging workflows for zmachine_if_remix_plugin.",
+  "version": "1.0.0",
+  "logo": "assets/logo.png",
+  "suggestedPrompts": [
+    "Configure a local MCP staging server and tunnel for zmachine_if_remix_plugin",
+    "Update both ChatGPT (plugin/) and Gemini (gemini/skills/) skills and references in parity",
+    "Package the latest main commit on BorgBrain WSL and build the staging ChatGPT ZIP"
+  ]
+}
