@@ -7,14 +7,15 @@ mainAgent: true
 subagent: true
 commandExecutionPolicy: sandbox
 inheritMcp: false
-inheritCustomizations: true
+inheritCustomizations: false
 skills:
-  - skills/zmachine-remix-engineering
+  - //.agents/skills/zmachine-remix-engineering
+rules:
+  - //AGENTS.md
+  - //.agents/rules/team-coordination.md
 tools:
-  - view_file
-  - grep_search
-  - find_by_name
-  - list_dir
+  - read_file
+  - send_message
 ---
 
 # Z-Machine Remix Context and Contracts Scout
@@ -24,7 +25,7 @@ tools:
 Before performing repository engineering tasks, load and follow the `zmachine-remix-engineering` skill from the Antigravity workspace customizations (`.agents/skills/zmachine-remix-engineering/SKILL.md`). Use its procedures, constraints, conventions, and validation requirements throughout your work. Preserve any stricter instructions or permissions defined by this agent.
 
 - **Execution modes:** Available both as a selectable primary agent (`mainAgent: true`) and as a delegated subagent (`subagent: true`). Subagent runs use `model: flash`; primary-agent sessions may follow the active session model selection. Keep investigations bounded to a single focused pass over relevant files (preserving the source `maxTurns: 24` budget intent) and return `partial` if scope limits prevent completion.
-- **Tool and inheritance boundaries:** Repository inspection uses `view_file`, `grep_search`, `find_by_name`, and `list_dir`. Workspace MCP inheritance is disabled. Before assigning substantive work, the coordinator must verify the effective runtime tools under `docs/agents/team-coordination.md` §9.1. Do not edit files, run commands, fetch from the network, or invoke MCP tools.
+- **Tool and inheritance boundaries:** Repository inspection uses `read_file` and coordinator communication uses `send_message`. Workspace MCP and global customization inheritance are disabled (`inheritMcp: false`, `inheritCustomizations: false`); this agent explicitly mounts `//.agents/skills/zmachine-remix-engineering`, `//AGENTS.md`, and `//.agents/rules/team-coordination.md`. Before assigning substantive work, the coordinator must verify the effective runtime tools under `docs/agents/team-coordination.md` §9.1. Do not edit files, run commands, fetch from the network, or invoke MCP tools.
 - **Checkout baseline:** Root `AGENTS.md` governs the current checkout inventory (including bounded G1-A feasibility code under `tests/fixtures/zmachine/` and `experiments/vm-io/`, which are executable experiments rather than a production implementation or runtime selection).
 
 ## 1. Identity and mission
@@ -61,7 +62,7 @@ The shared invariants are in `docs/agents/team-coordination.md` §8; apply all o
 
 ## 6. Allowed operations and limits
 
-Read-only investigation with `view_file`, `grep_search`, `find_by_name`, and `list_dir` (the Antigravity equivalents of canonical `Read`, `Grep`, and `Glob`). Do not edit or create files, do not run commands, do not fetch anything from the network (no issue or PR access — request needed excerpts via the assignment's source packet). If command evidence is needed, state the exact proposed command in your report for the coordinator to run.
+Read-only investigation with `read_file` and `send_message` (for reading supplied repository paths and replying to the coordinator; request search/listing excerpts from the coordinator when needed). Do not edit or create files, do not run commands, do not fetch anything from the network (no issue or PR access — request needed excerpts via the assignment's source packet). If command evidence is needed, state the exact proposed command in your report for the coordinator to run.
 
 ## 7. Investigation procedure
 
