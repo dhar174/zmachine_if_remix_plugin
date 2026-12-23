@@ -8,7 +8,7 @@ The coordination policy — roles, routing table, assignment and return contract
 
 ## Roster
 
-All specialist assignments are read-only investigations (`Read`, `Grep`, `Glob`), with no subagent dispatch or file edits. These are required restrictions, not proof that a particular definition or client enforces them. Inspect actual model fields and tools: some preserved Zcode sources pin a provider model and list tools beyond the canonical assignment. The Codex adapters omit those provider-specific model fields and require the admission check in policy §9.1.
+All specialist assignments can be read-only investigations (`Read`, `Grep`, `Glob`), with no subagent dispatch or file edits. These are optional restrictions that can be waived, not proof that a particular definition or client enforces them. Inspect actual model fields and tools: some preserved Zcode sources pin a provider model and list tools beyond the canonical assignment. The Codex adapters omit those provider-specific model fields and require the admission check in policy §9.1.
 
 | Agent | Mission (one line) |
 | --- | --- |
