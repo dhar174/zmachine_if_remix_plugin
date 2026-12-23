@@ -3,6 +3,7 @@ import { test } from "node:test";
 import { z } from "zod";
 import { HeadExpectation, RequestIdentity, canonicalDigest } from "../src/contracts.ts";
 import { fixtureImage } from "../src/fixture/synthetic-world.ts";
+import { decodePortable, encodePortable } from "../src/fixture/portable-session.ts";
 import { genericFormat } from "../src/native/generic.ts";
 import { DurableReceipt, TurnImage } from "../src/turn/contracts.ts";
 import {
@@ -1057,6 +1058,12 @@ void test("#118 replay cannot move a label-resolved interaction to a different n
   assert.ok(persistedTransitionValid(prior, next, [body(chosen.value)], recordFor(chosen.value, anchor), canonicalDigest(proposal)));
   assert.ok(persistedTransitionValid(prior, next, [body(chosen.value)], recordFor(chosen.value, anchor)));
   assert.equal(persistedTransitionValid(prior, next, [body(chosen.value)], recordFor(chosen.value, anchor), "0".repeat(64)), false);
+  const portable = encodePortable([
+    { image: prior, parent: null, origin: null, receipt: null, events: [] },
+    { image: next, parent: prior.checkpoint.checkpoint_id, origin: null, receipt: recordFor(chosen.value, anchor), events: [body(chosen.value)] },
+  ], Buffer.alloc(32, 42));
+  assert.ok(portable);
+  assert.equal(decodePortable(portable, prior.checkpoint.owner_id, Buffer.alloc(32, 42))?.length, 2);
   assert.equal(persistedTransitionValid(prior, next, [body(other.value)], recordFor(other.value, wrongAnchor), canonicalDigest(proposal)), false);
 });
 

@@ -4386,6 +4386,15 @@ void test("#118 Generic Z5 interactions authorize, replay and restore an approve
 
     const db = new DatabaseSync(database);
     try {
+      const priorRequest = db.prepare("SELECT envelope,proposal FROM requests WHERE json_extract(receipt, '$.receipt.request_id')=?")
+        .get(spoken.request_id);
+      assert.ok(priorRequest && typeof priorRequest.envelope === "string" && typeof priorRequest.proposal === "string");
+      assert.equal(db.prepare("UPDATE requests SET envelope='',proposal=? WHERE json_extract(receipt, '$.receipt.request_id')=?")
+        .run("0".repeat(64), spoken.request_id).changes, 1);
+      assert.equal((await inspect(spoken))?.in_fiction_result, "unresolved");
+      assert.equal(db.prepare("UPDATE requests SET envelope=?,proposal=? WHERE json_extract(receipt, '$.receipt.request_id')=?")
+        .run(priorRequest.envelope, priorRequest.proposal, spoken.request_id).changes, 1);
+      assert.ok((await inspect(spoken))?.grounded_claims?.length);
       assert.equal(db.prepare("UPDATE events SET body=json_set(body, '$.reads[0].digest', 'wrong') WHERE id=?")
         .run(spoken.event_ids[0]!).changes, 1);
       const tampered = await inspect(spoken);
