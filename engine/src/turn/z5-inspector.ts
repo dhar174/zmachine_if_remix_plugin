@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
 import { z } from "zod";
 import type { Json } from "../contracts.ts";
 import { genericAdmission, genericView } from "../native/generic.ts";
@@ -104,9 +105,22 @@ export interface Z5StoryIndex {
   vocabulary: readonly string[];
 }
 
+export type RetainedStoryProfile = {
+  key: string;
+  cache: Z5StoryIndexCache;
+  read: (digest: string, build: string, version: number) => string | undefined;
+  write: (digest: string, build: string, version: number, body: string) => boolean;
+};
+
+type InspectionOptions = {
+  dynamicRooms?: readonly number[] | undefined;
+  storySha256?: string | undefined;
+  profile?: RetainedStoryProfile | undefined;
+};
+
 export interface NativeInspectionProvider {
-  inspect(story: Buffer, rawCheckpoint: Json, options?: { dynamicRooms?: readonly number[] | undefined; storySha256?: string | undefined }): GenericNativeInspection | undefined;
-  vocabulary(story: Buffer, storySha256?: string): readonly string[];
+  inspect(story: Buffer, rawCheckpoint: Json, options?: InspectionOptions): GenericNativeInspection | undefined;
+  vocabulary(story: Buffer, storySha256?: string, profile?: RetainedStoryProfile): readonly string[];
 }
 
 function readU16(bytes: Buffer, offset: number): number | undefined {
@@ -246,45 +260,116 @@ function decodeDictionary(bytes: Buffer,
   return [...words].sort();
 }
 
-const indexCache = new Map<string, Z5StoryIndex>();
+const sha256 = (value: Buffer | string) => createHash("sha256").update(value).digest("hex");
+const profileVersion = 1;
+export const storyProfileMaxBytes = 512 * 1024;
 
-export function indexZ5Story(bytes: Buffer, digest?: string): Z5StoryIndex | undefined {
-  try {
-    if (!Buffer.isBuffer(bytes) || bytes.length < 64 || bytes.length > storyLimitBytes) return undefined;
-    const resolvedDigest = digest ?? createHash("sha256").update(bytes).digest("hex");
-    const cached = indexCache.get(resolvedDigest);
-    if (cached) return cached;
-    if (genericAdmission(bytes)) return undefined;
-    const endWord = readU16(bytes, 0x1a);
-    const dictionary = readU16(bytes, 0x08);
-    const objects = readU16(bytes, 0x0a);
-    const globals = readU16(bytes, 0x0c);
-    const dynamic = readU16(bytes, 0x0e);
-    const abbreviations = readU16(bytes, 0x18) ?? 0;
-    if (endWord === undefined || dictionary === undefined || objects === undefined ||
-        globals === undefined || dynamic === undefined) return undefined;
-    const end = endWord * 4;
-    if (end < 64 || end > bytes.length || dynamic > bytes.length) return undefined;
-    const alphabets = readAlphabets(bytes, end);
-    const unicode = readUnicodeTable(bytes, end);
-    const sig = bytes.subarray(0x3c, 0x40).toString("ascii");
-    const isInform6 = /^6\.\d{2}$/u.test(sig);
-    const object_count = countObjects(bytes, objects, dynamic);
-    const base = { story_sha256: resolvedDigest, end, dictionary, objects, globals, dynamic, abbreviations, alphabets, unicode };
-    const vocabulary = decodeDictionary(bytes, base);
-    const result: Z5StoryIndex = {
-      ...base,
-      compiler: isInform6 ? "inform6" : "generic_v5",
-      ...(isInform6 ? { compiler_version: sig } : {}),
-      object_count,
-      vocabulary,
-    };
-    if (indexCache.size >= 32) indexCache.clear();
-    indexCache.set(resolvedDigest, result);
-    return result;
-  } catch {
-    return undefined;
+function computeAnalyzerBuild(): string {
+  const suffix = import.meta.url.endsWith(".ts") ? ".ts" : ".js";
+  const hash = createHash("sha256");
+  for (const url of [new URL(import.meta.url), new URL("../native/generic" + suffix, import.meta.url),
+    new URL("../native/checkpoint" + suffix, import.meta.url)]) {
+    hash.update(sha256(readFileSync(url)));
   }
+  return hash.digest("hex");
+}
+
+let analyzerBuild: string | undefined;
+
+const offset = z.int().min(0).max(storyLimitBytes);
+const storedIndex = z.strictObject({
+  story_sha256: z.string().regex(/^[0-9a-f]{64}$/u),
+  compiler: z.enum(["inform6", "generic_v5"]),
+  compiler_version: z.string().regex(/^6\.\d{2}$/u).optional(),
+  end: offset, dictionary: offset, objects: offset, globals: offset, dynamic: offset, abbreviations: offset,
+  alphabets: z.tuple([z.string().length(26), z.string().length(26), z.string().length(26)]),
+  unicode: z.array(z.int().min(0).max(65535)).max(255),
+  object_count: z.int().min(0).max(65535),
+  vocabulary: z.array(z.string().min(1).max(16)).max(maxVocabularyEntries),
+});
+
+function profileHeader(bytes: Buffer, digest: string) {
+  const sig = bytes.toString("ascii", 0x3c, 0x40);
+  const compiler_version = /^6\.\d{2}$/u.test(sig) ? sig : undefined;
+  return {
+    story_sha256: digest, compiler: compiler_version ? "inform6" as const : "generic_v5" as const,
+    ...(compiler_version ? { compiler_version } : {}),
+    end: bytes.readUInt16BE(0x1a) * 4,
+    dictionary: bytes.readUInt16BE(0x08), objects: bytes.readUInt16BE(0x0a),
+    globals: bytes.readUInt16BE(0x0c), dynamic: bytes.readUInt16BE(0x0e), abbreviations: bytes.readUInt16BE(0x18),
+  };
+}
+
+function loadIndex(body: string | undefined, header: ReturnType<typeof profileHeader>): Z5StoryIndex | undefined {
+  if (body === undefined || Buffer.byteLength(body) > storyProfileMaxBytes) return undefined;
+  try {
+    const decoded = storedIndex.safeParse(JSON.parse(body));
+    if (!decoded.success) return undefined;
+    const data = decoded.data;
+    if (Object.entries(header).some(([key, value]) => data[key as keyof typeof header] !== value) ||
+        data.compiler_version !== header.compiler_version ||
+        data.objects + 126 + data.object_count * 14 > data.dynamic) return undefined;
+    return data;
+  } catch { return undefined; }
+}
+
+/** One bounded hot index per coordinator. Private entries are keyed by the retained story row. */
+export class Z5StoryIndexCache {
+  private readonly entries = new Map<string, Z5StoryIndex>();
+
+  get(key: string, digest: string): Z5StoryIndex | undefined {
+    const index = this.entries.get(key);
+    return index?.story_sha256 === digest ? index : undefined;
+  }
+
+  remember(key: string, index: Z5StoryIndex): void {
+    if (this.entries.size >= 32) this.entries.clear();
+    this.entries.set(key, index);
+  }
+
+  forget(key: string): void { this.entries.delete(key); }
+  clear(): void { this.entries.clear(); }
+}
+
+const standaloneIndexes = new Z5StoryIndexCache();
+
+export function indexZ5Story(bytes: Buffer, digest?: string, profile?: RetainedStoryProfile): Z5StoryIndex | undefined {
+  if (!Buffer.isBuffer(bytes) || bytes.length < 64 || bytes.length > storyLimitBytes) return undefined;
+  try {
+    const resolvedDigest = sha256(bytes);
+    if (digest !== undefined && digest !== resolvedDigest) return undefined;
+    const cache = profile?.cache ?? standaloneIndexes;
+    const key = profile?.key ?? resolvedDigest;
+    const hot = cache.get(key, resolvedDigest);
+    // An exact-byte hit already passed admission. Never use a caller-supplied digest as the proof.
+    if (hot) return hot;
+    if (genericAdmission(bytes)) return undefined;
+    const header = profileHeader(bytes, resolvedDigest);
+    let build: string | undefined;
+    let persisted: Z5StoryIndex | undefined;
+    if (profile) {
+      try {
+        build = analyzerBuild ??= computeAnalyzerBuild();
+        persisted = loadIndex(profile.read(resolvedDigest, build, profileVersion), header);
+      } catch { /* Cache unavailable. Use the canonical analyzer. */ }
+    }
+    if (persisted) {
+      cache.remember(key, persisted);
+      return persisted;
+    }
+    const base = { ...header, alphabets: readAlphabets(bytes, header.end), unicode: readUnicodeTable(bytes, header.end) };
+    const result = {
+      ...base, object_count: countObjects(bytes, header.objects, header.dynamic), vocabulary: decodeDictionary(bytes, base),
+    };
+    if (!profile) cache.remember(key, result);
+    else if (build) {
+      try {
+        // Publication rechecks the retained source; deletion can invalidate work already in progress.
+        if (profile.write(resolvedDigest, build, profileVersion, JSON.stringify(result))) cache.remember(key, result);
+      } catch { /* Caching is optional for a valid inspection. */ }
+    }
+    return result;
+  } catch { return undefined; }
 }
 
 /** Pure, bounds-checked extractor for the uncompressed/RLE-compressed Quetzal `UMem` chunk. */
@@ -350,8 +435,8 @@ export function extractStatusHeadline(status: string): string | undefined {
  * Fails closed to `{ status: "unverified" }` on malformed inputs, missing bounds, or cyclic parent chains.
  */
 export function inspectZ5Checkpoint(story: Buffer, rawCheckpoint: Json,
-  options: { dynamicRooms?: readonly number[] | undefined; storySha256?: string | undefined } = {}): GenericNativeInspection | undefined {
-  const index = indexZ5Story(story, options.storySha256);
+  options: InspectionOptions = {}): GenericNativeInspection | undefined {
+  const index = indexZ5Story(story, options.storySha256, options.profile);
   if (!index) return undefined;
 
   const baseUnverified = (reason: string, statusHeadline?: string): GenericNativeInspection => GenericNativeInspection.parse({
@@ -609,5 +694,5 @@ export function detectDynamicRoomReuse(before: GenericNativeInspection | undefin
 
 export const defaultNativeInspectionProvider: NativeInspectionProvider = {
   inspect: inspectZ5Checkpoint,
-  vocabulary: (story, storySha256) => indexZ5Story(story, storySha256)?.vocabulary ?? [],
+  vocabulary: (story, storySha256, profile) => indexZ5Story(story, storySha256, profile)?.vocabulary ?? [],
 };

@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
 import { z } from "zod";
 import { HeadExpectation, canonicalDigest, canonicalJson } from "../contracts.ts";
@@ -15,6 +15,7 @@ import { publicHead, sessionRef } from "../fixture/session-contracts.ts";
 import { persistedTransitionValid } from "../world/history.ts";
 import { importedSession, portableBytes, portableEntry, portableHistoryLimit } from "../fixture/portable-session.ts";
 import type { PortableEntry, UploadPurpose } from "../fixture/portable-session.ts";
+import { storyProfileMaxBytes } from "./z5-inspector.ts";
 
 export const branchKey = (scope: Access) => canonicalJson([scope.owner_id, scope.session_id, scope.branch_id]);
 const dispositions = ["active", "cancelled", "expired"] as const;
@@ -258,7 +259,7 @@ export class SQLiteTurns {
       }
       this.atomic(() => {
         const version = this.db.prepare("PRAGMA user_version").get()?.user_version;
-        if (version !== 0 && version !== 1 && version !== 2 && version !== 3 && version !== 4 && version !== 5 && version !== 6) throw new Error("Unsupported turn database version.");
+        if (version !== 0 && version !== 1 && version !== 2 && version !== 3 && version !== 4 && version !== 5 && version !== 6 && version !== 7) throw new Error("Unsupported turn database version.");
         this.db.exec("CREATE TABLE IF NOT EXISTS coordinator (id INTEGER PRIMARY KEY CHECK(id=1), token TEXT NOT NULL) STRICT");
         this.db.exec("CREATE TABLE IF NOT EXISTS authority (area TEXT NOT NULL, key TEXT NOT NULL, value TEXT NOT NULL, PRIMARY KEY(area,key)) STRICT");
         this.db.exec("CREATE TABLE IF NOT EXISTS checkpoints (id TEXT PRIMARY KEY, digest TEXT NOT NULL, body TEXT NOT NULL, published INTEGER NOT NULL, claim TEXT) STRICT");
@@ -334,7 +335,9 @@ export class SQLiteTurns {
           "CREATE TABLE IF NOT EXISTS active_lineage_meta (branch TEXT PRIMARY KEY, index_gen INTEGER NOT NULL DEFAULT 1, head TEXT NOT NULL REFERENCES checkpoints(id), has_opening INTEGER NOT NULL DEFAULT 0, player_count INTEGER NOT NULL DEFAULT 0, all_count INTEGER NOT NULL DEFAULT 0, backfill_checkpoint TEXT, indexed_count INTEGER NOT NULL DEFAULT 0, min_revision INTEGER, head_ord_all INTEGER NOT NULL DEFAULT 0, head_ord_player INTEGER NOT NULL DEFAULT 0, backfill_ord_all INTEGER NOT NULL DEFAULT 0, backfill_ord_player INTEGER NOT NULL DEFAULT 0, has_stale INTEGER NOT NULL DEFAULT 0) STRICT;" +
           "CREATE INDEX IF NOT EXISTS active_lineage_meta_stale ON active_lineage_meta(has_stale) WHERE has_stale=1;" +
           "CREATE UNIQUE INDEX IF NOT EXISTS turn_request_checkpoint_unique ON requests(checkpoint) WHERE checkpoint IS NOT NULL;" +
-          "PRAGMA user_version=6;",
+          "CREATE TABLE IF NOT EXISTS story_profiles (branch TEXT PRIMARY KEY REFERENCES private_stories(branch) ON DELETE CASCADE, " +
+          "story_sha256 TEXT NOT NULL, analyzer_build TEXT NOT NULL, profile_version INTEGER NOT NULL, body TEXT NOT NULL, body_sha256 TEXT NOT NULL) STRICT;" +
+          "PRAGMA user_version=7;",
         );
         this.db.prepare("INSERT INTO coordinator VALUES(1,?) ON CONFLICT(id) DO UPDATE SET token=excluded.token").run(this.token);
         this.db.exec("UPDATE recovery_requests SET approval_id=NULL,intent=NULL,approved=0,claim=NULL WHERE result IS NULL");
@@ -1048,11 +1051,39 @@ export class SQLiteTurns {
     this.db.prepare("INSERT INTO private_stories VALUES(?,?)").run(branchKey(scope), story);
   }
 
-  storyFor(scope: Access): Buffer | undefined {
+  privateStoryKey(scope: Access): string {
     const beta = this.betaAdventure(scope);
-    const source = beta ? { ...scope, branch_id: beta.original } : scope;
-    const row = this.db.prepare("SELECT bytes FROM private_stories WHERE branch=?").get(branchKey(source));
-    return row?.bytes instanceof Uint8Array ? Buffer.from(row.bytes) : undefined;
+    return branchKey(beta ? { ...scope, branch_id: beta.original } : scope);
+  }
+
+  retainedStoryFor(scope: Access): { key: string; bytes: Buffer } | undefined {
+    const key = this.privateStoryKey(scope);
+    const row = this.db.prepare("SELECT bytes FROM private_stories WHERE branch=?").get(key);
+    return row?.bytes instanceof Uint8Array ? { key, bytes: Buffer.from(row.bytes) } : undefined;
+  }
+
+  storyFor(scope: Access): Buffer | undefined {
+    return this.retainedStoryFor(scope)?.bytes;
+  }
+
+  readStoryProfile(key: string, digest: string, build: string, version: number): string | undefined {
+    const row = this.db.prepare(
+      "SELECT body,body_sha256 FROM story_profiles WHERE branch=? AND story_sha256=? AND analyzer_build=? AND profile_version=? " +
+      "AND length(CAST(body AS BLOB))<=?",
+    ).get(key, digest, build, version, storyProfileMaxBytes);
+    if (typeof row?.body !== "string" || createHash("sha256").update(row.body).digest("hex") !== row.body_sha256) return undefined;
+    return row.body;
+  }
+
+  writeStoryProfile(key: string, bytes: Buffer, digest: string, build: string, version: number, body: string): boolean {
+    if (!this.db.isTransaction) throw new Error("Story profile writes require a transaction.");
+    if (Buffer.byteLength(body) > storyProfileMaxBytes || createHash("sha256").update(bytes).digest("hex") !== digest) return false;
+    const digestOfBody = createHash("sha256").update(body).digest("hex");
+    return this.db.prepare(
+      "INSERT INTO story_profiles SELECT branch,?,?,?,?,? FROM private_stories WHERE branch=? AND bytes=? " +
+      "ON CONFLICT(branch) DO UPDATE SET story_sha256=excluded.story_sha256, analyzer_build=excluded.analyzer_build, " +
+      "profile_version=excluded.profile_version, body=excluded.body, body_sha256=excluded.body_sha256",
+    ).run(digest, build, version, body, digestOfBody, key, bytes).changes === 1;
   }
 
   betaAdventure(scope: Access) {
@@ -1417,6 +1448,7 @@ export type TurnStore = Pick<SQLiteTurns, "transaction" | "close" | "authority" 
   "cancel" | "insertCheckpoint" | "publish" | "collect" | "isAncestor" | "restoreOrigin" | "checkpointHistoryValid" |
   "savedSession" | "savedImage" | "insertSave" | "recoveryRequest" | "restoreKey" | "bindRecovery" | "approveRestore" |
   "claimRestore" | "completeRecovery" | "publishRestore" | "stageStory" | "pendingStory" | "removeUpload" | "retainStory" | "storyFor" |
+  "privateStoryKey" | "retainedStoryFor" | "readStoryProfile" | "writeStoryProfile" |
   "betaAdventure" | "betaUpload" | "insertBetaAdventure" | "openBetaDraft" | "betaSaves" |
   "betaBrowserSession" | "addBetaBrowserSession" |
   "portableHistory" | "importSession" | "priorImport" | "issueDownload" | "consumeDownload" | "privateSessions" | "privateSaveIds" | "deletePrivateSession">;

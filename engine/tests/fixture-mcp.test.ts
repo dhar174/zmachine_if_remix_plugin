@@ -35,7 +35,7 @@ import { previewPolicy } from "../src/policy/policy-resolver.ts";
 import { DurableReceipt, TurnImage, failure } from "../src/turn/contracts.ts";
 import type { Access, FaultPoint, TurnExecutor } from "../src/turn/contracts.ts";
 import { TurnService } from "../src/turn/service.ts";
-import { defaultNativeInspectionProvider, type NativeInspectionProvider } from "../src/turn/z5-inspector.ts";
+import { defaultNativeInspectionProvider, Z5StoryIndexCache, type NativeInspectionProvider } from "../src/turn/z5-inspector.ts";
 import { SQLiteTurns, activeLineageBackfillBatch, branchKey, buildTranscriptPage } from "../src/turn/sqlite-turns.ts";
 import { atPedestal, bridgeContext } from "../src/turn/extension-bridge.ts";
 import { persistedTransitionValid } from "../src/world/history.ts";
@@ -3158,7 +3158,7 @@ void test("v1 store upgrade preserves the prior head and stored receipt", async 
       assert.ok(take(migrated.issueFixtureLaunch(owner)).startsWith("launch:"));
       const observed = new DatabaseSync(path, { readOnly: true });
       try {
-        assert.equal(observed.prepare("PRAGMA user_version").get()?.user_version, 6);
+        assert.equal(observed.prepare("PRAGMA user_version").get()?.user_version, 7);
         assert.deepEqual(observed.prepare("SELECT parent FROM checkpoint_links WHERE id=?")
           .get(committed.receipt.post_checkpoint)?.parent, committed.receipt.pre_checkpoint);
         assert.equal(observed.prepare("SELECT COUNT(*) AS total FROM heads").get()?.total, 1);
@@ -3330,7 +3330,7 @@ for (const profile of ["fixture-line", "fixture-character", "heidi"] as const) {
     assert.equal((await target.upload("/private-import", bytes, "owner", headers)).status, 409);
     const interrupted = new DatabaseSync(join(targetDir, "fixture.sqlite"), { readOnly: true });
     try {
-      for (const table of ["private_stories", "private_imports", "checkpoints", "requests", "heads"]) {
+      for (const table of ["private_stories", "story_profiles", "private_imports", "checkpoints", "requests", "heads"]) {
         assert.equal(interrupted.prepare("SELECT COUNT(*) AS count FROM " + table).get()?.count, 0, table);
       }
     } finally { interrupted.close(); }
@@ -3340,6 +3340,12 @@ for (const profile of ["fixture-line", "fixture-character", "heidi"] as const) {
     const importedResult = z.object({ ok: z.literal(true), value: importedSession }).parse(await imported.json()).value;
     const targetRef = { version, session_id: importedResult.head.session_id, branch_id: importedResult.head.branch_id };
     const importedView = await read(target, targetRef);
+    if (!heidi && !character) {
+      const profiles = new DatabaseSync(join(targetDir, "fixture.sqlite"), { readOnly: true });
+      try {
+        assert.equal(profiles.prepare("SELECT COUNT(*) AS count FROM story_profiles").get()?.count, 1);
+      } finally { profiles.close(); }
+    }
     assert.equal(importedView.mode, "PLAY");
     assert.notEqual(importedView.head.session_id, saved.head.session_id);
     assert.notEqual(importedView.head.generation_id, saved.head.generation_id);
@@ -3353,7 +3359,7 @@ for (const profile of ["fixture-line", "fixture-character", "heidi"] as const) {
       assert.equal(into.checkpoint.adapter_build, priorFixtureAdapter);
       const legacy = new DatabaseSync(join(sourceDir, "fixture.sqlite"), { readOnly: true });
       try {
-        assert.equal(legacy.prepare("PRAGMA user_version").get()?.user_version, 6);
+        assert.equal(legacy.prepare("PRAGMA user_version").get()?.user_version, 7);
       } finally { legacy.close(); }
     }
     const check = createNativeFixtureExecutor();
@@ -3459,7 +3465,7 @@ for (const profile of ["fixture-line", "fixture-character", "heidi"] as const) {
     assert.equal(outcome.parse(await target.call("get_turn_context", targetRef)).status, "VALIDATION_FAILED");
     const deleted = new DatabaseSync(join(targetDir, "fixture.sqlite"), { readOnly: true });
     try {
-      for (const table of ["private_stories", "private_uploads", "private_imports", "checkpoints", "checkpoint_links", "requests", "events", "heads"]) {
+      for (const table of ["private_stories", "story_profiles", "private_uploads", "private_imports", "checkpoints", "checkpoint_links", "requests", "events", "heads"]) {
         assert.equal(deleted.prepare("SELECT COUNT(*) AS count FROM " + table).get()?.count, 0, table);
       }
     } finally { deleted.close(); }
@@ -3709,6 +3715,97 @@ void test("inline Z5 picker reopens a partial transfer before expiry and preserv
     assert.equal(replacement.status.textContent, "Your Original adventure is ready.");
   } finally {
     finishGate.resolve();
+    await fixture.close();
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+void test("StoryProfile survives v6 migration and restart and follows confirmed adventure deletion", async (t) => {
+  const directory = mkdtempSync(join(tmpdir(), "zirp-story-profile-"));
+  const db = join(directory, "fixture.sqlite");
+  const open = () => harness(directory, true, undefined, "native-z5", Date.now, true, false, undefined, true);
+  const bytes = readFileSync(new URL("../../tests/fixtures/zmachine/two-room/two-room.z5", import.meta.url));
+  const forget = t.mock.method(Z5StoryIndexCache.prototype, "forget");
+  let fixture = await open();
+  const count = () => {
+    const observer = new DatabaseSync(db, { readOnly: true });
+    try { return observer.prepare("SELECT COUNT(*) AS count FROM story_profiles").get()?.count; }
+    finally { observer.close(); }
+  };
+  const inspect = async (scope: { session_id: string; branch_id: string }, actor = "owner") =>
+    context.parse(await fixture.call("get_turn_context", { version, ...scope, purpose: "native_vocabulary" }, actor)).context;
+  try {
+    const request = randomUUID();
+    const [a, duplicate] = (await Promise.all([
+      fixture.service.uploadBeta(owner, request, "original", bytes),
+      fixture.service.uploadBeta(owner, request, "original", bytes),
+    ])).map(take);
+    assert.ok(a && duplicate);
+    assert.deepEqual(duplicate.original, a.original);
+    assert.equal(count(), 1);
+    const b = take(await fixture.service.uploadBeta(owner, randomUUID(), "original", bytes));
+    const c = take(await fixture.service.uploadBeta(other, randomUUID(), "original", bytes));
+    assert.equal(count(), 3);
+
+    await fixture.close();
+    const legacy = new DatabaseSync(db);
+    try { legacy.exec("DROP TABLE story_profiles; PRAGMA user_version=6"); }
+    finally { legacy.close(); }
+    fixture = await open();
+    assert.equal(count(), 0);
+    const first = await inspect(a.original);
+    assert.equal(first.native_inspection?.object_visibility, "withheld");
+    assert.deepEqual(first.native_inspection?.visible_objects, []);
+    assert.equal(first.native_vocabulary, undefined);
+    assert.equal(count(), 1);
+    assert.equal((await fixture.post("/beta-version", { ...a.original, version: "edit" })).status, 303);
+    assert.equal(count(), 1);
+    await inspect(b.original);
+    await inspect(c.original, "other");
+    assert.equal(count(), 3);
+    const deleteA = { ...a.modified, confirmed: "yes" };
+    assert.equal((await fixture.post("/private-delete", deleteA, "other")).status, 404);
+    assert.equal(forget.mock.callCount(), 0);
+    assert.equal((await fixture.post("/private-delete", deleteA)).status, 200);
+    assert.equal(forget.mock.callCount(), 1);
+    const [eviction] = forget.mock.calls;
+    assert.ok(eviction);
+    assert.match(eviction.arguments[0] ?? "", new RegExp(a.original.branch_id, "u"));
+    assert.equal(count(), 2);
+    for (const ref of [a.original, a.modified]) {
+      assert.equal(outcome.parse(await fixture.call("get_turn_context", { version, ...ref })).status, "VALIDATION_FAILED");
+    }
+
+    await fixture.close();
+    const database = new SQLiteTurns(db);
+    try {
+      const aKey = branchKey({ owner_id: owner, ...a.original });
+      const bKey = branchKey({ owner_id: owner, ...b.original });
+      const sha = createHash("sha256").update(bytes).digest("hex");
+      database.transaction(() => {
+        assert.equal(database.writeStoryProfile(aKey, bytes, sha, "stale-build", 1, "{}"), false);
+        assert.equal(database.writeStoryProfile(bKey, bytes, "0".repeat(64), "stale-build", 1, "{}"), false);
+      });
+      assert.equal(count(), 2);
+    } finally { database.close(); }
+
+    // A cold coordinator must read valid rows without trying to write replacements.
+    const writes = t.mock.method(SQLiteTurns.prototype, "writeStoryProfile");
+    const reads = t.mock.method(SQLiteTurns.prototype, "readStoryProfile");
+    fixture = await open();
+    assert.equal((await inspect(b.original)).native_inspection?.object_visibility, "withheld");
+    assert.equal((await inspect(c.original, "other")).native_inspection?.object_visibility, "withheld");
+    assert.equal(writes.mock.callCount(), 0);
+    assert.equal(reads.mock.callCount(), 2);
+    assert.ok(reads.mock.calls.every(({ result }) => typeof result === "string"));
+    await inspect(b.original);
+    await inspect(c.original, "other");
+    assert.equal(reads.mock.callCount(), 2);
+    assert.equal(count(), 2);
+    const invalidStory = await fixture.service.uploadBeta(owner, randomUUID(), "original", Buffer.alloc(64));
+    assert.equal(invalidStory.ok, false);
+    assert.equal(count(), 2);
+  } finally {
     await fixture.close();
     rmSync(directory, { recursive: true, force: true });
   }
