@@ -182,7 +182,8 @@ function interactiveTransitionValid(previous: TurnImage | undefined, image: Turn
   record: DurableReceipt, durableDigest?: string): boolean {
   const gr = record.generic_remix;
   const action = gr?.proposal.operations[0];
-  if (!previous || !gr || !action || !isInteractiveRemix(action) || gr.semantics !== "interactive-v1" ||
+  if (!previous || !gr || !action || !isInteractiveRemix(action) ||
+      (gr.semantics !== "interactive-v1" && gr.semantics !== "interactive-v2") ||
       !isGenericNative(previous.checkpoint) || !isGenericNative(image.checkpoint) ||
       gr.proposal.operations.length !== 1 || gr.proposal.amendment || image.amendment !== null ||
       record.bridge || record.world_proposal || record.input !== undefined || rows.length !== 1) return false;
@@ -216,12 +217,12 @@ function interactiveTransitionValid(previous: TurnImage | undefined, image: Turn
   // the service requires exact authority in addition to this policy decision.
   const policy = previewPolicy({
     ...previous.snapshot, mode, trigger: "player_attempt",
-    generic_remix: { ...anchor, eligible: true, interaction_anchor_digest: anchorDigest,
+    generic_remix: { ...anchor, eligible: true, interaction_anchor_digest: anchorDigest, interaction_semantics: gr.semantics,
       ...(previous.generic_remix ? { state: previous.generic_remix } : {}) },
   }, proposal);
   if (!policy.ok || !same(record.capability_ids, [...policy.preview.trace.capability_ids]) ||
       !same(record.rule_ids, [...policy.preview.trace.rule_ids])) return false;
-  const replay = planGenericRemixInteraction(previous, action, { requestId: proposal.request_id, mode, anchor });
+  const replay = planGenericRemixInteraction(previous, action, { requestId: proposal.request_id, mode, anchor, semantics: gr.semantics });
   if (!replay.ok) return false;
   const candidate = replay.value;
   const time = interactionTime(candidate) === "overlay" ? 1 : 0;
@@ -281,9 +282,10 @@ export function persistedTransitionValid(previous: TurnImage | undefined, image:
       !same(previous.opening_presentation, presentation);
   }
   const genericAction = record.generic_remix?.proposal.operations[0];
-  if (genericAction && isInteractiveRemix(genericAction) &&
-      (genericAction.kind !== "remix.navigate" || record.generic_remix?.semantics === "interactive-v1" ||
-        record.generic_remix?.proposal.interaction_anchor_digest !== undefined)) {
+  if (record.generic_remix?.semantics === "interactive-v2" ||
+      (genericAction && isInteractiveRemix(genericAction) &&
+        (genericAction.kind !== "remix.navigate" || record.generic_remix?.semantics === "interactive-v1" ||
+          record.generic_remix?.proposal.interaction_anchor_digest !== undefined))) {
     return interactiveTransitionValid(previous, image, rows, record, durableDigest);
   }
   if (isGenericNative(current) && rows.length === 1 && GenericRemixEvent.safeParse(rows[0]).success) {

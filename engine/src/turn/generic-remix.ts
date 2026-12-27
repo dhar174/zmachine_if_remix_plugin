@@ -27,7 +27,7 @@ import {
   genericSceneCapability,
 } from "./generic-remix-contracts.ts";
 
-export type GenericRemixReplaySemantics = "archive-v1" | "archive-v2" | "interactive-v1";
+export type GenericRemixReplaySemantics = "archive-v1" | "archive-v2" | "interactive-v1" | "interactive-v2";
 
 export function resolveGenericRemixReplayMode(semantics: GenericRemixReplaySemantics | undefined): {
   transitionSemantics: "archive-v1" | "legacy";
@@ -40,6 +40,7 @@ export function resolveGenericRemixReplayMode(semantics: GenericRemixReplaySeman
       return { transitionSemantics: "archive-v1", preservesOpeningOnOverlay: false };
     case "archive-v2":
     case "interactive-v1":
+    case "interactive-v2":
       return { transitionSemantics: "archive-v1", preservesOpeningOnOverlay: true };
   }
 }

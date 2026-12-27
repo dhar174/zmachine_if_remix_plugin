@@ -4280,6 +4280,14 @@ void test("#118 Generic Z5 interactions authorize, replay and restore an approve
     assert.equal(outcome.parse(await commit(ruleEdit)).status, "ABORTED");
     assert.deepEqual(await read(), beforeRule);
     assert.equal(outcome.parse(await commit(ruleEdit)).status, "COMMITTED");
+    const giftRule = await stageEdit("request:gift-rule", { kind: "remix.rule", op: "install", rule: {
+      version, id: "behavior:coin-given", owner_id: coin,
+      when: { kind: "interact", verb: "give", target_id: coin, with_target_id: keeper },
+      conditions: [{ kind: "item.held", item_id: coin, holder_id: keeper }],
+      effects: [{ kind: "fact.set", subject_id: keeper, field: "clue:received", value: "Received the coin.", visibility: "player" }],
+    } });
+    await approve(giftRule);
+    assert.equal(outcome.parse(await commit(giftRule)).status, "COMMITTED");
     assert.equal((await fixture.post("/beta-version", { ...modified, version: "modified" })).status, 303);
     assert.ok((await read()).operations.includes("remix.interact"));
 
@@ -4311,10 +4319,17 @@ void test("#118 Generic Z5 interactions authorize, replay and restore an approve
     assert.ok(dropped.grounded_claims?.some(({ claim }) => claim.kind === "inventory.transfer" && claim.item === coin));
     assert.equal(outcome.parse(await play(await args("request:retake-coin",
       { kind: "remix.navigate", transition: "take", target_id: coin }))).status, "COMMITTED");
-    const given = receipt.parse(await play(await args("request:give-coin",
-      { kind: "remix.interact", verb: "give", item_id: coin, recipient_id: keeper }))).receipt;
+    const give = await args("request:give-coin", { kind: "remix.interact", verb: "give", item_id: coin, recipient_id: keeper });
+    const beforeGive = await read();
+    fault = "before_commit";
+    assert.equal(outcome.parse(await play(give)).status, "ABORTED");
+    assert.deepEqual(await read(), beforeGive);
+    const given = receipt.parse(await play(give)).receipt;
     assert.ok(given.grounded_claims?.some(({ claim }) => claim.kind === "inventory.transfer" && claim.item === coin));
+    assert.ok(given.grounded_claims?.some(({ claim }) =>
+      claim.kind === "remix.fact.changed" && claim.after?.value === "Received the coin."));
     assert.equal(given.time_cost, 1);
+    assert.deepEqual(receipt.parse(await play(give)).receipt, given);
 
     const before = await read();
     const denied = await args("request:ungranted", { kind: "remix.interact", verb: "talk", target_id: keeper, text: "Hello.",
@@ -4365,6 +4380,7 @@ void test("#118 Generic Z5 interactions authorize, replay and restore an approve
     await fixture.close();
     fixture = await open();
     assert.deepEqual(await inspect(spoken), spoken);
+    assert.deepEqual(await inspect(given), given);
     assert.equal((await fixture.post("/beta-load", { ...(await read()).head, save_id: saveId, request_id: "request:restore-coin" })).status, 303);
     const restored = await read();
     assert.equal(restored.generic_remix?.pending_offers?.[0]?.id, offer.id);

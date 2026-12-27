@@ -1023,6 +1023,90 @@ void test("#118 policy checks generated and rule-derived writes against scoped a
   }
 });
 
+void test("#118 Phase 3 dialogue denies cover the addressee and every actual witness", () => {
+  const state = interactiveScene();
+  const base = makeTurnImage(state);
+  const policy = { ...base.snapshot.policy, story_sha256: storySha };
+  const anchor = { ...phase2Play.anchor, persists_on_revisit: true };
+  const interaction_anchor_digest = interactionAnchorDigest(base, anchor);
+  const action = RemixInteractAction.parse({ kind: "remix.interact", verb: "talk", target_id: "remix:barnaby", text: "Morning" });
+  const candidate = planGenericRemixInteraction(base, action, phase2Play);
+  assert.ok(candidate.ok);
+  const snapshot = { ...base.snapshot, policy, trigger: "player_attempt" as const,
+    generic_remix: { ...anchor, eligible: true, state, interaction_anchor_digest } };
+  const proposal = { ...snapshot.head, version: "1.0.0", request_id: phase2Play.requestId, mode: "PLAY",
+    operations: [action], amendment: null, interaction_anchor_digest, declared_effects: interactionEffects(candidate.value) };
+  const speech = candidate.value.nextState?.speech_log?.[0];
+  assert.deepEqual(speech?.witness_ids, ["remix:player", "remix:barnaby", "remix:guide"]);
+  assert.ok(resolvePolicy(snapshot, proposal).ok);
+  const scopedPolicy = (id: string, decision: "allow" | "deny"): typeof policy => ({ ...policy,
+    policy_amendment: { ...policy.policy_amendment, generation_rules: [{
+      id: "rule:scoped-speech", source: { source_id: policy.sources[0]!.id, start: 0, end: 1 },
+      supersedes: [], action: "dialogue.adapt", decision, triggers: ["player_attempt"],
+      scope: { origins: ["remix"], entity_ids: [id], region_ids: [], domains: ["dialogue"] },
+    }] } });
+  assert.ok(resolvePolicy({ ...snapshot, policy: scopedPolicy("remix:guide", "allow") }, proposal).ok);
+  assert.ok(resolvePolicy({ ...snapshot, policy: scopedPolicy("remix:absent", "deny") }, proposal).ok);
+  for (const id of ["remix:barnaby", "remix:guide"]) {
+    const result = resolvePolicy({ ...snapshot, policy: scopedPolicy(id, "deny") }, proposal);
+    assert.ok(!result.ok, `Expected dialogue denial for ${id}`);
+    assert.equal(result.error.reason, "matching_deny");
+  }
+  assert.equal(base.generic_remix?.speech_log, undefined);
+  assert.equal(base.checkpoint.clocks.overlay, 0);
+
+  const legacy = planGenericRemixInteraction(base, action, { ...phase2Play, semantics: "interactive-v1" });
+  assert.ok(legacy.ok);
+  const legacyProposal = { ...proposal, declared_effects: interactionEffects(legacy.value) };
+  assert.deepEqual(proposal.declared_effects.filter(({ field }) => field === "interaction:participant")
+    .map(({ entity_id }) => entity_id), ["remix:barnaby", "remix:guide"]);
+  const prior = { ...base, snapshot: { ...base.snapshot, policy: scopedPolicy("remix:guide", "deny") } };
+  const next = makeTurnImage(legacy.value.nextState, { revision: 3, overlayClock: 1 });
+  next.snapshot.policy = prior.snapshot.policy;
+  next.checkpoint.checkpoint_id = TurnImage.shape.checkpoint.shape.checkpoint_id.parse("checkpoint:spoken");
+  const record = DurableReceipt.parse({
+    version: "1.0.0", rule_ids: [], capability_ids: [genericRemixWorldCapability],
+    generic_remix: { proposal: legacyProposal, anchor, semantics: "interactive-v1" },
+    recovery: { retry: "same_request", checkpoint: next.checkpoint.checkpoint_id },
+    receipt: { ...RequestIdentity.strip().parse({ ...prior.snapshot.head, request_id: proposal.request_id }),
+      version: "1.0.0", status: "COMMITTED", revision: 3, policy_revision: 0, visibility: "player",
+      pre_checkpoint: prior.checkpoint.checkpoint_id, post_checkpoint: next.checkpoint.checkpoint_id,
+      time_cost: 1, in_fiction_result: "success", native_output: [], warnings: [],
+      event_ids: [legacy.value.eventId], narration_facts: interactionFacts(legacy.value),
+    },
+  });
+  const events = [z.json().parse(interactionEventBody(legacy.value))];
+  assert.ok(persistedTransitionValid(prior, next, events, record, canonicalDigest(legacyProposal)));
+  const modern = DurableReceipt.parse({ ...record, generic_remix: { proposal, anchor, semantics: "interactive-v2" } });
+  assert.equal(persistedTransitionValid(prior, next, events, modern, canonicalDigest(proposal)), false);
+});
+
+void test("#118 Phase 3 giving an item triggers its own rule and the recipient rule", () => {
+  const state = interactiveScene();
+  const rule = (id: string, owner_id: string, field: string) => makeRule({ id, owner_id,
+    when: { kind: "interact", verb: "give", target_id: "remix:lantern", with_target_id: "remix:barnaby" },
+    conditions: [{ kind: "item.held", item_id: "remix:lantern", holder_id: "remix:barnaby" }],
+    effects: [{ kind: "fact.set", subject_id: "remix:barnaby", field, value: "received" }] });
+  state.rules = [
+    rule("behavior:given", "remix:lantern", "clue:gift"),
+    rule("behavior:recipient", "remix:barnaby", "clue:thanks"),
+    rule("behavior:other", "remix:badge", "clue:unrelated"),
+  ];
+  const base = makeTurnImage(state);
+  const result = planGenericRemixInteraction(base,
+    { kind: "remix.interact", verb: "give", item_id: "remix:lantern", recipient_id: "remix:barnaby" }, phase2Play);
+  assert.ok(result.ok, JSON.stringify(result));
+  assert.deepEqual(result.value.changes.map(change => change.field.field), ["inventory:holder", "clue:gift", "clue:thanks"]);
+  assert.equal(base.generic_remix?.entities.find(entity => entity.id === "remix:lantern" && entity.kind === "item" &&
+    entity.location_id === "remix:player")?.id, "remix:lantern");
+
+  const legacy = planGenericRemixInteraction(base,
+    { kind: "remix.interact", verb: "give", item_id: "remix:lantern", recipient_id: "remix:barnaby" },
+    { ...phase2Play, semantics: "interactive-v1" });
+  assert.ok(legacy.ok);
+  assert.deepEqual(legacy.value.changes.map(change => change.field.field), ["inventory:holder", "clue:thanks"]);
+});
+
 void test("#118 replay cannot move a label-resolved interaction to a different native room", () => {
   const state = interactiveScene();
   state.entities = state.entities.map((entity) => entity.id === "remix:absent" ? { ...entity, label: "Barnaby" } : entity);
