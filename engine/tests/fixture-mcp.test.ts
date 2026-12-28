@@ -5409,8 +5409,16 @@ void test("#119 Freestyle requires owner selection and stops dependencies at the
     const scope = { ...modified, owner_id: owner };
     const image = () => publishedImage(database, scope);
     const request = async (request_id: string) => ({ ...(await read()).head, request_id });
+    const showPage = () => fixture.get(`/private-session?session_id=${encodeURIComponent(modified.session_id)}&branch_id=${encodeURIComponent(modified.branch_id)}`);
+    const styleRevision = async () => {
+      const page = await showPage();
+      assert.equal(page.status, 200);
+      const field = /name="style_revision" value="([^"]*)"/u.exec(await page.text());
+      assert.ok(field);
+      return field[1];
+    };
     const style = async (value: "standard" | "freestyle") =>
-      fixture.post("/beta-play-style", { ...(await read()).head, style: value });
+      fixture.post("/beta-play-style", { ...(await read()).head, style: value, style_revision: await styleRevision() });
     const native = (text: string) => ({ kind: "play", input: { kind: "line", text } });
     const standalone = (action: object) => ({ kind: "standalone", action });
     const dependent = (request_id: string, result: "success" | "failure", action: object) =>
@@ -5420,9 +5428,9 @@ void test("#119 Freestyle requires owner selection and stops dependencies at the
     const args = async (request_id: string, step: object, selection_id: string) =>
       ({ target: await request(request_id), selection_id, step });
 
-    assert.equal((await fixture.post("/beta-play-style", { ...(await read(original)).head, style: "freestyle" })).status, 404);
+    assert.equal((await fixture.post("/beta-play-style", { ...(await read(original)).head, style: "freestyle", style_revision: "" })).status, 404);
     assert.equal((await fixture.post("/beta-version", { ...original, version: "edit" })).status, 303);
-    assert.equal((await style("freestyle")).status, 404);
+    assert.equal((await fixture.post("/beta-play-style", { ...(await read()).head, style: "freestyle", style_revision: "" })).status, 404);
     const edit = { version, target: await request("request:annex-author"), action: {
       kind: "remix.entity", op: "add", entity_id: "remix:annex", entity_kind: "location", label: "Quiet Annex",
       description: "A stone alcove.",
@@ -5435,8 +5443,7 @@ void test("#119 Freestyle requires owner selection and stops dependencies at the
     assert.equal((await fixture.post("/beta-version", { ...modified, version: "modified" })).status, 303);
 
     const initial = await read();
-    const form = { ...initial.head, style: "freestyle" };
-    const showPage = () => fixture.get(`/private-session?session_id=${encodeURIComponent(modified.session_id)}&branch_id=${encodeURIComponent(modified.branch_id)}`);
+    const form = { ...initial.head, style: "freestyle", style_revision: await styleRevision() };
     assert.match(await (await showPage()).text(), /name="style"><option value="standard" selected/u);
     assert.equal(outcome.parse(await play(await args("request:disabled", standalone(native("north")), randomUUID()))).status, "STALE_REVISION");
     assert.equal((await fixture.post("/beta-play-style", form, "other")).status, 404);
@@ -5448,6 +5455,7 @@ void test("#119 Freestyle requires owner selection and stops dependencies at the
     assert.deepEqual(enabled.head, initial.head);
     assert.equal((await read(original)).adventure?.freestyle, undefined);
     assert.match(await (await showPage()).text(), /value="freestyle" selected/u);
+    assert.equal((await fixture.post("/beta-play-style", { ...form, style: "standard" })).status, 409);
     assert.equal((await style("freestyle")).status, 303);
     assert.equal((await read()).adventure?.freestyle?.selection_id, selected);
     const saved = z.object({ save_id: z.string() }).parse(await fixture.call("save_session", {
@@ -5456,10 +5464,16 @@ void test("#119 Freestyle requires owner selection and stops dependencies at the
 
     const beforeRefusal = image();
     for (const prerequisite of ["request:missing", authored.request_id]) {
-      const blocked = await args("request:require-visible", dependent(prerequisite, "success", native("north")), selected);
+      const blocked = await args("request:require-" + prerequisite.slice("request:".length), dependent(prerequisite, "success", native("north")), selected);
       assert.equal(outcome.parse(await play(blocked)).status, "NEEDS_CLARIFICATION");
       assert.deepEqual(image(), beforeRefusal);
     }
+    const blockedRemix = await args("request:blocked-remix", dependent("request:missing", "success", {
+      kind: "remix.interact", verb: "examine", target_query: "a missing annex",
+    }), selected);
+    const blockedNative = await args("request:blocked-native", dependent("request:missing", "success", native("north")), selected);
+    assert.deepEqual(await play(blockedRemix), await play(blockedNative));
+    assert.deepEqual(image(), beforeRefusal);
     const attempted = await args("request:try-door-edit", standalone(native("paint the north doorway red")), selected);
     const refused = receipt.parse(await play(attempted)).receipt;
     assert.equal(refused.in_fiction_result, "unresolved");
@@ -5470,7 +5484,7 @@ void test("#119 Freestyle requires owner selection and stops dependencies at the
     assert.ok(courtyard?.startsWith("native:"));
     assert.equal((await read()).generic_remix?.anchor_id, courtyard);
     for (const condition of ["success", "failure"] as const) {
-      const follow = await args("request:conditional-move", dependent(refused.request_id, condition, native("north")), selected);
+      const follow = await args("request:conditional-move-" + condition, dependent(refused.request_id, condition, native("north")), selected);
       assert.equal(outcome.parse(await play(follow)).status, "NEEDS_CLARIFICATION");
       assert.deepEqual(image(), afterRefusal);
     }
@@ -5504,7 +5518,7 @@ void test("#119 Freestyle requires owner selection and stops dependencies at the
     assert.deepEqual(image(), study);
 
     const racingHead = (await read()).head;
-    beforePublish = () => take(fixture.service.setPlayStyle({ owner_id: owner, ...racingHead }, "standard"));
+    beforePublish = () => take(fixture.service.setPlayStyle({ owner_id: owner, ...racingHead }, "standard", selected));
     const raced = await play({ target: { ...racingHead, request_id: "request:deselected-before-publish" },
       selection_id: selected, step: standalone(native("south")) });
     assert.equal(outcome.parse(raced).status, "STALE_REVISION");
@@ -5525,16 +5539,22 @@ void test("#119 Freestyle requires owner selection and stops dependencies at the
     assert.equal((await read()).adventure?.freestyle?.selection_id, reselected);
     const restored = image();
     const abandoned = await args("request:abandoned-parent", dependent(afterReturn.request_id, "success", native("north")), reselected);
-    assert.equal(outcome.parse(await play(abandoned)).status, "NEEDS_CLARIFICATION");
+    const stopped = await play(abandoned);
+    assert.equal(outcome.parse(stopped).status, "NEEDS_CLARIFICATION");
     assert.deepEqual(image(), restored);
     await fixture.close();
     fixture = await open();
     assert.equal((await read()).adventure?.freestyle?.selection_id, reselected);
+    assert.deepEqual(await play(abandoned), stopped);
+    assert.equal(z.object({ subtype: z.string() }).parse(await fixture.call("play_adventure_turn", {
+      version, target: abandoned.target, action: native("north"),
+    })).subtype, "IDEMPOTENCY_CONFLICT");
     assert.deepEqual(image(), restored);
     assert.equal((await fixture.post("/private-delete", { ...modified, confirmed: "yes" })).status, 200);
     const deleted = new DatabaseSync(database, { readOnly: true });
     try {
       assert.equal(deleted.prepare("SELECT count(*) AS count FROM fixture_records WHERE area='play_style'").get()?.count, 0);
+      assert.equal(deleted.prepare("SELECT count(*) AS count FROM requests").get()?.count, 0);
     } finally {
       deleted.close();
     }
@@ -5553,7 +5573,11 @@ void test("#119 Freestyle permits an explicit follow-up after a qualified commit
     assert.equal((await fixture.post("/beta-version", { ...original, version: "edit" })).status, 303);
     await activateFixture(fixture, await read());
     assert.equal((await fixture.post("/beta-version", { ...modified, version: "modified" })).status, 303);
-    assert.equal((await fixture.post("/beta-play-style", { ...(await read()).head, style: "freestyle" })).status, 303);
+    const page = await fixture.get(`/private-session?session_id=${encodeURIComponent(modified.session_id)}&branch_id=${encodeURIComponent(modified.branch_id)}`);
+    assert.equal(page.status, 200);
+    const styleRevision = /name="style_revision" value="([^"]*)"/u.exec(await page.text());
+    assert.ok(styleRevision);
+    assert.equal((await fixture.post("/beta-play-style", { ...(await read()).head, style: "freestyle", style_revision: styleRevision[1] })).status, 303);
     const selected = (await read()).adventure?.freestyle?.selection_id;
     assert.ok(selected);
     const native = (text: string) => ({ kind: "play", input: { kind: "line", text } });
@@ -5569,9 +5593,21 @@ void test("#119 Freestyle permits an explicit follow-up after a qualified commit
     const head = (await read()).head;
     const requires = { request_id: refused.request_id, outcome: "success" };
     const action = native("look");
-    const blocked = await play({ ...head, request_id: "request:panel-success" }, { kind: "dependent", requires, action });
+    const blockedTarget = { ...head, request_id: "request:panel-success" };
+    const blockedStep = { kind: "dependent", requires, action };
+    const blocked = await play(blockedTarget, blockedStep);
     assert.equal(outcome.parse(blocked).status, "NEEDS_CLARIFICATION");
     assert.deepEqual((await read()).head, head);
+    const noFallback = [
+      await play(blockedTarget, { kind: "dependent", requires: { ...requires, outcome: "failure" }, action }),
+      await play(blockedTarget, { kind: "standalone", action }),
+      await fixture.call("play_adventure_turn", { version, target: blockedTarget, action }),
+    ];
+    for (const rejection of noFallback) {
+      assert.equal(z.object({ subtype: z.string() }).parse(rejection).subtype, "IDEMPOTENCY_CONFLICT");
+      assert.deepEqual((await read()).head, head);
+    }
+    assert.deepEqual(await play(blockedTarget, blockedStep), blocked);
     const next = receipt.parse(await play({ ...head, request_id: "request:panel-failure" },
       { kind: "dependent", requires: { ...requires, outcome: "failure" }, action })).receipt;
     assert.equal(next.in_fiction_result, "success");

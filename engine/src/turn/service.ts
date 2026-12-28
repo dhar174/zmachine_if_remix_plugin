@@ -57,6 +57,7 @@ import type { UploadPurpose } from "../fixture/portable-session.ts";
 
 const freestyleGuard = freestyleSelection.extend({ requires: freestylePrerequisite.optional() });
 type FreestyleGuard = z.infer<typeof freestyleGuard>;
+const playStyleRecord = z.strictObject({ style: playStyle, revision: z.uuid() });
 
 const TurnEnvelope = CoreTurnEnvelope.extend({
   input: z.union([CoreTurnEnvelope.shape.input, OfferAccept, BridgeAction, NativeRelocation, OpeningPresentationAction,
@@ -122,6 +123,8 @@ const timedOut = () => failure("ABORTED", "The candidate was cancelled or exceed
 const expiredEditor = () => failure("NEEDS_APPROVAL", "The Editor candidate expired or was invalidated. Prepare a fresh request.");
 const restagePlay = () => failure("ABORTED", "The Play candidate is no longer available. Prepare the identical request again.", "refresh");
 const cancelled = () => failure("ABORTED", "The candidate was cancelled. Prepare a fresh request.");
+const freestyleStopped = () =>
+  failure("NEEDS_CLARIFICATION", "The required result is not confirmed by the current committed Play receipt. The dependent action did not run.");
 const unavailable =() => failure("ABORTED", "Turn storage or execution is unavailable. Retry the same request to check its receipt.", "same_request");
 
 /** Application boundary. Access and compiler context come from the authenticated coordinator. */
@@ -436,6 +439,7 @@ export class TurnService {
         opening_editable: Boolean(this.genericOpeningRoot(original)),
         edit_open: beta.edit_open === 1,
         edit_support,
+        play_style_revision: scope.branch_id === beta.modified ? this.readPlayStyle(scope)?.revision ?? "" : "",
         context: context.ok ? context.value : null,
         saves: this.store.betaSaves(scope).map(({ save_id, head }) => ({ save_id, head: this.publicFixtureHead(head) })),
       });
@@ -862,12 +866,17 @@ export class TurnService {
     });
   }
 
-  private selectedFreestyle(access: Access) {
-    const selection = freestyleSelection.safeParse(this.store.fixtureRecord("play_style", branchKey(access)));
-    return selection.success ? selection.data : undefined;
+  private readPlayStyle(access: Access) {
+    const preference = playStyleRecord.safeParse(this.store.fixtureRecord("play_style", branchKey(access)));
+    return preference.success ? preference.data : undefined;
   }
 
-  setPlayStyle(access: Head, style: z.infer<typeof playStyle>): Result<void> {
+  private selectedFreestyle(access: Access) {
+    const preference = this.readPlayStyle(access);
+    return preference?.style === "freestyle" ? { selection_id: preference.revision } : undefined;
+  }
+
+  setPlayStyle(access: Head, style: z.infer<typeof playStyle>, styleRevision: string): Result<void> {
     return this.atomic(() => {
       const live = this.store.head(access);
       if (!live || !this.privateZ5Beta || this.store.betaAdventure(access)?.modified !== access.branch_id) return invalid();
@@ -875,8 +884,10 @@ export class TurnService {
       const mode = this.authority.context(access.owner_id, live.snapshot.head);
       if (!mode.ok) return mode;
       if (mode.value.mode !== "PLAY") return failure("CAPABILITY_MISSING", "Choose a gameplay style in Modified Play.");
-      if (Boolean(this.selectedFreestyle(access)) !== (style === "freestyle")) {
-        this.store.saveFixtureRecord("play_style", branchKey(access), style === "freestyle" ? { selection_id: randomUUID() } : null);
+      const current = this.readPlayStyle(access);
+      if ((current?.revision ?? "") !== styleRevision) return stale();
+      if ((current?.style ?? "standard") !== style) {
+        this.store.saveFixtureRecord("play_style", branchKey(access), { style, revision: randomUUID() });
       }
       return ok(undefined);
     });
@@ -902,7 +913,8 @@ export class TurnService {
     if (!prior || requestKey(prior.receipt) !== identity || prior.receipt.post_checkpoint !== image.checkpoint.checkpoint_id ||
         prior.receipt.visibility !== "player" ||
         this.viewFixtureReceipt(prior, false).in_fiction_result !== requires.outcome) {
-      return failure("NEEDS_CLARIFICATION", "The required result is not confirmed by the current committed Play receipt. The dependent action did not run.");
+      this.store.bindFreestyleStop(requestKey(envelope), canonicalDigest(envelope));
+      return freestyleStopped();
     }
     return ok(undefined);
   }
@@ -1039,6 +1051,15 @@ export class TurnService {
       const id = requestKey(envelope);
       const prior = this.store.request(id);
       if (prior && prior.envelope !== canonicalDigest(envelope)) return conflict();
+      if (prior?.disposition === "freestyle-stopped") return freestyleStopped();
+      if (freestyle && !prior?.receipt) {
+        if (base.draft || !adventurePlayAction.safeParse(action).success) return invalid();
+        if (canonicalDigest(base.image.snapshot.head) !== canonicalDigest(expected(envelope))) return stale();
+        const selection = this.checkFreestyleSelection(envelope);
+        if (!selection.ok) return selection;
+        const prerequisite = this.checkFreestylePrerequisite(envelope, base.image);
+        if (!prerequisite.ok) return prerequisite;
+      }
       if (action.kind === "presentation.opening") {
         if (prior?.receipt) return ok({ kind: "committed", record: prior.receipt });
         const beta = this.store.betaAdventure(access);
@@ -1448,6 +1469,7 @@ export class TurnService {
       const envelopeHash = canonicalDigest(envelope);
       const prior = this.store.request(id);
       if (prior && prior.envelope !== envelopeHash) return conflict();
+      if (prior?.disposition === "freestyle-stopped") return freestyleStopped();
       const parsed = ResolverProposal.safeParse(rawProposal);
       const compiler = CompilationInput.nullable().safeParse(trustedCompiler);
       if (prior?.proposal && (!parsed.success || !compiler.success ||
@@ -1647,6 +1669,7 @@ export class TurnService {
     const result = this.atomic<Work | DurableReceipt>(() => {
       const request = this.store.request(id);
       if (request && request.envelope !== hash) return conflict();
+      if (request?.disposition === "freestyle-stopped") return freestyleStopped();
       if (request?.receipt) {
         if (exact && (request.committed_candidate !== candidateId || request.committed_digest !== exact.diff)) return invalid();
         return ok(request.receipt);

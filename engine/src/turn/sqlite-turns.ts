@@ -18,10 +18,11 @@ import type { PortableEntry, UploadPurpose } from "../fixture/portable-session.t
 import { storyProfileMaxBytes } from "./z5-inspector.ts";
 
 export const branchKey = (scope: Access) => canonicalJson([scope.owner_id, scope.session_id, scope.branch_id]);
-const dispositions = ["active", "cancelled", "expired"] as const;
+const dispositions = ["active", "cancelled", "expired", "freestyle-stopped"] as const;
 const requestRow = z.object({
   envelope: z.string(), proposal: z.string().nullable(), stage: z.string().nullable(),
-  claim: z.string().nullable(), committed_candidate: z.string().nullable(), committed_digest: z.string().nullable(), receipt: z.string().nullable(), cancelled: z.union([z.literal(0), z.literal(1), z.literal(2)]),
+  claim: z.string().nullable(), committed_candidate: z.string().nullable(), committed_digest: z.string().nullable(), receipt: z.string().nullable(),
+  cancelled: z.union([z.literal(0), z.literal(1), z.literal(2), z.literal(3)]),
 });
 const parseJson = (text: string): unknown => JSON.parse(text) as unknown;
 export const activeLineageBackfillBatch = 128;
@@ -1291,6 +1292,12 @@ export class SQLiteTurns {
       .run(id, envelope, stage.handle.proposal_digest, canonicalJson(stage));
   }
 
+  bindFreestyleStop(id: string, envelope: string): void {
+    // A stopped step has a request identity but produces no candidate, event, or receipt.
+    this.db.prepare("INSERT INTO requests(id,envelope,cancelled) VALUES(?,?,?) ON CONFLICT(id) DO NOTHING")
+      .run(id, envelope, dispositions.indexOf("freestyle-stopped"));
+  }
+
   claim(id: string, claim: string | null): void {
     this.db.prepare("UPDATE requests SET claim=? WHERE id=? AND receipt IS NULL").run(claim, id);
   }
@@ -1445,7 +1452,7 @@ export class SQLiteTurns {
 /** Synchronous atomic storage boundary for one active coordinator per database. */
 export type TurnStore = Pick<SQLiteTurns, "transaction" | "close" | "authority" | "head" | "initialRoot" | "initialize" |
   "receiptTransition" | "draft" | "initializeDraft" | "fixtureRecord" | "saveFixtureRecord" | "fixtureReceipts" | "lineageTranscript" | "hasCheckpoint" | "request" | "bind" | "claim" |
-  "cancel" | "insertCheckpoint" | "publish" | "collect" | "isAncestor" | "restoreOrigin" | "checkpointHistoryValid" |
+  "bindFreestyleStop" | "cancel" | "insertCheckpoint" | "publish" | "collect" | "isAncestor" | "restoreOrigin" | "checkpointHistoryValid" |
   "savedSession" | "savedImage" | "insertSave" | "recoveryRequest" | "restoreKey" | "bindRecovery" | "approveRestore" |
   "claimRestore" | "completeRecovery" | "publishRestore" | "stageStory" | "pendingStory" | "removeUpload" | "retainStory" | "storyFor" |
   "privateStoryKey" | "retainedStoryFor" | "readStoryProfile" | "writeStoryProfile" |

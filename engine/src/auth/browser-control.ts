@@ -195,7 +195,7 @@ export function browserControl(authority: Pick<Authority, "display" | "confirm" 
         const beta = fixture.betaDetails(access);
         if (beta.ok) {
           const { modified, modified_playable, modified_exists, original_progressed, opening_editable,
-            edit_open, edit_support, context, saves } = beta.value;
+            edit_open, edit_support, play_style_revision, context, saves } = beta.value;
           const fields = hidden("session_id", scope.data.session_id) + hidden("branch_id", scope.data.branch_id);
           const choose = (version: string, label: string, extraFields = "") => `<form method="post" action="/beta-version">
             ${csrfField}${fields}${hidden("version", version)}${extraFields}<button>${label}</button></form>`;
@@ -207,6 +207,7 @@ export function browserControl(authority: Pick<Authority, "display" | "confirm" 
             ? `<form method="post" action="/beta-play-style">${csrfField}${fields}
             ${hidden("generation_id", current.generation_id)}${hidden("expected_revision", String(current.expected_revision))}
             ${hidden("expected_policy_revision", String(current.expected_policy_revision))}
+            ${hidden("style_revision", play_style_revision)}
             <label>Gameplay style <select name="style"><option value="standard"${freestyle ? "" : " selected"}>Standard</option>
             <option value="freestyle"${freestyle ? " selected" : ""}>Freestyle</option></select></label>
             <button>Save gameplay style</button></form>` : "";
@@ -527,11 +528,12 @@ export function browserControl(authority: Pick<Authority, "display" | "confirm" 
         return reply(403, { error: "CONTROL_CSRF" });
       }
       if (fixture?.privateZ5Beta && url.pathname === "/beta-play-style") {
-        const parsed = publicHead.extend({ style: playStyle }).safeParse({ ...data, expected_revision: formRevision(data.expected_revision),
+        const parsed = publicHead.extend({ style: playStyle, style_revision: z.union([z.literal(""), z.uuid()]) })
+          .safeParse({ ...data, expected_revision: formRevision(data.expected_revision),
           expected_policy_revision: formRevision(data.expected_policy_revision) });
         if (!parsed.success) return reply(400, { error: "INVALID_CONTROL" });
-        const { style, ...head } = parsed.data;
-        const saved = fixture.setPlayStyle({ ...head, owner_id: session.owner }, style);
+        const { style, style_revision, ...head } = parsed.data;
+        const saved = fixture.setPlayStyle({ ...head, owner_id: session.owner }, style, style_revision);
         return saved.ok ? redirectAdventure(head) : result(saved);
       }
       if (fixture?.privateStories && fixture?.privateZ5Beta && url.pathname === "/presentation-preference") {
