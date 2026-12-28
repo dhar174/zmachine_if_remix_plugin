@@ -4,11 +4,12 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 import { genericIdentity, runGeneric } from "../src/native/generic.ts";
 import { decodeZString, detectDynamicRoomReuse, extractQuetzalUmem, extractStatusHeadline, indexZ5Story,
-  inspectZ5Checkpoint, qualifyGenericRoomInspection } from "../src/turn/z5-inspector.ts";
+  inspectZ5Checkpoint, qualifyGenericRoomInspection, Z5StoryIndexCache } from "../src/turn/z5-inspector.ts";
 import { advanceGenericRemixOnNativePlay, applyGenericRemixTransition, applyScenePresentation,
   genericRemixNativeAdvanceConsistent, historicalGenericRemixNativeAdvanceConsistent,
   legacyGenericRemixNativeAdvanceConsistent, resolveCurrentAnchor } from "../src/turn/generic-remix.ts";
 import type { GenericRemixState } from "../src/turn/generic-remix-contracts.ts";
+import type { RetainedStoryProfile } from "../src/turn/z5-inspector.ts";
 
 const twoRoomPath = new URL("../../tests/fixtures/zmachine/two-room/two-room.z5", import.meta.url);
 
@@ -94,6 +95,93 @@ function makeSyntheticV5(configure: (story: Buffer, writeObject: (obj: number, f
   });
   return { story, sha, dynamic, globals, table, checkpointFor };
 }
+
+void test("Z5 StoryProfile reuses bounded static analysis without caching runtime observations", () => {
+  const story = readFileSync(twoRoomPath);
+  const digest = createHash("sha256").update(story).digest("hex");
+  let row: { digest: string; build: string; version: number; body: string } | undefined;
+  let reads = 0, writes = 0;
+  const profile: RetainedStoryProfile = {
+    key: "retained-story", cache: new Z5StoryIndexCache(),
+    read: (sha: string, build: string, version: number) => {
+      reads++;
+      return row?.digest === sha && row.build === build && row.version === version ? row.body : undefined;
+    },
+    retain: (index, publication) => {
+      assert.ok(publication);
+      writes++;
+      row = { digest: index.story_sha256, ...publication };
+      profile.cache.remember(profile.key, index);
+    },
+  };
+  assert.equal(indexZ5Story(story, "0".repeat(64), profile), undefined);
+  assert.deepEqual([reads, writes], [0, 0]);
+  const original = indexZ5Story(story, digest, profile);
+  assert.ok(original);
+  assert.ok(row);
+  assert.deepEqual([reads, writes], [1, 1]);
+  assert.equal(indexZ5Story(story, digest, profile), original);
+  assert.deepEqual([reads, writes], [1, 1]);
+
+  profile.cache = new Z5StoryIndexCache();
+  const opening = runGeneric(story, { kind: "bootstrap" });
+  const before = inspectZ5Checkpoint(story, opening.checkpoint, { storySha256: digest, profile });
+  assert.equal(before?.room.status, "verified");
+  assert.equal(before.room.short_name, "Stone Courtyard");
+  assert.deepEqual([reads, writes], [2, 1]);
+  const moved = runGeneric(story, { kind: "execute", checkpoint: opening.checkpoint, input: { kind: "line", text: "north" } });
+  const after = inspectZ5Checkpoint(story, moved.checkpoint, { storySha256: digest, profile });
+  assert.equal(after?.room.status, "verified");
+  assert.equal(after.room.short_name, "Timber Study");
+  assert.deepEqual([reads, writes], [2, 1]);
+
+  const different = Buffer.from(story);
+  different.writeUInt16BE(story.readUInt16BE(2) ^ 1, 2);
+  assert.equal(indexZ5Story(different, digest, profile), undefined);
+  assert.equal(indexZ5Story(Buffer.alloc(64), undefined, profile), undefined);
+  assert.deepEqual([reads, writes], [2, 1]);
+
+  for (const corrupt of [{ build: "obsolete" }, { version: -1 }, { body: "{" },
+    { body: JSON.stringify({ ...original, globals: 65535 }) }, { body: " ".repeat(512 * 1024 + 1) }]) {
+    assert.ok(row);
+    row = { ...row, ...corrupt };
+    profile.cache = new Z5StoryIndexCache();
+    assert.deepEqual(indexZ5Story(story, digest, profile), original);
+  }
+  assert.deepEqual([reads, writes], [7, 6]);
+  profile.cache.forget(profile.key);
+  assert.equal(profile.cache.get(profile.key, digest), undefined);
+  assert.deepEqual(indexZ5Story(story, digest, profile), original);
+  assert.deepEqual([reads, writes], [8, 6]);
+  assert.notEqual(indexZ5Story(different, undefined, profile)?.story_sha256, digest);
+  assert.deepEqual([reads, writes], [9, 7]);
+});
+
+void test("Z5 StoryProfile restores vocabulary expanded by Unicode lowercasing", () => {
+  const { story, sha } = makeSyntheticV5((bytes, _writeObject, _globals, dictionary) => {
+    // Nine Z-characters from a custom A0 alphabet decode to U+0130.
+    bytes.writeUInt16BE(0x480, 0x34);
+    bytes.writeUInt16BE(0x4d0, 0x36);
+    bytes[0x480] = 155;
+    bytes.writeUInt16BE(3, 0x4d0);
+    bytes.writeUInt16BE(0x4d8, 0x4d6);
+    bytes[0x4d8] = 1;
+    bytes.writeUInt16BE(0x0130, 0x4d9);
+    encodeZWord("aaaaaaaaa").copy(bytes, dictionary + 4);
+  });
+  let body: string | undefined;
+  let publications = 0;
+  const profile: RetainedStoryProfile = {
+    key: "unicode-story", cache: new Z5StoryIndexCache(),
+    read: () => body,
+    retain: (_index, publication) => { body = publication?.body; publications++; },
+  };
+  const decoded = indexZ5Story(story, sha, profile);
+  assert.deepEqual(decoded?.vocabulary, ["İ".repeat(9).toLowerCase()]);
+  profile.cache = new Z5StoryIndexCache();
+  assert.deepEqual(indexZ5Story(story, sha, profile), decoded);
+  assert.equal(publications, 1);
+});
 
 void test("Z5 inspector decodes two-room Inform 6 story, tracks revisits, and detects dynamic room reuse", () => {
   const story = readFileSync(twoRoomPath);

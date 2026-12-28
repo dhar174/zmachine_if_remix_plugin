@@ -24,7 +24,7 @@ const interactionBody = z.object({
 });
 
 export function committedInteraction(record: DurableReceipt, rows: readonly Json[]) {
-  if (record.generic_remix?.semantics !== "interactive-v1") return;
+  if (record.generic_remix?.semantics !== "interactive-v1" && record.generic_remix?.semantics !== "interactive-v2") return;
   const evidence = interactionBody.safeParse(rows[0]);
   const eventId = record.receipt.event_ids[0];
   if (evidence.success && eventId) return { ...evidence.data, eventId };
