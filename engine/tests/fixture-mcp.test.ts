@@ -4653,7 +4653,15 @@ void test("#118 Generic Z5 interactions authorize, replay and restore an approve
       { kind: "remix.navigate", transition: "return" }))).status, "COMMITTED");
     assertAcceptedContext(await read());
     assert.deepEqual(image().checkpoint.native_state, untouched);
-    assert.equal((await fixture.post("/beta-load", { ...(await read()).head, save_id: saveId, request_id: "request:restore-coin" })).status, 303);
+    const restoreTarget = { ...(await read()).head, request_id: "request:restore-coin" };
+    const restoreArgs = { version, target: restoreTarget, save_id: saveId };
+    const beforeLoad = image();
+    const loadControl = z.object({ status: z.literal("NEEDS_BROWSER_CONTROL"), control_url: z.url() });
+    const control = loadControl.parse(await fixture.call("restore_session", restoreArgs));
+    assert.equal(new URL(control.control_url).pathname, "/private-session");
+    assert.deepEqual(await fixture.call("restore_session", restoreArgs), control);
+    assert.deepEqual(image(), beforeLoad);
+    assert.equal((await fixture.post("/beta-load", { ...restoreTarget, save_id: saveId })).status, 303);
     const restored = await read();
     assert.equal(restored.generic_remix?.pending_offers?.[0]?.id, offer.id);
     assert.equal(restored.generic_remix?.recent_speech?.[0]?.text, "May I have the coin back?");

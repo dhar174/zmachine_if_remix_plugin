@@ -8,7 +8,11 @@ Record the engine build, active skill bundle, fixture digest, client and display
 
 ## Arrange the fixture in Editor
 
-Use the existing [Editor workflow](../../plugin/skills/edit-remix-world/SKILL.md). Add a Brass Coin, a Keeper in Stone Courtyard, and a Cellar and Attic off the courtyard. Add a Guard in the Cellar, then return. Attach the following rules and approve each exact candidate. Copy the IDs from the current context after each commit.
+Use the existing [Editor workflow](../../plugin/skills/edit-remix-world/SKILL.md). Copy IDs from current context after each commit.
+
+1. In Stone Courtyard Editor mode, add a Brass Coin, a Keeper, and the Cellar and Attic locations. Approve the courtyard changes and the Coin and Keeper rules below.
+2. Switch to **Play Modified** in the owner browser, enter the Cellar, and switch to **Edit this scene** there. Add and approve the Guard. Switch back to **Play Modified** and return to Stone Courtyard.
+3. In **Play Modified**, enter the Attic, then select **Edit this scene** there. Approve a player-visible `feature:shutter` fact with value `closed` on the Attic, then approve the shutter rule. Switch to **Play Modified** and return to Stone Courtyard before the walkthrough.
 
 | Rule owner | Trigger and condition | Authored effect |
 | --- | --- | --- |
@@ -33,7 +37,8 @@ For each row, record the actual prompt, tool order, response, and before/after s
 ## Results
 
 - **Deterministic baseline.** Main `8ff9764` passed 251 engine tests in each Node 24 and 26 job on Windows and Ubuntu. The [combined PR engine run](https://github.com/dhar174/zmachine_if_remix_plugin/actions/runs/52224685634) and schema migration rehearsal separately establish combined restore and replay. [Main engine run](https://github.com/dhar174/zmachine_if_remix_plugin/actions/runs/52337223569)
-- **Phase 5 Windows source check.** On BorgBrain with Node 24.13.0, typecheck, lint, build, 11 schema tests, and all 251 tests in the serial engine suite passed. The expanded offer case retried the exact acceptance after a SQLite reopen and verified the original receipt, unchanged committed image, private relationship state, and its omission from Play context after the revisit. The overlay travel and restore case also passed. The fixture SHA-256 is `2513f19a93da2e467a5d9060640b02303ee1b13a66755d3cee3a5a6d3420aa60`.
+- **Phase 5 Windows source check.** At `b083afb` on BorgBrain with Node 24.13.0, typecheck, lint, build, 11 schema tests, and all 251 tests in the serial engine suite passed. The expanded offer case retried the exact acceptance after a SQLite reopen and verified the original receipt, unchanged committed image, private relationship state, and its omission from Play context after the revisit. The overlay travel and restore case also passed. The fixture SHA-256 is `2513f19a93da2e467a5d9060640b02303ee1b13a66755d3cee3a5a6d3420aa60`.
+- **Review corrections.** Two package checks and three selected MCP tests passed on Windows. The beta restore control returned the same adventure page on repeated MCP calls and left the committed image unchanged. Browser Load then restored the pending offer in a new generation. The package check verifies that all Gemini references carry the same Standard and Freestyle routing and beta restore instructions as ChatGPT. Changed-file lint passed.
 - **ChatGPT web.** Blocked until the approved route attests to the exact build and active guidance. No live capabilities are qualified by this run sheet.
 - **Gemini web.** Conditional on the same preflight. No live pass recorded.
 - **Beyond the walkthrough.** Desktop and mobile are untested. Fresh-store portable import of Generic Z5 beta offers remains outside #118.

@@ -36,11 +36,30 @@ void test("portable fixture package has four instruction-only skills and referen
   const directory = mkdtempSync(join(tmpdir(), "zirp-package-"));
   const service = new TurnService(join(directory, "fixture.sqlite"), createFixtureExecutor());
   try {
-    const routes = Object.keys(fixtureTools(service, "https://fixture.test", true));
+    const tools = fixtureTools(service, "https://fixture.test", true);
+    const routes = Object.keys(tools);
+    assert.match(tools.restore_session.description, /private Z5 beta.*Load.*refresh context.*legacy fixture.*retry the exact same arguments/u);
     assert.equal(routes.length, 8);
     for (const name of routes) assert.ok(contract.includes("`" + name + "`"), name);
   } finally {
     service.close();
     rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+void test("ChatGPT and Gemini guide beta Load and Freestyle prerequisites consistently", () => {
+  const read = (file: string) => readFileSync(new URL(file, import.meta.url), "utf8").split(/\r?\n/u);
+  const chatgpt = read("../../plugin/references/fixture-mcp.v1.md");
+  const routing = (lines: string[]) => lines.filter(line => line.startsWith("In Standard Play, use `play_adventure_turn`") ||
+    line.startsWith("When the owner has selected Freestyle in Modified Play"));
+  const restoreRow = (lines: string[]) => lines.find(line => line.startsWith("| `restore_session` |"));
+  const playRoutes = routing(chatgpt);
+  assert.equal(playRoutes.length, 2);
+  assert.match(playRoutes[1] ?? "", /selection_id.*dependent.*request_id.*outcome.*verified player receipt.*current checkpoint.*Stop/u);
+  assert.match(restoreRow(chatgpt) ?? "", /private Z5 beta.*Load.*get_turn_context.*legacy fixture.*RESTORED/u);
+  for (const skill of ["edit-remix-world", "inspect-remix-session", "play-remix-story", "start-remix-session"]) {
+    const gemini = read("../../gemini/skills/" + skill + "/references/fixture-mcp.v1.md");
+    assert.deepEqual(routing(gemini), playRoutes, skill);
+    assert.equal(restoreRow(gemini), restoreRow(chatgpt), skill);
   }
 });
