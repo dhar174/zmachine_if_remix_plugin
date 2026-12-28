@@ -41,7 +41,7 @@ import { persistedTransitionValid } from "../world/history.ts";
 import { advanceGenericRemixOnNativePlay, applyGenericRemixTransition, genericRemixEffects,
   projectGenericRemixContext, resolveCurrentAnchor } from "./generic-remix.ts";
 import { defaultNativeInspectionProvider, indexZ5Story, qualifyGenericRoomInspection, Z5StoryIndexCache } from "./z5-inspector.ts";
-import type { GenericNativeInspection, NativeInspectionProvider, RetainedStoryProfile } from "./z5-inspector.ts";
+import type { GenericNativeInspection, NativeInspectionProvider, RetainedStoryProfile, StoryProfilePublication, Z5StoryIndex } from "./z5-inspector.ts";
 import { NativeRelocation, NativeRelocationEvent, relocationCapability } from "../native/relocation-contract.ts";
 import { brassKeyRelocation, observeRelocation, relocationCoverage, relocationDeclaredEffects, nativeInventoryPlanningEntities } from "../native/relocation.ts";
 import { BridgeAction, isBridgeAction, pedestalAnchor, pedestalCapability } from "./bridge-contracts.ts";
@@ -129,6 +129,7 @@ export class TurnService {
     abort: AbortController; cancelled: boolean;
   }>();
   private inTransaction = false;
+  private pendingStoryProfiles: Map<string, () => void> | undefined;
   readonly browser: BrowserOperations;
   readonly fixtureProfile: FixtureProfile;
   readonly recovery: FixtureRecovery;
@@ -188,14 +189,23 @@ export class TurnService {
 
   private atomic<T>(run: () => Result<T>): Result<T> {
     if (this.inTransaction) return run();
+    let pending: Map<string, () => void> | undefined;
+    let result: Result<T>;
     try {
-      return this.store.transaction(() => {
+      result = this.store.transaction(() => {
         this.inTransaction = true;
-        try { return run(); } finally { this.inTransaction = false; }
+        try { return run(); } finally {
+          pending = this.pendingStoryProfiles;
+          this.pendingStoryProfiles = undefined;
+          this.inTransaction = false;
+        }
       });
     } catch (error) {
       return error instanceof RejectPublication ? error.result : unavailable();
     }
+    // The enclosing operation is complete before an optional cache write can fail.
+    if (result.ok) for (const publish of pending?.values() ?? []) publish();
+    return result;
   }
 
   initialize(raw: unknown): Result<void> {
@@ -301,12 +311,28 @@ export class TurnService {
       profile: {
         key, cache: this.storyIndexes,
         read: (digest, build, version) => this.store.readStoryProfile(key, digest, build, version),
-        write: (digest, build, version, body) => {
-          const written = this.atomic(() => ok(this.store.writeStoryProfile(key, story, digest, build, version, body)));
-          return written.ok && written.value;
-        },
+        retain: (index, publication) => this.retainStoryProfile(access, source, index, publication),
       },
     };
+  }
+
+  private retainStoryProfile(access: Access, { key, bytes }: { key: string; bytes: Buffer },
+    index: Z5StoryIndex, publication?: StoryProfilePublication): void {
+    const matchesRetained = () => {
+      const live = this.store.retainedStoryFor(access);
+      return live?.key === key && live.bytes.equals(bytes);
+    };
+    const publish = () => {
+      const ready = publication
+        ? this.atomic(() => ok(this.store.writeStoryProfile(key, bytes, index.story_sha256,
+          publication.build, publication.version, publication.body)))
+        : undefined;
+      // A write failure does not disable hot reuse if the retained bytes still match.
+      const retained = ready?.ok && ready.value ? ready : this.atomic(() => ok(matchesRetained()));
+      if (retained.ok && retained.value) this.storyIndexes.remember(key, index);
+    };
+    if (this.inTransaction) (this.pendingStoryProfiles ??= new Map()).set(key, publish);
+    else publish();
   }
 
   private primeStoryProfile(access: Access, digest?: string): void {

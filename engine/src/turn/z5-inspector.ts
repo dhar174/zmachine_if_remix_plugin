@@ -105,11 +105,13 @@ export interface Z5StoryIndex {
   vocabulary: readonly string[];
 }
 
+export type StoryProfilePublication = { build: string; version: number; body: string };
+
 export type RetainedStoryProfile = {
   key: string;
   cache: Z5StoryIndexCache;
   read: (digest: string, build: string, version: number) => string | undefined;
-  write: (digest: string, build: string, version: number, body: string) => boolean;
+  retain: (index: Z5StoryIndex, publication?: StoryProfilePublication) => void;
 };
 
 type InspectionOptions = {
@@ -274,7 +276,11 @@ function computeAnalyzerBuild(): string {
   return hash.digest("hex");
 }
 
-let analyzerBuild: string | undefined;
+// Capture the loaded artifact's identity before a first request can observe replaced files.
+const analyzerBuild = (() => {
+  try { return computeAnalyzerBuild(); }
+  catch { return undefined; }
+})();
 
 const offset = z.int().min(0).max(storyLimitBytes);
 const storedIndex = z.strictObject({
@@ -345,13 +351,10 @@ export function indexZ5Story(bytes: Buffer, digest?: string, profile?: RetainedS
     if (hot) return hot;
     if (genericAdmission(bytes)) return undefined;
     const header = profileHeader(bytes, resolvedDigest);
-    let build: string | undefined;
     let persisted: Z5StoryIndex | undefined;
-    if (profile) {
-      try {
-        build = analyzerBuild ??= computeAnalyzerBuild();
-        persisted = loadIndex(profile.read(resolvedDigest, build, profileVersion), header);
-      } catch { /* Cache unavailable. Use the canonical analyzer. */ }
+    if (profile && analyzerBuild) {
+      try { persisted = loadIndex(profile.read(resolvedDigest, analyzerBuild, profileVersion), header); }
+      catch { /* Cache unavailable. Use the canonical analyzer. */ }
     }
     if (persisted) {
       cache.remember(key, persisted);
@@ -362,11 +365,10 @@ export function indexZ5Story(bytes: Buffer, digest?: string, profile?: RetainedS
       ...base, object_count: countObjects(bytes, header.objects, header.dynamic), vocabulary: decodeDictionary(bytes, base),
     };
     if (!profile) cache.remember(key, result);
-    else if (build) {
-      try {
-        // Publication rechecks the retained source; deletion can invalidate work already in progress.
-        if (profile.write(resolvedDigest, build, profileVersion, JSON.stringify(result))) cache.remember(key, result);
-      } catch { /* Caching is optional for a valid inspection. */ }
+    else {
+      const publication = analyzerBuild ? { build: analyzerBuild, version: profileVersion, body: JSON.stringify(result) } : undefined;
+      try { profile.retain(result, publication); }
+      catch { /* Caching is optional for a valid inspection. */ }
     }
     return result;
   } catch { return undefined; }

@@ -3731,6 +3731,38 @@ void test("inline Z5 picker reopens a partial transfer before expiry and preserv
   }
 });
 
+void test("StoryProfile write rollback preserves the upload response and bounded hot reuse", async (t) => {
+  const directory = mkdtempSync(join(tmpdir(), "zirp-story-profile-rollback-"));
+  const path = join(directory, "fixture.sqlite");
+  const fixture = await harness(directory, true, undefined, "native-z5", Date.now, true, false, undefined, true);
+  const writes = t.mock.method(SQLiteTurns.prototype, "writeStoryProfile");
+  try {
+    const database = new DatabaseSync(path);
+    try {
+      database.exec("CREATE TRIGGER fault_story_profile BEFORE INSERT ON story_profiles " +
+        "BEGIN SELECT RAISE(ROLLBACK, 'simulated cache write failure'); END");
+    } finally { database.close(); }
+    const request = randomUUID();
+    const bytes = readFileSync(new URL("../../tests/fixtures/zmachine/two-room/two-room.z5", import.meta.url));
+    const opened = take(await fixture.service.uploadBeta(owner, request, "original", bytes));
+    assert.equal(opened.context?.native_inspection?.object_visibility, "withheld");
+    assert.equal(writes.mock.callCount(), 1);
+    const again = take(await fixture.service.uploadBeta(owner, request, "original", bytes));
+    assert.deepEqual(again.original, opened.original);
+    const reply = context.parse(await fixture.call("get_turn_context", { version, ...opened.original })).context;
+    assert.equal(reply.native_inspection?.object_visibility, "withheld");
+    assert.equal(writes.mock.callCount(), 1);
+    const observer = new DatabaseSync(path, { readOnly: true });
+    try {
+      assert.equal(observer.prepare("SELECT COUNT(*) AS count FROM private_stories").get()?.count, 1);
+      assert.equal(observer.prepare("SELECT COUNT(*) AS count FROM story_profiles").get()?.count, 0);
+    } finally { observer.close(); }
+  } finally {
+    await fixture.close();
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
 void test("StoryProfile survives v6 migration and restart and follows confirmed adventure deletion", async (t) => {
   const directory = mkdtempSync(join(tmpdir(), "zirp-story-profile-"));
   const db = join(directory, "fixture.sqlite");

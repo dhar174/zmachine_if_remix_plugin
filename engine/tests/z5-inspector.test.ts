@@ -9,6 +9,7 @@ import { advanceGenericRemixOnNativePlay, applyGenericRemixTransition, applyScen
   genericRemixNativeAdvanceConsistent, historicalGenericRemixNativeAdvanceConsistent,
   legacyGenericRemixNativeAdvanceConsistent, resolveCurrentAnchor } from "../src/turn/generic-remix.ts";
 import type { GenericRemixState } from "../src/turn/generic-remix-contracts.ts";
+import type { RetainedStoryProfile } from "../src/turn/z5-inspector.ts";
 
 const twoRoomPath = new URL("../../tests/fixtures/zmachine/two-room/two-room.z5", import.meta.url);
 
@@ -100,16 +101,17 @@ void test("Z5 StoryProfile reuses bounded static analysis without caching runtim
   const digest = createHash("sha256").update(story).digest("hex");
   let row: { digest: string; build: string; version: number; body: string } | undefined;
   let reads = 0, writes = 0;
-  const profile = {
+  const profile: RetainedStoryProfile = {
     key: "retained-story", cache: new Z5StoryIndexCache(),
     read: (sha: string, build: string, version: number) => {
       reads++;
       return row?.digest === sha && row.build === build && row.version === version ? row.body : undefined;
     },
-    write: (sha: string, build: string, version: number, body: string) => {
+    retain: (index, publication) => {
+      assert.ok(publication);
       writes++;
-      row = { digest: sha, build, version, body };
-      return true;
+      row = { digest: index.story_sha256, ...publication };
+      profile.cache.remember(profile.key, index);
     },
   };
   assert.equal(indexZ5Story(story, "0".repeat(64), profile), undefined);
