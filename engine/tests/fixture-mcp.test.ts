@@ -3370,10 +3370,21 @@ for (const profile of ["fixture-line", "fixture-character", "heidi"] as const) {
     assert.deepEqual(into.snapshot.history, from.snapshot.history);
 
     await target.close();
+    // Simulate publication surviving a restart before the optional derivative was written.
+    if (!heidi && !character) {
+      const profiles = new DatabaseSync(join(targetDir, "fixture.sqlite"));
+      try { assert.equal(profiles.prepare("DELETE FROM story_profiles").run().changes, 1); }
+      finally { profiles.close(); }
+    }
     target = await harness(targetDir, true, undefined, "native-z5", () => now, true);
     const retry = await target.upload("/private-import", bytes, "owner", headers);
     assert.equal(retry.status, 200, await retry.clone().text());
     assert.deepEqual(z.object({ value: importedSession }).parse(await retry.json()).value, importedResult);
+    if (!heidi && !character) {
+      const profiles = new DatabaseSync(join(targetDir, "fixture.sqlite"), { readOnly: true });
+      try { assert.equal(profiles.prepare("SELECT COUNT(*) AS count FROM story_profiles").get()?.count, 1); }
+      finally { profiles.close(); }
+    }
     if (!heidi && !character) {
       const conflict = await target.upload("/private-import", bytes.subarray(0, -2), "owner", headers);
       assert.equal(conflict.status, 404);

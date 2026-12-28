@@ -309,10 +309,12 @@ export class TurnService {
     };
   }
 
-  private primeStoryProfile(access: Access, digest: string): void {
+  private primeStoryProfile(access: Access, digest?: string): void {
     try {
-      const source = this.inspectionSource(access, digest);
-      if (source) indexZ5Story(source.story, digest, source.profile);
+      const expectedDigest = digest ?? this.store.head(access)?.checkpoint.story_sha256;
+      if (!expectedDigest) return;
+      const source = this.inspectionSource(access, expectedDigest);
+      if (source) indexZ5Story(source.story, expectedDigest, source.profile);
     } catch { /* Profile preparation is optional after publication. */ }
   }
 
@@ -555,9 +557,13 @@ export class TurnService {
       const existing = this.store.priorImport(id);
       if (existing) return existing.digest === digest ? ok(existing.result) : conflict();
     };
+    const finish = (result: NonNullable<ReturnType<typeof retry>>, storyDigest?: string) => {
+      if (result.ok) this.primeStoryProfile({ ...result.value.head, owner_id: owner }, storyDigest);
+      return result;
+    };
     const staged = this.atomic(() => ok({ prior: retry(), story: this.store.pendingStory(owner, upload, "combined", this.clock()) }));
     if (!staged.ok) return staged;
-    if (staged.value.prior) return staged.value.prior;
+    if (staged.value.prior) return finish(staged.value.prior);
     const story = staged.value.story;
     if (!story || !this.supportsPrivateStory(story)) return invalid();
     const history = decodePortable(bytes, owner, key);
@@ -582,8 +588,7 @@ export class TurnService {
         this.fault("before_commit");
         return ok(result);
       });
-      if (published.ok) this.primeStoryProfile({ ...published.value.head, owner_id: owner }, data.imported.checkpoint.story_sha256);
-      return published;
+      return finish(published, data.imported.checkpoint.story_sha256);
     } catch { return invalid(); }
   }
 
