@@ -157,6 +157,32 @@ void test("Z5 StoryProfile reuses bounded static analysis without caching runtim
   assert.deepEqual([reads, writes], [9, 7]);
 });
 
+void test("Z5 StoryProfile restores vocabulary expanded by Unicode lowercasing", () => {
+  const { story, sha } = makeSyntheticV5((bytes, _writeObject, _globals, dictionary) => {
+    // Nine Z-characters from a custom A0 alphabet decode to U+0130.
+    bytes.writeUInt16BE(0x480, 0x34);
+    bytes.writeUInt16BE(0x4d0, 0x36);
+    bytes[0x480] = 155;
+    bytes.writeUInt16BE(3, 0x4d0);
+    bytes.writeUInt16BE(0x4d8, 0x4d6);
+    bytes[0x4d8] = 1;
+    bytes.writeUInt16BE(0x0130, 0x4d9);
+    encodeZWord("aaaaaaaaa").copy(bytes, dictionary + 4);
+  });
+  let body: string | undefined;
+  let publications = 0;
+  const profile: RetainedStoryProfile = {
+    key: "unicode-story", cache: new Z5StoryIndexCache(),
+    read: () => body,
+    retain: (_index, publication) => { body = publication?.body; publications++; },
+  };
+  const decoded = indexZ5Story(story, sha, profile);
+  assert.deepEqual(decoded?.vocabulary, ["İ".repeat(9).toLowerCase()]);
+  profile.cache = new Z5StoryIndexCache();
+  assert.deepEqual(indexZ5Story(story, sha, profile), decoded);
+  assert.equal(publications, 1);
+});
+
 void test("Z5 inspector decodes two-room Inform 6 story, tracks revisits, and detects dynamic room reuse", () => {
   const story = readFileSync(twoRoomPath);
   const index = indexZ5Story(story);

@@ -1069,7 +1069,7 @@ export class SQLiteTurns {
   readStoryProfile(key: string, digest: string, build: string, version: number): string | undefined {
     const row = this.db.prepare(
       "SELECT body,body_sha256 FROM story_profiles WHERE branch=? AND story_sha256=? AND analyzer_build=? AND profile_version=? " +
-      "AND length(CAST(body AS BLOB))<=?",
+      "AND length(CAST(body AS BLOB))<=? AND length(CAST(body_sha256 AS BLOB))=64",
     ).get(key, digest, build, version, storyProfileMaxBytes);
     if (typeof row?.body !== "string" || createHash("sha256").update(row.body).digest("hex") !== row.body_sha256) return undefined;
     return row.body;

@@ -3792,8 +3792,17 @@ void test("StoryProfile survives v6 migration and restart and follows confirmed 
 
     await fixture.close();
     const legacy = new DatabaseSync(db);
-    try { legacy.exec("DROP TABLE story_profiles; PRAGMA user_version=6"); }
-    finally { legacy.close(); }
+    try {
+      legacy.exec("DROP TABLE story_profiles; PRAGMA user_version=6; " +
+        "CREATE TRIGGER fault_story_profile_migration BEFORE UPDATE ON coordinator " +
+        "BEGIN SELECT RAISE(ABORT, 'simulated startup migration failure'); END");
+      assert.throws(() => new SQLiteTurns(db), /simulated startup migration failure/u);
+      assert.equal(legacy.prepare("PRAGMA user_version").get()?.user_version, 6);
+      assert.equal(legacy.prepare("SELECT name FROM sqlite_schema WHERE name='story_profiles'").get(), undefined);
+      assert.equal(legacy.prepare("SELECT COUNT(*) AS count FROM private_stories").get()?.count, 3);
+      assert.equal(legacy.prepare("SELECT COUNT(*) AS count FROM heads").get()?.count, 3);
+      legacy.exec("DROP TRIGGER fault_story_profile_migration");
+    } finally { legacy.close(); }
     fixture = await open();
     assert.equal(count(), 0);
     const first = await inspect(a.original);
@@ -3847,6 +3856,39 @@ void test("StoryProfile survives v6 migration and restart and follows confirmed 
     assert.equal(count(), 2);
     const invalidStory = await fixture.service.uploadBeta(owner, randomUUID(), "original", Buffer.alloc(64));
     assert.equal(invalidStory.ok, false);
+    assert.equal(count(), 2);
+
+    await fixture.close();
+    const damaged = new DatabaseSync(db);
+    try {
+      const bKey = branchKey({ owner_id: owner, ...b.original });
+      assert.equal(damaged.prepare("UPDATE story_profiles SET body_sha256=? WHERE branch=?")
+        .run("x".repeat(600_000), bKey).changes, 1);
+    } finally { damaged.close(); }
+    const returnedChecksumLengths: (number | undefined)[] = [];
+    const prepare = Object.getOwnPropertyDescriptor(DatabaseSync.prototype, "prepare")?.value as DatabaseSync["prepare"] | undefined;
+    assert.ok(prepare);
+    const statements = t.mock.method(DatabaseSync.prototype, "prepare", function (this: DatabaseSync, sql: string) {
+      const statement = prepare.call(this, sql);
+      if (sql.startsWith("SELECT body,body_sha256 FROM story_profiles")) {
+        const get = statement.get.bind(statement);
+        t.mock.method(statement, "get", (...args: Parameters<typeof statement.get>) => {
+          const result = get(...args);
+          returnedChecksumLengths.push(typeof result?.body_sha256 === "string" ? result.body_sha256.length : undefined);
+          return result;
+        });
+      }
+      return statement;
+    });
+    fixture = await open();
+    await inspect(b.original);
+    assert.deepEqual(returnedChecksumLengths, [undefined]);
+    assert.equal(writes.mock.callCount(), 1);
+    statements.mock.restore();
+    await fixture.close();
+    fixture = await open();
+    await inspect(b.original);
+    assert.equal(writes.mock.callCount(), 1);
     assert.equal(count(), 2);
   } finally {
     await fixture.close();

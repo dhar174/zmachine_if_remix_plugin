@@ -291,7 +291,8 @@ const storedIndex = z.strictObject({
   alphabets: z.tuple([z.string().length(26), z.string().length(26), z.string().length(26)]),
   unicode: z.array(z.int().min(0).max(65535)).max(255),
   object_count: z.int().min(0).max(65535),
-  vocabulary: z.array(z.string().min(1).max(16)).max(maxVocabularyEntries),
+  // The dictionary decoder can expand characters when it lowercases decoded words.
+  vocabulary: z.array(z.string().min(1).max(32)).max(maxVocabularyEntries),
 });
 
 function profileHeader(bytes: Buffer, digest: string) {
