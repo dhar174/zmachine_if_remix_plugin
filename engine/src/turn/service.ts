@@ -1274,7 +1274,8 @@ export class TurnService {
     const concealed = record.receipt.visibility === "owner" && !editor;
     if (!validTransition || concealed) {
       return receiptView.parse({ ...base, in_fiction_result: validTransition ? base.in_fiction_result : "unresolved",
-        native_output: [], event_ids: concealed || record.generic_remix?.semantics === "interactive-v1" ? [] : event_ids,
+        native_output: [], event_ids: concealed || record.generic_remix?.semantics === "interactive-v1" ||
+          record.generic_remix?.semantics === "interactive-v2" ? [] : event_ids,
         narration_facts: [], warnings: [], rule_ids: [], capability_ids: [] });
     }
     let facts = narration_facts;
@@ -1283,7 +1284,8 @@ export class TurnService {
       ? groundedReceipt(legacyInteraction ? { ...record, receipt: { ...record.receipt, in_fiction_result: "unresolved" } } : record,
         validTransition) : undefined;
     const interactive = committedInteraction(record, validTransition.events);
-    if (record.generic_remix?.semantics === "interactive-v1" && interaction && isInteractiveRemix(interaction) &&
+    if ((record.generic_remix?.semantics === "interactive-v1" || record.generic_remix?.semantics === "interactive-v2") &&
+        interaction && isInteractiveRemix(interaction) &&
         (interaction.kind !== "remix.navigate" || record.generic_remix.proposal.interaction_anchor_digest !== undefined) && !interactive) {
       return receiptView.parse({ ...base, in_fiction_result: "unresolved", native_output: [], event_ids: [],
         narration_facts: [], warnings: [], rule_ids: [], capability_ids: [] });
@@ -1726,7 +1728,7 @@ export class TurnService {
         ...(isGenericNative(image.checkpoint) && plan.time === "native" ? { generic_native_advance: "preserve-v2" as const } : {}),
         ...(openingEdit ? { opening_presentation_semantics: "native-only-v1" as const } : {}),
         ...(genericRemixOp && work.genericRemixAnchor ? { generic_remix: { proposal: stage.proposal, anchor: work.genericRemixAnchor,
-          semantics: isInteractiveRemix(genericRemixOp) ? "interactive-v1" as const : "archive-v2" as const } } : {}),
+          semantics: isInteractiveRemix(genericRemixOp) ? "interactive-v2" as const : "archive-v2" as const } } : {}),
         recovery: { retry: "same_request", checkpoint: candidate.checkpoint.checkpoint_id },
         receipt: {
           ...RequestIdentity.parse(JSON.parse(id) as unknown), version: "1.0.0", status: "COMMITTED",

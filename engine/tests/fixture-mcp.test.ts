@@ -4430,6 +4430,28 @@ void test("#118 Generic Z5 interactions authorize, replay and restore an approve
     const keeper = authored.generic_remix?.room_entities.find(({ label }) => label === "Keeper")?.id;
     const coin = authored.generic_remix?.room_entities.find(({ label }) => label === "Coin")?.id;
     assert.ok(keeper && coin);
+    const hatch = await stageEdit("request:offscene-room", {
+      kind: "remix.entity", op: "add", entity_kind: "location", label: "Cellar", description: "A quiet cellar.", exit_label: "open hatch",
+    });
+    await approve(hatch);
+    assert.equal(outcome.parse(await commit(hatch)).status, "COMMITTED");
+    const cellar = (await read()).generic_remix?.room_entities.find(({ label }) => label === "Cellar")?.id;
+    assert.ok(cellar);
+    assert.equal((await fixture.post("/beta-version", { ...modified, version: "modified" })).status, 303);
+    assert.equal(outcome.parse(await play(await args("request:go-cellar",
+      { kind: "remix.navigate", transition: "enter", target_id: cellar }))).status, "COMMITTED");
+    assert.equal((await fixture.post("/beta-version", { ...modified, version: "edit" })).status, 303);
+    const otherPerson = await stageEdit("request:offscene-character", {
+      kind: "remix.entity", op: "add", entity_kind: "character", label: "Cellar Guard",
+    });
+    await approve(otherPerson);
+    assert.equal(outcome.parse(await commit(otherPerson)).status, "COMMITTED");
+    const guard = (await read()).generic_remix?.room_entities.find(({ label }) => label === "Cellar Guard")?.id;
+    assert.ok(guard);
+    assert.equal((await fixture.post("/beta-version", { ...modified, version: "modified" })).status, 303);
+    assert.equal(outcome.parse(await play(await args("request:back-from-cellar",
+      { kind: "remix.navigate", transition: "return" }))).status, "COMMITTED");
+    assert.equal((await fixture.post("/beta-version", { ...modified, version: "edit" })).status, 303);
     const privateFact = await stageEdit("request:owner-fact", {
       kind: "remix.fact", op: "set", subject: keeper, field: "secret:keeper", value: "Owner-only canary", visibility: "owner",
     });
@@ -4462,7 +4484,28 @@ void test("#118 Generic Z5 interactions authorize, replay and restore an approve
     assert.equal(outcome.parse(await commit(ruleEdit)).status, "ABORTED");
     assert.deepEqual(await read(), beforeRule);
     assert.equal(outcome.parse(await commit(ruleEdit)).status, "COMMITTED");
+    const giftRule = await stageEdit("request:gift-rule", { kind: "remix.rule", op: "install", rule: {
+      version, id: "behavior:coin-given", owner_id: coin,
+      when: { kind: "interact", verb: "give", target_id: coin, with_target_id: keeper },
+      conditions: [{ kind: "item.held", item_id: coin, holder_id: keeper }],
+      effects: [{ kind: "fact.set", subject_id: keeper, field: "clue:received", value: "Received the coin.", visibility: "player" }],
+    } });
+    await approve(giftRule);
+    assert.equal(outcome.parse(await commit(giftRule)).status, "COMMITTED");
+    const useRule = await stageEdit("request:use-rule", { kind: "remix.rule", op: "install", rule: {
+      version, id: "behavior:coin-polished", owner_id: coin,
+      when: { kind: "interact", verb: "use", target_id: coin },
+      conditions: [{ kind: "item.held", item_id: coin, holder_id: "remix:player" }],
+      effects: [{ kind: "fact.set", subject_id: coin, field: "clue:polished", value: "The coin gleams.", visibility: "player" }],
+    } });
+    await approve(useRule);
+    assert.equal(outcome.parse(await commit(useRule)).status, "COMMITTED");
+    const secondCoin = await stageEdit("request:second-coin", { kind: "remix.entity", op: "add", entity_kind: "item", label: "Coin" });
+    await approve(secondCoin);
+    assert.equal(outcome.parse(await commit(secondCoin)).status, "COMMITTED");
     assert.equal((await fixture.post("/beta-version", { ...modified, version: "modified" })).status, 303);
+    const scope = { owner_id: owner, session_id: modified.session_id, branch_id: modified.branch_id };
+    const image = () => publishedImage(database, scope);
     assert.ok((await read()).operations.includes("remix.interact"));
 
     const ruleResults = await Promise.all(["behavior:keeper-offer", "behavior:missing"].map(async (rule_id, index) =>
@@ -4483,26 +4526,57 @@ void test("#118 Generic Z5 interactions authorize, replay and restore an approve
     assert.equal((await narrate(examined, [observed])).status, "GROUNDED");
     const fictionalFact = { ...observed, claim: { ...observed.claim, fact: { ...observed.claim.fact, value: "Invented" } } };
     assert.equal((await narrate(examined, [fictionalFact])).status, "FALLBACK");
+    const initialImage = image();
+    const untouched = initialImage.checkpoint.native_state;
+    const nativeRoom = (await read()).generic_remix?.anchor_id;
+    assert.ok(nativeRoom?.startsWith("native:"));
+    for (const [verb, action, status] of [
+      ["ambiguous", { verb: "examine", target_query: "Coin" }, "NEEDS_CLARIFICATION"],
+      ["native-owned", { verb: "use", target_id: nativeRoom }, "CAPABILITY_MISSING"],
+      ["not-carried", { verb: "give", item_id: coin, recipient_id: keeper }, "NEEDS_CLARIFICATION"],
+    ] as const) {
+      const rejected = await args("request:" + verb, { kind: "remix.interact", ...action });
+      assert.equal(outcome.parse(await play(rejected)).status, status);
+      assert.deepEqual(image(), initialImage);
+      assert.equal(await inspect({ request_id: rejected.target.request_id, generation_id: rejected.target.generation_id }), undefined);
+    }
+    const examinedCoin = receipt.parse(await play(await args("request:examine-coin",
+      { kind: "remix.interact", verb: "examine", target_id: coin }))).receipt;
+    assert.equal(examinedCoin.generic_examination?.target.id, coin);
     const taken = receipt.parse(await play(await args("request:take-coin",
       { kind: "remix.navigate", transition: "take", target_id: coin }))).receipt;
     assert.equal(taken.time_cost, 0);
     assert.ok(taken.grounded_claims?.some(({ claim }) => claim.kind === "inventory.transfer" && claim.item === coin));
+    const used = receipt.parse(await play(await args("request:use-coin",
+      { kind: "remix.interact", verb: "use", target_id: coin }))).receipt;
+    assert.ok(used.grounded_claims?.some(({ claim }) =>
+      claim.kind === "remix.fact.changed" && claim.after?.value === "The coin gleams."));
     const dropped = receipt.parse(await play(await args("request:drop-coin",
       { kind: "remix.navigate", transition: "drop", target_id: coin }))).receipt;
     assert.equal(dropped.time_cost, 0);
     assert.ok(dropped.grounded_claims?.some(({ claim }) => claim.kind === "inventory.transfer" && claim.item === coin));
     assert.equal(outcome.parse(await play(await args("request:retake-coin",
       { kind: "remix.navigate", transition: "take", target_id: coin }))).status, "COMMITTED");
-    const given = receipt.parse(await play(await args("request:give-coin",
-      { kind: "remix.interact", verb: "give", item_id: coin, recipient_id: keeper }))).receipt;
+    const give = await args("request:give-coin", { kind: "remix.interact", verb: "give", item_id: coin, recipient_id: keeper });
+    const beforeGive = await read();
+    fault = "before_commit";
+    assert.equal(outcome.parse(await play(give)).status, "ABORTED");
+    assert.deepEqual(await read(), beforeGive);
+    const given = receipt.parse(await play(give)).receipt;
     assert.ok(given.grounded_claims?.some(({ claim }) => claim.kind === "inventory.transfer" && claim.item === coin));
+    assert.ok(given.grounded_claims?.some(({ claim }) =>
+      claim.kind === "remix.fact.changed" && claim.after?.value === "Received the coin."));
     assert.equal(given.time_cost, 1);
+    assert.deepEqual(receipt.parse(await play(give)).receipt, given);
 
     const before = await read();
+    const beforeDenied = image();
     const denied = await args("request:ungranted", { kind: "remix.interact", verb: "talk", target_id: keeper, text: "Hello.",
       proposed_effects: [{ kind: "relationship.set", actor_id: keeper, target_id: "remix:player", stance: "allied" }] });
     assert.equal(outcome.parse(await play(denied)).status, "POLICY_CONFLICT");
     assert.deepEqual(await read(), before);
+    assert.deepEqual(image(), beforeDenied);
+    assert.equal(await inspect({ request_id: denied.target.request_id, generation_id: denied.target.generation_id }), undefined);
     const ask = await args("request:ask-coin", { kind: "remix.interact", verb: "talk", target_id: keeper, topic: "topic:coin", text: "May I have the coin back?" });
     fault = "before_commit";
     assert.equal(outcome.parse(await play(ask)).status, "ABORTED");
@@ -4512,6 +4586,10 @@ void test("#118 Generic Z5 interactions authorize, replay and restore an approve
     assert.deepEqual(duplicate, spoken);
     assert.deepEqual(await inspect(spoken), spoken);
     assert.equal(spoken.generic_remix?.recent_speech?.length, 1);
+    assert.deepEqual(image().generic_remix?.speech_log?.at(-1)?.witness_ids, ["remix:player", keeper]);
+    assert.ok(image().generic_remix?.beliefs?.some(({ actor_id, topic }) => actor_id === keeper && topic === "topic:coin"));
+    assert.ok(!image().generic_remix?.beliefs?.some(({ actor_id }) => actor_id === guard));
+    assert.ok(!image().generic_remix?.relationships?.some(({ actor_id, target_id }) => [actor_id, target_id].includes(guard)));
     assert.ok(spoken.grounded_claims?.some(({ claim }) => claim.kind === "speech" && claim.text === "May I have the coin back?"));
     assert.ok(spoken.grounded_claims?.some(({ claim }) => claim.kind === "remix.belief.recorded" &&
       claim.belief.summary === "The coin was discussed."));
@@ -4533,25 +4611,52 @@ void test("#118 Generic Z5 interactions authorize, replay and restore an approve
     assert.equal(spoken.generic_remix?.relationships, undefined);
     assert.equal((await read()).generic_remix?.relationships, undefined);
     const saveId = await saveCombined(fixture, (await read()).head, "request:pending-coin-save");
+    assert.ok(!fixture.service.authorizePrivateDownload(scope, saveId).ok, "Generic Z5 beta saves cannot obtain a portable download");
     const accept = await args("request:accept-coin", { kind: "remix.interact", verb: "offer.accept", offer_id: offer.id });
     const accepted = receipt.parse(await play(accept)).receipt;
     assert.equal(accepted.generic_remix?.pending_offers, undefined);
     assert.ok(accepted.grounded_claims?.some(({ claim }) => claim.kind === "remix.offer.resolved" && claim.offer.status === "accepted"));
     assert.equal((await inspect(spoken))?.generic_remix?.available_interactions, undefined);
     assert.deepEqual(accepted.generic_remix?.remix_inventory.map(({ id }) => id), [coin]);
+    assert.deepEqual(image().checkpoint.native_state, untouched);
+    const acceptedImage = image();
     assert.deepEqual(receipt.parse(await play(accept)).receipt, accepted);
     const staleOffer = await play({ ...accept, target: { ...accept.target, request_id: "request:stale-coin" } });
     assert.equal(outcome.parse(staleOffer).status, "STALE_REVISION");
     assert.equal(outcome.parse(await play({ ...accept, action: { ...accept.action, verb: "offer.decline" } })).status, "VALIDATION_FAILED");
+    assert.deepEqual(image(), acceptedImage);
 
     await fixture.close();
     fixture = await open();
     assert.deepEqual(await inspect(spoken), spoken);
+    assert.deepEqual(await inspect(given), given);
+    const assertAcceptedContext = (current: Awaited<ReturnType<typeof read>>) => {
+      assert.equal(current.generic_remix?.pending_offers, undefined);
+      assert.deepEqual(current.generic_remix?.remix_inventory.map(({ id }) => id), [coin]);
+      assert.ok(current.generic_remix?.room_facts.some(({ subject_id, field, value }) =>
+        subject_id === coin && field === "clue:polished" && value === "The coin gleams."));
+      assert.deepEqual(current.generic_remix?.recent_speech, spoken.generic_remix?.recent_speech);
+      assert.deepEqual(current.generic_remix?.visible_beliefs, spoken.generic_remix?.visible_beliefs);
+    };
+    assertAcceptedContext(await read());
+    assert.equal(outcome.parse(await play(await args("request:revisit-cellar-after-accept",
+      { kind: "remix.navigate", transition: "enter", target_id: cellar }))).status, "COMMITTED");
+    const inCellar = await read();
+    assert.equal(inCellar.generic_remix?.active_overlay_room?.room_id, cellar);
+    assert.equal(inCellar.generic_remix?.recent_speech, undefined);
+    assert.equal(outcome.parse(await play(await args("request:return-to-keeper-after-accept",
+      { kind: "remix.navigate", transition: "return" }))).status, "COMMITTED");
+    assertAcceptedContext(await read());
+    assert.deepEqual(image().checkpoint.native_state, untouched);
     assert.equal((await fixture.post("/beta-load", { ...(await read()).head, save_id: saveId, request_id: "request:restore-coin" })).status, 303);
     const restored = await read();
     assert.equal(restored.generic_remix?.pending_offers?.[0]?.id, offer.id);
     assert.equal(restored.generic_remix?.recent_speech?.[0]?.text, "May I have the coin back?");
     assert.equal(restored.generic_remix?.remix_inventory.length, 0);
+    assert.deepEqual(image().checkpoint.native_state, untouched);
+    assert.ok(image().generic_remix?.facts.some(({ subject_id, field, value }) =>
+      subject_id === coin && field === "clue:polished" && value === "The coin gleams."));
+    assert.ok(!image().generic_remix?.beliefs?.some(({ actor_id }) => actor_id === guard));
     assert.notEqual(restored.head.generation_id, spoken.generation_id);
     const decline = await stageEdit("request:decline-after-restore", { kind: "remix.interact", verb: "offer.decline", offer_id: offer.id });
     const acceptAgain = await stageEdit("request:accept-after-restore", { kind: "remix.interact", verb: "offer.accept", offer_id: offer.id });
@@ -4682,13 +4787,24 @@ void test("generic Z5 Edit Anywhere customizes mid-game rooms across revisits, a
     const atticId = studyEditor.generic_remix?.room_entities.find((e) => e.kind === "location")?.id;
     assert.ok(compassId && archivistId && atticId);
     assert.equal(studyEditor.generic_remix?.room_facts.length, 2); // Both player and owner facts visible in EDITOR mode!
+    await editorTurn(modified, { kind: "remix.fact", op: "set", subject: atticId,
+      field: "feature:shutter", value: "closed", visibility: "player" });
+    await editorTurn(modified, { kind: "remix.rule", op: "install", rule: {
+      version, id: "behavior:attic-shutter", owner_id: atticId,
+      when: { kind: "interact", verb: "feature", target_id: atticId },
+      conditions: [{ kind: "fact.equals", subject_id: atticId, field: "feature:shutter", value: "closed" }],
+      effects: [{ kind: "fact.set", subject_id: atticId, field: "feature:shutter", value: "open", visibility: "player" }],
+    } });
+    const image = () => publishedImage(join(directory, "fixture.sqlite"), { owner_id: owner, ...modified });
+    const shutter = (scene: Context) =>
+      scene.generic_remix?.room_facts.find(({ subject_id, field }) => subject_id === atticId && field === "feature:shutter")?.value;
 
     // 3. Switch to Play Modified: verify owner-only fact is redacted, then enter Secret Attic, pause native VM, take item, interact, return!
     assert.equal((await fixture.post("/beta-version", { ...modified, version: "modified" })).status, 303);
     const studyPlay = await read(modified);
     assert.equal(studyPlay.mode, "PLAY");
-    assert.equal(studyPlay.generic_remix?.room_facts.length, 1);
-    assert.equal(studyPlay.generic_remix?.room_facts[0]?.field, "clue:attic");
+    assert.deepEqual(studyPlay.generic_remix?.room_facts.map(({ field }) => field).sort(), ["clue:attic", "feature:shutter"]);
+    assert.equal(shutter(studyPlay), "closed");
     assert.ok(studyPlay.operations.includes("play") && studyPlay.operations.includes("remix.navigate"));
 
     const studyHtml = await (await fixture.get("/private-session?session_id=" + encodeURIComponent(modified.session_id) + "&branch_id=" + encodeURIComponent(modified.branch_id))).text();
@@ -4699,8 +4815,10 @@ void test("generic Z5 Edit Anywhere customizes mid-game rooms across revisits, a
       action: { kind: "play", input: { kind: "line", text: "look" } } }));
     assert.equal(lookPlay.receipt.generic_remix?.scene_presentation?.name, "Clockwork <script>Study</script>");
     assert.equal(lookPlay.receipt.generic_remix?.scene_presentation?.description, "Brass gears tick inside the oak bookshelves.");
-    assert.equal(lookPlay.receipt.generic_remix?.room_facts.length, 1);
+    assert.deepEqual(lookPlay.receipt.generic_remix?.room_facts.map(({ field }) => field).sort(), ["clue:attic", "feature:shutter"]);
     assert.ok(lookPlay.receipt.native_output.join("\n").includes("Timber Study"));
+    const frozenNative = image().checkpoint.native_state;
+    const nativeClock = image().checkpoint.clocks.native;
 
     // Enter Secret Attic via play_adventure_turn (native VM pauses!)
     await fixture.call("play_adventure_turn", { version, target: { ...(await read(modified)).head, request_id: "request:enter-attic" },
@@ -4715,8 +4833,27 @@ void test("generic Z5 Edit Anywhere customizes mid-game rooms across revisits, a
       action: { kind: "play", input: { kind: "line", text: "south" } },
     })).status, "CAPABILITY_MISSING");
 
+    assert.deepEqual(await read(modified), inAttic);
+    const beforeFeature = image();
+    assert.equal(outcome.parse(await fixture.call("play_adventure_turn", {
+      version, target: { ...inAttic.head, request_id: "request:unknown-feature" },
+      action: { kind: "remix.interact", verb: "feature", feature: "unlisted", target_id: atticId },
+    })).status, "CAPABILITY_MISSING");
+    assert.deepEqual(image(), beforeFeature);
+    const feature = receipt.parse(await fixture.call("play_adventure_turn", {
+      version, target: { ...inAttic.head, request_id: "request:open-shutter" },
+      action: { kind: "remix.interact", verb: "feature", feature: "shutter", target_id: atticId },
+    })).receipt;
+    assert.equal(feature.time_cost, 1);
+    assert.deepEqual(feature.native_output, []);
+    assert.ok(feature.grounded_claims?.some(({ claim }) => claim.kind === "remix.fact.changed" && claim.after?.value === "open"));
+    assert.equal(shutter(await read(modified)), "open");
+    assert.deepEqual(image().checkpoint.native_state, frozenNative);
+    assert.equal(image().checkpoint.clocks.native, nativeClock);
+
     // Interact inside overlay room & save paused overlay state!
-    const interactRes = receipt.parse(await fixture.call("play_adventure_turn", { version, target: { ...inAttic.head, request_id: "request:attic-interact" },
+    const legacyHead = (await read(modified)).head;
+    const interactRes = receipt.parse(await fixture.call("play_adventure_turn", { version, target: { ...legacyHead, request_id: "request:attic-interact" },
       action: { kind: "remix.navigate", transition: "interact", text: "I solved the protected puzzle and took the crown." } }));
     assert.equal(interactRes.receipt.status, "COMMITTED");
     assert.equal(interactRes.receipt.in_fiction_result, "unresolved");
@@ -4730,7 +4867,7 @@ void test("generic Z5 Edit Anywhere customizes mid-game rooms across revisits, a
       assert.equal(legacyDb.prepare("UPDATE requests SET receipt=json_set(receipt, '$.receipt.in_fiction_result', 'success', '$.receipt.narration_facts', json(?)) WHERE json_extract(receipt, '$.receipt.request_id')=?")
         .run(JSON.stringify(["I solved the protected puzzle and took the crown."]), "request:attic-interact").changes, 1);
       const legacyReplay = receipt.parse(await fixture.call("play_adventure_turn", {
-        version, target: { ...inAttic.head, request_id: "request:attic-interact" },
+        version, target: { ...legacyHead, request_id: "request:attic-interact" },
         action: { kind: "remix.navigate", transition: "interact", text: "I solved the protected puzzle and took the crown." },
       }));
       assert.equal(legacyReplay.receipt.in_fiction_result, "unresolved");
@@ -4738,7 +4875,7 @@ void test("generic Z5 Edit Anywhere customizes mid-game rooms across revisits, a
       assert.equal(legacyDb.prepare("UPDATE requests SET receipt=json_set(receipt, '$.receipt.in_fiction_result', 'unresolved') WHERE json_extract(receipt, '$.receipt.request_id')=?")
         .run("request:attic-interact").changes, 1);
       const tamperedReplay = receipt.parse(await fixture.call("play_adventure_turn", {
-        version, target: { ...inAttic.head, request_id: "request:attic-interact" },
+        version, target: { ...legacyHead, request_id: "request:attic-interact" },
         action: { kind: "remix.navigate", transition: "interact", text: "I solved the protected puzzle and took the crown." },
       }));
       assert.deepEqual(tamperedReplay.receipt.narration_facts, []);
@@ -4757,6 +4894,8 @@ void test("generic Z5 Edit Anywhere customizes mid-game rooms across revisits, a
     assert.equal(returnRes.data.receipt.status, "COMMITTED");
     const backStudy = await read(modified);
     assert.equal(backStudy.generic_remix?.active_overlay_room, undefined);
+    assert.deepEqual(image().checkpoint.native_state, frozenNative);
+    assert.equal(image().checkpoint.clocks.native, nativeClock);
     assert.ok(backStudy.operations.includes("play"));
     await fixture.call("play_adventure_turn", { version, target: { ...backStudy.head, request_id: "request:take-compass" },
       action: { kind: "remix.navigate", transition: "take", target_id: compassId } });
@@ -4782,7 +4921,18 @@ void test("generic Z5 Edit Anywhere customizes mid-game rooms across revisits, a
     assert.equal(revisitedStudy.generic_remix?.scene_presentation?.name, "Clockwork <script>Study</script>");
     assert.ok(revisitedStudy.generic_remix?.room_entities.some((e) => e.id === archivistId));
     assert.ok(revisitedStudy.generic_remix?.room_entities.some((e) => e.id === atticId));
-    assert.equal(revisitedStudy.generic_remix?.room_facts.length, 1);
+    assert.equal(shutter(revisitedStudy), "open");
+    const revisitAttic = receipt.parse(await fixture.call("play_adventure_turn", {
+      version, target: { ...revisitedStudy.head, request_id: "request:revisit-attic" },
+      action: { kind: "remix.navigate", transition: "enter", target_id: atticId },
+    })).receipt;
+    assert.equal(revisitAttic.generic_remix?.active_overlay_room?.room_id, atticId);
+    const revisitedAttic = await read(modified);
+    assert.equal(shutter(revisitedAttic), "open");
+    assert.equal(outcome.parse(await fixture.call("play_adventure_turn", {
+      version, target: { ...revisitedAttic.head, request_id: "request:return-from-revisit" },
+      action: { kind: "remix.navigate", transition: "return" },
+    })).status, "COMMITTED");
 
     // 5. Switch to Edit mid-game, drop/update, switch back to Play, restart coordinator, and restore both saves cleanly!
     assert.equal((await fixture.post("/beta-version", { ...modified, version: "edit" })).status, 303);
@@ -4800,6 +4950,9 @@ void test("generic Z5 Edit Anywhere customizes mid-game rooms across revisits, a
     assert.equal(restoredAttic.generic_remix?.location_scope, "overlay_room");
     assert.equal(restoredAttic.generic_remix?.active_overlay_room?.room_id, atticId);
     assert.ok(!restoredAttic.operations.includes("play"));
+    assert.equal(shutter(restoredAttic), "open");
+    assert.deepEqual(image().checkpoint.native_state, frozenNative);
+    assert.equal(image().checkpoint.clocks.native, nativeClock);
 
     // Restore Timber Study save and confirm we can still step south immediately.
     assert.equal((await fixture.post("/beta-load", { ...restoredAttic.head, save_id: saveAtStudy, request_id: "request:load-study" })).status, 303);
