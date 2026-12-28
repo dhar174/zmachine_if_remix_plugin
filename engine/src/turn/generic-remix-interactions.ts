@@ -8,7 +8,7 @@ import {
   GenericRemixState, NativeRoomId, RemixInteractAction, RemixNavigateAction, RemixRuleAction, genericRemixLimits, genericRemixPlayer,
 } from "./generic-remix-contracts.ts";
 import type {
-  GenericAnchorId, GenericBehaviorRule, GenericBelief, GenericOffer, GenericRelationship, GenericRemixEntity,
+  GenericAnchorId, GenericBehaviorRule, GenericBelief, GenericInteractionSemantics, GenericOffer, GenericRelationship, GenericRemixEntity,
   GenericRemixEvent, GenericRemixFact, GenericRemixPlanningSnapshot, GenericRuleCondition, GenericRuleEffect,
   GenericSpeechRecord, PlayerVisibleFact,
 } from "./generic-remix-contracts.ts";
@@ -50,6 +50,7 @@ type Examination = {
 };
 
 export type GenericInteractionCandidate = {
+  semantics: GenericInteractionSemantics;
   nextState: GenericRemixState | undefined;
   eventId: string;
   event: GenericRemixEvent;
@@ -63,6 +64,7 @@ export type GenericInteractionCandidate = {
 type Context = {
   requestId: RequestIdentity["request_id"];
   mode: "PLAY" | "EDITOR";
+  semantics?: GenericInteractionSemantics | undefined;
   // Captured by the service's trusted planning path, or supplied by a recorded replay anchor.
   anchor: Pick<GenericRemixPlanningSnapshot, "location_scope" | "anchor_id">;
 };
@@ -70,6 +72,7 @@ type Context = {
 type Draft = {
   state: GenericRemixState;
   anchor: GenericAnchorId;
+  givenItemId?: string;
   fenced: boolean;
   revision: number;
   eventId: string;
@@ -93,7 +96,7 @@ function isPresent(entity: GenericRemixEntity, anchor: GenericAnchorId): boolean
 
 function isEligible(entity: GenericRemixEntity, draft: Draft): boolean {
   return (entity.kind === "item" && entity.location_id === genericRemixPlayer) ||
-    (!draft.fenced && isPresent(entity, draft.anchor));
+    (!draft.fenced && (entity.id === draft.givenItemId || isPresent(entity, draft.anchor)));
 }
 
 // A bounded collection read includes absence, uniqueness and negative matches. Its
@@ -472,6 +475,7 @@ export function deriveGenericRemixInteraction(head: TurnImage["snapshot"]["head"
     input.kind === "remix.navigate" ? RemixNavigateAction.safeParse(input) : RemixInteractAction.safeParse(input);
   if (!parsed.success || !isInteractiveRemix(parsed.data)) return invalid("Invalid remix interaction arguments.");
   const action = parsed.data;
+  const semantics = context.semantics ?? "interactive-v2";
   if ((action.kind === "remix.rule") !== (context.mode === "EDITOR")) {
     return failure("NEEDS_APPROVAL", "This action is unavailable in the current input mode.");
   }
@@ -507,6 +511,11 @@ export function deriveGenericRemixInteraction(head: TurnImage["snapshot"]["head"
     const primary = primaryInteraction(draft, action);
     if (!primary.ok) return primary;
     const { trigger } = primary.value;
+    // Give already resolved a carried item and present recipient. Keep only
+    // that item eligible while conditions see the new holder in draft.state.
+    if (semantics === "interactive-v2" && trigger.event.verb === "give" && trigger.event.target_id) {
+      draft.givenItemId = trigger.event.target_id;
+    }
     examination = primary.value.examination;
     const rules = matchingRules(draft, trigger);
     if (!rules.ok) return rules;
@@ -529,6 +538,7 @@ export function deriveGenericRemixInteraction(head: TurnImage["snapshot"]["head"
   }
 
   const result = {
+    semantics,
     eventId: draft.eventId, event, changes: draft.changes, effects: draft.changes.map(change => change.field),
     reads: [...draft.reads.values()], outcome, ...(examination ? { examination } : {}),
   };
@@ -551,6 +561,11 @@ export function interactionPermissionDependencies(candidate: GenericInteractionC
   const { after, field } = change;
   const subjects = new Set<string | undefined>(
     change.origin.kind === "proposal" ? [event.target_id, event.with_target_id] : []);
+  if (candidate.semantics === "interactive-v2" && change.origin.kind === "action" && after && "witness_ids" in after) {
+    subjects.add(after.speaker_id);
+    subjects.add(after.addressee_id);
+    for (const witness of after.witness_ids) subjects.add(witness);
+  }
   if (after && "stance" in after) subjects.add(after.target_id);
   if (after && "giver_id" in after) {
     subjects.add(after.recipient_id);

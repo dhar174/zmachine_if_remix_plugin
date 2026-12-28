@@ -641,8 +641,12 @@ export const GenericRemixContext = z.strictObject({
 });
 export type GenericRemixContext = z.infer<typeof GenericRemixContext>;
 
+export const GenericInteractionSemantics = z.enum(["interactive-v1", "interactive-v2"]);
+export type GenericInteractionSemantics = z.infer<typeof GenericInteractionSemantics>;
+
 export const GenericRemixPlanningSnapshot = z.strictObject({
   eligible: z.boolean(),
+  interaction_semantics: GenericInteractionSemantics.optional(),
   interaction_anchor_digest: digest.optional(),
   location_scope: z.enum(["native_room", "overlay_room", "checkpoint"]),
   anchor_id: GenericAnchorId,

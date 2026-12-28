@@ -452,7 +452,7 @@ function evaluate(rawSnapshot: unknown, rawProposal: unknown, preview: boolean, 
           throw new ResolutionProblem("POLICY_CONFLICT", "no_allowance", "There is no applicable generation grant for the proposed effect.");
         }
         const candidate = deriveGenericRemixInteraction(head, snapshot.story_sha256, remix.state, genericRemixAction,
-          { requestId: proposal.request_id, mode: snapshot.mode, anchor: remix });
+          { requestId: proposal.request_id, mode: snapshot.mode, anchor: remix, semantics: remix.interaction_semantics });
         if (!candidate.ok) {
           const { status, message, retry } = candidate.error;
           return { ok: false, error: { status, reason: "interaction_candidate", message, retry }, trace: trace() };
