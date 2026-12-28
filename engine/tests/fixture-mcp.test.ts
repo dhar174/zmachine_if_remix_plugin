@@ -5564,9 +5564,16 @@ void test("#119 Freestyle requires owner selection and stops dependencies at the
   }
 });
 
-void test("#119 Freestyle permits an explicit follow-up after a qualified committed native refusal", async () => {
+void test("#119 Freestyle preserves a stopped request across coordinator replacement and permits an authorized follow-up", async () => {
   const directory = mkdtempSync(join(tmpdir(), "zirp-freestyle-qualified-"));
-  const fixture = await harness(directory, true, undefined, "native-z5", Date.now, true, false, undefined, true);
+  const database = join(directory, "fixture.sqlite");
+  const open = (fault?: (point: FaultPoint) => void) =>
+    harness(directory, true, fault, "native-z5", Date.now, true, false, undefined, true);
+  let afterCheckpoint: (() => void) | undefined;
+  let replacement: ReturnType<typeof open> | undefined;
+  const fixture = await open((point) => {
+    if (point === "after_checkpoint") afterCheckpoint?.();
+  });
   try {
     const { original, modified } = take(await fixture.service.uploadBeta(owner, randomUUID(), "original", storyBytes()));
     const read = async () => context.parse(await fixture.call("get_turn_context", { version, ...modified })).context;
@@ -5581,8 +5588,8 @@ void test("#119 Freestyle permits an explicit follow-up after a qualified commit
     const selected = (await read()).adventure?.freestyle?.selection_id;
     assert.ok(selected);
     const native = (text: string) => ({ kind: "play", input: { kind: "line", text } });
-    const play = (target: Context["head"] & { request_id: string }, step: object) =>
-      fixture.call("play_freestyle_step", { version, target, selection_id: selected, step });
+    const play = (target: Context["head"] & { request_id: string }, step: object, coordinator = fixture) =>
+      coordinator.call("play_freestyle_step", { version, target, selection_id: selected, step });
 
     const attempt = await play({ ...(await read()).head, request_id: "request:take-panel" },
       { kind: "standalone", action: native("take stone panel") });
@@ -5608,15 +5615,68 @@ void test("#119 Freestyle permits an explicit follow-up after a qualified commit
       assert.deepEqual((await read()).head, head);
     }
     assert.deepEqual(await play(blockedTarget, blockedStep), blocked);
-    const next = receipt.parse(await play({ ...head, request_id: "request:panel-failure" },
-      { kind: "dependent", requires: { ...requires, outcome: "failure" }, action })).receipt;
+
+    // The exact native story supports ordinary private transfer. The beta version's
+    // valid local save is still ineligible for portable authorization.
+    assert.equal((await read()).story_sha256, nativeStory);
+    const save_id = await saveCombined(fixture, head, "request:freestyle-beta-save");
+    const scope = { owner_id: owner, ...modified };
+    assert.ok(take(fixture.service.betaDetails(scope)).saves.some((saved) => saved.save_id === save_id));
+    const beforeTakeover = publishedImage(database, scope);
+    const fields = { ...modified, save_id };
+    const exportReview = await fixture.post("/private-export-review", fields);
+    assert.equal(exportReview.status, 404);
+    assert.deepEqual(z.object({ ok: z.boolean(), error: outcome }).parse(await exportReview.json()),
+      { ok: false, error: { status: "VALIDATION_FAILED" } });
+    const exportFile = await fixture.post("/private-export", { ...fields, download: "download:" + randomUUID() });
+    assert.equal(exportFile.status, 404);
+    assert.equal(exportFile.headers.get("content-disposition"), null);
+    const storage = new DatabaseSync(database, { readOnly: true });
+    try {
+      const id = RequestIdentity.parse({ ...scope, generation_id: head.generation_id, request_id: blockedTarget.request_id });
+      const stopped = storage.prepare("SELECT checkpoint, receipt FROM requests WHERE id=?").get(canonicalJson(id));
+      assert.ok(stopped);
+      assert.equal(stopped.checkpoint, null);
+      assert.equal(stopped.receipt, null);
+      assert.equal(storage.prepare("SELECT COUNT(*) AS total FROM private_downloads").get()?.total, 0);
+    } finally { storage.close(); }
+    assert.deepEqual(publishedImage(database, scope), beforeTakeover);
+
+    // Opening a second connection replaces the coordinator after the first has
+    // staged a candidate, but before it can publish that candidate or its receipt.
+    const nextTarget = { ...head, request_id: "request:panel-failure" };
+    const nextStep = { kind: "dependent", requires: { ...requires, outcome: "failure" }, action };
+    afterCheckpoint = () => {
+      afterCheckpoint = undefined;
+      replacement = open();
+    };
+    const displaced = await play(nextTarget, nextStep);
+    assert.equal(outcome.parse(displaced).status, "ABORTED");
+    assert.ok(replacement);
+    const live = await replacement;
+    assert.deepEqual(publishedImage(database, scope), beforeTakeover);
+    const [sameStop, changedStop] = await Promise.all([
+      play(blockedTarget, blockedStep, live),
+      play(blockedTarget, nextStep, live),
+    ]);
+    assert.deepEqual(sameStop, blocked);
+    assert.equal(z.object({ subtype: z.string() }).parse(changedStop).subtype, "IDEMPOTENCY_CONFLICT");
+    assert.deepEqual(publishedImage(database, scope), beforeTakeover);
+
+    const next = receipt.parse(await play(nextTarget, nextStep, live)).receipt;
     assert.equal(next.in_fiction_result, "success");
     assert.match(next.native_output.join("\n"), /\[LOC:chamber\]/u);
     assert.equal(next.revision, refused.revision + 1);
     assert.equal(next.time_cost, 1);
+    assert.deepEqual(receipt.parse(await play(nextTarget, nextStep, live)).receipt, next);
+    assert.equal(publishedImage(database, scope).checkpoint.revision, next.revision);
   } finally {
-    await fixture.close();
-    rmSync(directory, { recursive: true, force: true });
+    try {
+      await (await replacement)?.close();
+    } finally {
+      await fixture.close();
+      rmSync(directory, { recursive: true, force: true });
+    }
   }
 });
 
