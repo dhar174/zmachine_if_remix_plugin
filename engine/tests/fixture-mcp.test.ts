@@ -4628,6 +4628,8 @@ void test("#118 Generic Z5 interactions authorize, replay and restore an approve
 
     await fixture.close();
     fixture = await open();
+    assert.deepEqual(receipt.parse(await play(accept)).receipt, accepted);
+    assert.deepEqual(image(), acceptedImage);
     assert.deepEqual(await inspect(spoken), spoken);
     assert.deepEqual(await inspect(given), given);
     const assertAcceptedContext = (current: Awaited<ReturnType<typeof read>>) => {
@@ -4637,6 +4639,9 @@ void test("#118 Generic Z5 interactions authorize, replay and restore an approve
         subject_id === coin && field === "clue:polished" && value === "The coin gleams."));
       assert.deepEqual(current.generic_remix?.recent_speech, spoken.generic_remix?.recent_speech);
       assert.deepEqual(current.generic_remix?.visible_beliefs, spoken.generic_remix?.visible_beliefs);
+      assert.equal(current.generic_remix?.relationships, undefined);
+      assert.ok(image().generic_remix?.relationships?.some(({ actor_id, target_id, stance }) =>
+        actor_id === keeper && target_id === "remix:player" && stance === "hostile"));
     };
     assertAcceptedContext(await read());
     assert.equal(outcome.parse(await play(await args("request:revisit-cellar-after-accept",
