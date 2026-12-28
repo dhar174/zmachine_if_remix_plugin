@@ -5098,6 +5098,16 @@ void test("#120 preserves lineage-aware exact native transcript, authenticated b
     ).save_id;
     const abandonedSouth = await playTurn("request:t5-south", { kind: "play", input: { kind: "line", text: "south" } });
     assert.ok(abandonedSouth.native_output.join("\n").includes("Stone Courtyard"));
+    const exactTurn = (revision: number) => fixture.call("inspect_session", {
+      version, ...modified, query: { kind: "transcript", from_revision: revision, limit: 1, include_opening: false },
+    }).then((result) => transcriptResult.parse(result));
+    const abandonedLink = new URL((await exactTurn(abandonedSouth.revision)).transcript_url);
+    abandonedLink.searchParams.set("format", "json");
+    const abandonedPath = abandonedLink.pathname + abandonedLink.search;
+    const beforeRestore = await fixture.get(abandonedPath);
+    assert.equal(beforeRestore.status, 200);
+    assert.deepEqual(NativeTranscript.parse(await beforeRestore.json()).entries[0]?.native_output, abandonedSouth.native_output);
+    const survivingLink = new URL((await exactTurn(northTurn.revision)).transcript_url);
 
     // 1. Ordered exact transcript separates opening, native turns, and overlay-only turns.
     const rawFull = await fixture.call("inspect_session", {
@@ -5141,6 +5151,29 @@ void test("#120 preserves lineage-aware exact native transcript, authenticated b
     })).transcript;
     assert.ok(restoredTranscript.entries.some((entry) => entry.request_id === "request:t4-north"));
     assert.ok(!restoredTranscript.entries.some((entry) => entry.request_id === "request:t5-south"));
+    const afterRestore = await playTurn("request:t6-look", { kind: "play", input: { kind: "line", text: "look" } });
+    assert.ok(afterRestore.revision > abandonedSouth.revision);
+    assert.ok(afterRestore.native_output.join("\n").includes("Timber Study"));
+    const abandonedRead = await fixture.get(abandonedPath);
+    assert.equal(abandonedRead.status, 404, await abandonedRead.text());
+    abandonedLink.searchParams.delete("format");
+    assert.equal((await fixture.get(abandonedLink.pathname + abandonedLink.search)).status, 404);
+    const oldRevision = await fixture.call("inspect_session", {
+      version, ...modified, query: { kind: "transcript", from_revision: abandonedSouth.revision, limit: 1, include_opening: false },
+    });
+    assert.equal(z.object({ transcript_url: z.url().optional() }).parse(oldRevision).transcript_url, undefined);
+    const survivedRestore = await fixture.get(survivingLink.pathname + survivingLink.search);
+    assert.equal(survivedRestore.status, 200);
+    const survivedHtml = await survivedRestore.text();
+    assert.match(survivedHtml, /<code>north<\/code>/u);
+    const nextHref = /href="([^"]+)">Next page<\/a>/u.exec(survivedHtml)?.[1];
+    assert.ok(nextHref);
+    const nextPage = new URL(nextHref.replaceAll("&amp;", "&"), survivingLink.origin);
+    assert.equal(nextPage.searchParams.get("from_revision"), String(afterRestore.revision));
+    assert.equal(nextPage.searchParams.has("generation_id"), false);
+    const legacyPage = await fixture.get(nextPage.pathname + nextPage.search);
+    assert.equal(legacyPage.status, 200);
+    assert.match(await legacyPage.text(), /<code>look<\/code>/u);
 
     // 4. Authenticated /private-session/transcript renders verbatim native output for owner and denies other owners.
     const queryStr = "session_id=" + encodeURIComponent(modified.session_id) + "&branch_id=" + encodeURIComponent(modified.branch_id);
@@ -5167,6 +5200,9 @@ void test("#120 preserves lineage-aware exact native transcript, authenticated b
     assert.equal(transcriptLink.pathname, "/private-session/transcript");
     assert.equal(transcriptLink.searchParams.get("limit"), "1");
     assert.equal(transcriptLink.searchParams.get("include_opening"), "false");
+    assert.equal(transcriptLink.searchParams.get("from_revision"), String(northTurn.revision));
+    assert.equal(transcriptLink.searchParams.get("generation_id"), northTurn.generation_id);
+    assert.equal(transcriptLink.searchParams.get("request_id"), northTurn.request_id);
     const singleTurn = await fixture.get(transcriptLink.pathname + transcriptLink.search);
     assert.equal(singleTurn.status, 200);
     const singleHtml = await singleTurn.text();
@@ -5180,6 +5216,25 @@ void test("#120 preserves lineage-aware exact native transcript, authenticated b
     assert.deepEqual(NativeTranscript.parse(await exactJson.json()), oneTurn.transcript);
     assert.deepEqual(oneTurn.transcript.entries[0]?.native_output, northTurn.native_output);
     assert.equal((await fixture.get(transcriptLink.pathname + transcriptLink.search, "other")).status, 404);
+    assert.equal((await fixture.get(transcriptLink.pathname + transcriptLink.search, "anonymous")).status, 401);
+    const mismatchedLink = new URL(transcriptLink);
+    mismatchedLink.searchParams.set("generation_id", afterRestore.generation_id);
+    assert.equal((await fixture.get(mismatchedLink.pathname + mismatchedLink.search)).status, 404);
+    mismatchedLink.searchParams.delete("generation_id");
+    assert.equal((await fixture.get(mismatchedLink.pathname + mismatchedLink.search)).status, 400);
+
+    const offsetTurn = transcriptResult.parse(await fixture.call("inspect_session", {
+      version, ...modified, query: { kind: "transcript", from_revision: northTurn.revision, limit: 1,
+        include_opening: false, input_offset: 1, output_offset: 1 },
+    }));
+    const offsetLink = new URL(offsetTurn.transcript_url);
+    offsetLink.searchParams.set("format", "json");
+    const offsetRead = await fixture.get(offsetLink.pathname + offsetLink.search);
+    assert.equal(offsetRead.status, 200);
+    const offsetPage = NativeTranscript.parse(await offsetRead.json());
+    assert.deepEqual(offsetPage, offsetTurn.transcript);
+    assert.equal(offsetPage.entries[0]?.input, "orth");
+    assert.deepEqual(offsetPage.entries[0]?.native_output, northTurn.native_output.map((chunk, index) => index === 0 ? chunk.slice(1) : chunk));
 
     // 5. Generic narration grounding verifies native.output & remix.navigate claims, flags inventions, and resolves missing receipts.
     const nativeClaim = look1.grounded_claims?.find((item) => item.claim.kind === "native.output");

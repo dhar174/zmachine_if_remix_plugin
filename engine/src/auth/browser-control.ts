@@ -1,7 +1,7 @@
 import { randomBytes, randomUUID } from "node:crypto";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { z } from "zod";
-import { HeadExpectation, OwnerId } from "../contracts.ts";
+import { GenerationId, HeadExpectation, OwnerId } from "../contracts.ts";
 import type { Authority } from "./authority.ts";
 import { storyUploadBytes } from "../native/checkpoint.ts";
 import { capture, digest, opaque, requestId, sessionRef, subset, target } from "../fixture/session-contracts.ts";
@@ -50,6 +50,7 @@ type FixtureControl = Pick<TurnService, "fixtureProfile" | "issueFixtureLaunch" 
   "listPrivateSessions" | "managePrivateSession" | "deletePrivateSession" | "authorizePrivateDownload" | "exportPrivateSession" | "importPrivateSession" | "setPresentationPreference">;
 const restoreForm = z.strictObject({ id: restoreId, digest });
 const fixtureMode = target.extend({ command: z.enum(["/play", "/edit"]) });
+const transcriptIdentity = z.strictObject({ generation_id: GenerationId, request_id: requestId });
 const subsetForm = subset.omit({ clause_ids: true }).extend({ clause_ids: z.string().max(8192) });
 const formRevision = (value: unknown) => typeof value === "string" && /^(0|[1-9][0-9]*)$/.test(value) ? Number(value) : value;
 
@@ -118,12 +119,24 @@ export function browserControl(authority: Pick<Authority, "display" | "confirm" 
           format !== null && format !== "json") return reply(400, { error: "INVALID_CONTROL" });
         const limit = limitParam === null ? 64 : Number(limitParam);
         const includeOpening = openingParam !== "false";
+        const generation_id = url.searchParams.get("generation_id");
+        const request_id = url.searchParams.get("request_id");
+        const identity = generation_id !== null || request_id !== null
+          ? transcriptIdentity.safeParse({ generation_id, request_id }) : undefined;
+        if (identity && (!identity.success || fromRevision === 0 || limit !== 1 || includeOpening)) {
+          return reply(400, { error: "INVALID_CONTROL" });
+        }
         const inspected = fixture.inspectFixture(access, {
           kind: "transcript", limit, from_revision: fromRevision, include_opening: includeOpening,
           ...(inputOffset > 0 ? { input_offset: inputOffset } : {}),
           ...(outputOffset > 0 ? { output_offset: outputOffset } : {}),
         });
         if (!inspected.ok || !inspected.value.transcript) return reply(404, { error: "UNAVAILABLE" });
+        const entry = inspected.value.transcript.entries[0];
+        if (identity?.success && (entry?.revision !== fromRevision ||
+          entry.generation_id !== identity.data.generation_id || entry.request_id !== identity.data.request_id)) {
+          return reply(404, { error: "UNAVAILABLE" });
+        }
         if (format === "json") return reply(200, inspected.value.transcript);
         const {
           entries, truncated, total_entries, next_from_revision, next_input_offset, next_output_offset,
@@ -150,6 +163,7 @@ export function browserControl(authority: Pick<Authority, "display" | "confirm" 
           from_revision: String(next_from_revision),
           ...(limitParam === null ? {} : { limit: String(limit) }),
           ...(includeOpening ? {} : { include_opening: "false" }),
+          ...(identity?.success && next_from_revision === fromRevision ? identity.data : {}),
           ...(next_input_offset !== null && next_input_offset !== undefined && next_input_offset > 0
             ? { input_offset: String(next_input_offset) } : {}),
           ...(next_output_offset !== null && next_output_offset !== undefined && next_output_offset > 0

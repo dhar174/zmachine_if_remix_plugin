@@ -214,19 +214,28 @@ export function fixtureTools(service: TurnService, origin: string, browserAvaila
     inspect_session: route(ref.extend({ ...readOptions, query: inspectionQuery }), inspection, scopes.read,
       "Inspect authorized facts, rules, knowledge, native objects, receipts, or the exact ordered native transcript (kind='transcript'). " +
         exactPresentation + " " +
-        "For one turn use its from_revision, limit 1, and include_opening false. " +
+        "For one committed turn use its positive from_revision, limit 1, and include_opening false. The link is provided only when that turn is present. " +
         "Native object inspection requires the current expected_head. Check narration against an exact committed receipt. Reads cost no game time.",
       false, false, (who, args) => {
         const { query, session_id, branch_id } = args;
         const result = service.inspectFixture(scoped(who, args), query, args);
         if (!result.ok) return result;
-        const link = browserAvailable && service.privateStories && query.kind === "transcript" && result.value.transcript
+        const transcript = result.value.transcript;
+        const entry = transcript?.entries[0];
+        const exactRevision = query.kind === "transcript" && query.limit === 1 && query.include_opening === false &&
+          query.from_revision !== undefined && query.from_revision > 0
+          ? query.from_revision : undefined;
+        const exactTurn = exactRevision !== undefined && entry?.revision === exactRevision && entry.request_id !== null
+          ? { generation_id: entry.generation_id, request_id: entry.request_id } : undefined;
+        const link = browserAvailable && service.privateStories && query.kind === "transcript" && transcript &&
+          (exactRevision === undefined || exactTurn)
           ? browserUrl("/private-session/transcript", {
             session_id, branch_id, limit: String(query.limit ?? 32),
             ...(query.from_revision === undefined ? {} : { from_revision: String(query.from_revision) }),
             ...(query.input_offset === undefined ? {} : { input_offset: String(query.input_offset) }),
             ...(query.output_offset === undefined ? {} : { output_offset: String(query.output_offset) }),
             ...(query.include_opening === undefined ? {} : { include_opening: String(query.include_opening) }),
+            ...exactTurn,
           }) : undefined;
         return ok({ status: "INSPECTION" as const, ...result.value, ...(link ? { transcript_url: link } : {}) });
       }),
