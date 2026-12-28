@@ -40,8 +40,8 @@ import { interactionAnchorDigest, interactionEffects, isInteractiveRemix, planGe
 import { persistedTransitionValid } from "../world/history.ts";
 import { advanceGenericRemixOnNativePlay, applyGenericRemixTransition, genericRemixEffects,
   projectGenericRemixContext, resolveCurrentAnchor } from "./generic-remix.ts";
-import { defaultNativeInspectionProvider, qualifyGenericRoomInspection } from "./z5-inspector.ts";
-import type { GenericNativeInspection, NativeInspectionProvider } from "./z5-inspector.ts";
+import { defaultNativeInspectionProvider, indexZ5Story, qualifyGenericRoomInspection, Z5StoryIndexCache } from "./z5-inspector.ts";
+import type { GenericNativeInspection, NativeInspectionProvider, RetainedStoryProfile, StoryProfilePublication, Z5StoryIndex } from "./z5-inspector.ts";
 import { NativeRelocation, NativeRelocationEvent, relocationCapability } from "../native/relocation-contract.ts";
 import { brassKeyRelocation, observeRelocation, relocationCoverage, relocationDeclaredEffects, nativeInventoryPlanningEntities } from "../native/relocation.ts";
 import { BridgeAction, isBridgeAction, pedestalAnchor, pedestalCapability } from "./bridge-contracts.ts";
@@ -129,6 +129,7 @@ export class TurnService {
     abort: AbortController; cancelled: boolean;
   }>();
   private inTransaction = false;
+  private pendingStoryProfiles: Map<string, () => void> | undefined;
   readonly browser: BrowserOperations;
   readonly fixtureProfile: FixtureProfile;
   readonly recovery: FixtureRecovery;
@@ -143,6 +144,7 @@ export class TurnService {
   private readonly monotonicClock: (() => number) | undefined;
   private readonly fault: (point: FaultPoint) => void;
   private readonly inspector: NativeInspectionProvider;
+  private readonly storyIndexes = new Z5StoryIndexCache();
   constructor(storage: string | TurnStore, executor: TurnExecutor,
     clock: () => number = Date.now, fault: (point: FaultPoint) => void = () => {},
     fixtureProfile: FixtureProfile = "synthetic", privateFiles?: { key: Buffer; heidiTrial?: boolean; privateZ5Beta?: boolean },
@@ -183,18 +185,27 @@ export class TurnService {
     };
   }
 
-  close(): void { this.store.close(); }
+  close(): void { this.storyIndexes.clear(); this.store.close(); }
 
   private atomic<T>(run: () => Result<T>): Result<T> {
     if (this.inTransaction) return run();
+    let pending: Map<string, () => void> | undefined;
+    let result: Result<T>;
     try {
-      return this.store.transaction(() => {
+      result = this.store.transaction(() => {
         this.inTransaction = true;
-        try { return run(); } finally { this.inTransaction = false; }
+        try { return run(); } finally {
+          pending = this.pendingStoryProfiles;
+          this.pendingStoryProfiles = undefined;
+          this.inTransaction = false;
+        }
       });
     } catch (error) {
       return error instanceof RejectPublication ? error.result : unavailable();
     }
+    // The enclosing operation is complete before an optional cache write can fail.
+    if (result.ok) for (const publish of pending?.values() ?? []) publish();
+    return result;
   }
 
   initialize(raw: unknown): Result<void> {
@@ -291,16 +302,59 @@ export class TurnService {
     return this.privateZ5Beta && this.atomic(() => this.store.betaAdventure(scope) ? ok(true) : invalid()).ok;
   }
 
+  private inspectionSource(access: Access, expectedDigest: string): { story: Buffer; profile: RetainedStoryProfile } | undefined {
+    const source = this.store.retainedStoryFor(access);
+    if (!source || createHash("sha256").update(source.bytes).digest("hex") !== expectedDigest) return undefined;
+    const { key, bytes: story } = source;
+    return {
+      story,
+      profile: {
+        key, cache: this.storyIndexes,
+        read: (digest, build, version) => this.store.readStoryProfile(key, digest, build, version),
+        retain: (index, publication) => this.retainStoryProfile(access, source, index, publication),
+      },
+    };
+  }
+
+  private retainStoryProfile(access: Access, { key, bytes }: { key: string; bytes: Buffer },
+    index: Z5StoryIndex, publication?: StoryProfilePublication): void {
+    const matchesRetained = () => {
+      const live = this.store.retainedStoryFor(access);
+      return live?.key === key && live.bytes.equals(bytes);
+    };
+    const publish = () => {
+      const ready = publication
+        ? this.atomic(() => ok(this.store.writeStoryProfile(key, bytes, index.story_sha256,
+          publication.build, publication.version, publication.body)))
+        : undefined;
+      // A write failure does not disable hot reuse if the retained bytes still match.
+      const retained = ready?.ok && ready.value ? ready : this.atomic(() => ok(matchesRetained()));
+      if (retained.ok && retained.value) this.storyIndexes.remember(key, index);
+    };
+    if (this.inTransaction) (this.pendingStoryProfiles ??= new Map()).set(key, publish);
+    else publish();
+  }
+
+  private primeStoryProfile(access: Access, digest?: string): void {
+    try {
+      const expectedDigest = digest ?? this.store.head(access)?.checkpoint.story_sha256;
+      if (!expectedDigest) return;
+      const source = this.inspectionSource(access, expectedDigest);
+      if (source) indexZ5Story(source.story, expectedDigest, source.profile);
+    } catch { /* Profile preparation is optional after publication. */ }
+  }
+
   private inspectGeneric(access: Access, image: TurnImage): {
     inspection: GenericNativeInspection | undefined; legacyCandidate?: string | undefined;
   } {
     if (!isGenericNative(image.checkpoint)) return { inspection: undefined };
-    const story = this.store.storyFor(access);
-    if (!story || createHash("sha256").update(story).digest("hex") !== image.checkpoint.story_sha256) return { inspection: undefined };
     try {
-      const raw = this.inspector.inspect(story, nativePayload.parse(image.native).checkpoint, {
+      const source = this.inspectionSource(access, image.checkpoint.story_sha256);
+      if (!source) return { inspection: undefined };
+      const raw = this.inspector.inspect(source.story, nativePayload.parse(image.native).checkpoint, {
         dynamicRooms: image.generic_remix?.dynamic_rooms,
         storySha256: image.checkpoint.story_sha256,
+        profile: source.profile,
       });
       const inspection = qualifyGenericRoomInspection(raw, image.checkpoint);
       return { inspection, ...(raw?.room.status === "verified" && inspection?.room.status !== "verified"
@@ -486,7 +540,13 @@ export class TurnService {
   }
 
   deletePrivateSession(scope: Access) {
-    return this.atomic(() => this.privateStories && this.store.deletePrivateSession(scope) ? ok(undefined) : invalid());
+    const deleted = this.atomic(() => {
+      const key = this.store.privateStoryKey(scope);
+      return this.privateStories && this.store.deletePrivateSession(scope) ? ok(key) : invalid();
+    });
+    if (!deleted.ok) return deleted;
+    this.storyIndexes.forget(deleted.value);
+    return ok(undefined);
   }
 
   authorizePrivateDownload(scope: Access, saveId: string): Result<string> {
@@ -523,9 +583,13 @@ export class TurnService {
       const existing = this.store.priorImport(id);
       if (existing) return existing.digest === digest ? ok(existing.result) : conflict();
     };
+    const finish = (result: NonNullable<ReturnType<typeof retry>>, storyDigest?: string) => {
+      if (result.ok) this.primeStoryProfile({ ...result.value.head, owner_id: owner }, storyDigest);
+      return result;
+    };
     const staged = this.atomic(() => ok({ prior: retry(), story: this.store.pendingStory(owner, upload, "combined", this.clock()) }));
     if (!staged.ok) return staged;
-    if (staged.value.prior) return staged.value.prior;
+    if (staged.value.prior) return finish(staged.value.prior);
     const story = staged.value.story;
     if (!story || !this.supportsPrivateStory(story)) return invalid();
     const history = decodePortable(bytes, owner, key);
@@ -537,7 +601,7 @@ export class TurnService {
           !validateImage(data.imported, this.executor).ok ||
           !data.entries.every(({ image }) => validateImage(image, this.executor).ok)) return invalid();
       const valid = await this.executor.recreateNative(data.imported, AbortSignal.timeout(limits.turn_ms), story);
-      return this.atomic(() => {
+      const published = this.atomic(() => {
         const prior = retry();
         if (prior) return prior;
         if (!this.store.pendingStory(owner, upload, "combined", this.clock())) return invalid();
@@ -550,13 +614,14 @@ export class TurnService {
         this.fault("before_commit");
         return ok(result);
       });
+      return finish(published, data.imported.checkpoint.story_sha256);
     } catch { return invalid(); }
   }
 
   private async openPrivateStory(owner: Access["owner_id"], handle: string, bytes: Buffer) {
     if (!this.supportsPrivateStory(bytes)) return invalid();
     const created = await openNativeFixture(owner, bytes);
-    return this.atomic(() => {
+    const published = this.atomic(() => {
       // Recheck ownership, revocation and expiry after isolated execution.
       if (!this.store.pendingStory(owner, handle, "open", this.clock())) return invalid();
       if (!created.ok) return created;
@@ -574,6 +639,8 @@ export class TurnService {
       if (!view.ok) throw new RejectPublication(view);
       return view;
     });
+    if (published.ok && created.ok) this.primeStoryProfile(created.value.snapshot.head, created.value.checkpoint.story_sha256);
+    return published;
   }
 
   async openFixture(owner: Access["owner_id"], handle: string): Promise<Result<z.infer<typeof fixtureContext>>> {
@@ -722,8 +789,8 @@ export class TurnService {
       (overlayActive || (genericContext && (genericContext.room_entities.length > 0 || genericContext.remix_inventory.length > 0))));
     const nativeVocabulary = generic && editor && purpose === "native_vocabulary"
       ? (() => {
-        const story = this.store.storyFor(access);
-        return story ? [...this.inspector.vocabulary(story, checkpoint.story_sha256)] : [];
+        const source = this.inspectionSource(access, checkpoint.story_sha256);
+        return source ? [...this.inspector.vocabulary(source.story, checkpoint.story_sha256, source.profile)] : [];
       })() : undefined;
     const openingPresentation = openingPresentationContext(image.opening_presentation);
     const context = fixtureContext.parse({
@@ -1627,14 +1694,15 @@ export class TurnService {
       if (expired()) return timedOut();
       if (!executed.ok) return executed;
       if (isGenericNative(image.checkpoint) && plan.time === "native" && work.storyBytes) {
-        if (createHash("sha256").update(work.storyBytes).digest("hex") !== image.checkpoint.story_sha256) return invalid();
-        const beforeRaw = this.inspector.inspect(work.storyBytes, nativePayload.parse(image.native).checkpoint, {
-          dynamicRooms: image.generic_remix?.dynamic_rooms, storySha256: image.checkpoint.story_sha256,
-        });
+        const source = this.inspectionSource(access, image.checkpoint.story_sha256);
+        if (!source || !source.story.equals(work.storyBytes)) return invalid();
+        const options = {
+          dynamicRooms: image.generic_remix?.dynamic_rooms, storySha256: image.checkpoint.story_sha256, profile: source.profile,
+        };
+        const beforeRaw = this.inspector.inspect(source.story, nativePayload.parse(image.native).checkpoint, options);
         const beforeInsp = qualifyGenericRoomInspection(beforeRaw, image.checkpoint);
-        const afterInsp = qualifyGenericRoomInspection(this.inspector.inspect(work.storyBytes, nativePayload.parse(executed.value.native).checkpoint, {
-          dynamicRooms: image.generic_remix?.dynamic_rooms, storySha256: image.checkpoint.story_sha256,
-        }), image.checkpoint);
+        const afterInsp = qualifyGenericRoomInspection(this.inspector.inspect(source.story, nativePayload.parse(executed.value.native).checkpoint, options),
+          image.checkpoint);
         const legacyCandidate = beforeRaw?.room.status === "verified" && beforeInsp?.room.status !== "verified"
           ? beforeRaw.room.id : undefined;
         const advanced = advanceGenericRemixOnNativePlay(image.generic_remix, beforeInsp, afterInsp, legacyCandidate);
