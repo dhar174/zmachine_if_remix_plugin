@@ -24,6 +24,14 @@ The additive v3 upgrade retains prior checkpoints and receipts. It adds `checkpo
 
 Fixture data and authorized source text may travel to the ChatGPT model during a trial. The local database retains source and receipt history for verification. Remove the operator-owned store after the agreed retention period. That removal concerns the local store. ChatGPT retains chat according to the account's settings. Combined save and restore use the same private store. For browser-based portable export and supported raw Z5 upload, see the [private transfer runbook](issue-22-private-transfers.md).
 
+## Bounded Freestyle Play
+
+Standard is the default gameplay style. In active Modified Play, the authenticated owner can set the style on the adventure page. The browser control requires CSRF and the current generation, world revision, and policy revision. Play context exposes `adventure.freestyle.selection_id` while the style is active. The selection is a private branch preference stored outside world checkpoints. It survives process restart and same-branch restore, is removed with the adventure, and stays local to that adventure. Switching back to Freestyle after Standard issues a fresh selection ID.
+
+`play_freestyle_step` accepts `version: "1.0.0"`, the current `target`, `selection_id`, and a single `step`. A standalone step contains `kind: "standalone"` and one existing Play `action`. A dependent step contains `kind: "dependent"`, one Play `action`, and `requires` with the preceding `request_id` and required `outcome` (`success` or `failure`). Only a valid player-visible receipt at the current checkpoint in the target's owner, session, branch, and generation can satisfy the condition. An unconfirmed condition yields `NEEDS_CLARIFICATION` before the dependent turn runs. A generic native attempt can commit native output and a VM checkpoint with an `unresolved` outcome. Interpreter prose alone cannot satisfy a structured condition.
+
+The tool uses existing stage and commit scopes, Play permissions, candidate isolation, and the action's established clock behavior. The active Freestyle selection is checked again at publication. Exact retries recover the committed player receipt with the original selection, action, and prerequisite bound to the request ID. Use a fresh request and current target for every authorized follow-up. Hosts must encode player dependencies explicitly and stop on unconfirmed prerequisites. Older tools remain compatible for ordinary Play and lack the Freestyle prerequisite field.
+
 
 ## D18 presentation and fidelity
 

@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { HeadExpectation } from "../contracts.ts";
 import { restoreResult, saveId, saveResult } from "../fixture/recovery-contracts.ts";
-import { adventurePlayAction, compilerView, digest, fixtureContext, isEditorAction, opaque, preparedAction, publicHead, receiptView, requestAction, requestId,
+import { adventurePlayAction, compilerView, digest, fixtureContext, freestyleSelection, freestyleStep, isEditorAction, opaque, preparedAction, publicHead, receiptView, requestAction, requestId,
   sessionRef, target } from "../fixture/session-contracts.ts";
 import { contextEntity, ContextMemory, contextLimits, FactSelection, inspectionQuery, NarrationCheck, NativeInspection,
   NativeTranscript, ReadExplanation } from "../fixture/read-contracts.ts";
@@ -209,6 +209,14 @@ export function fixtureTools(service: TurnService, origin: string, browserAvaila
         async (who, args) => {
           const result = await service.playBeta(scoped(who, args.target), args.target, args.action);
           return result.ok ? ok(committedView(service.viewFixtureReceipt(result.value))) : result;
+        }),
+      play_freestyle_step: route(freestyleSelection.extend({ version, target, step: freestyleStep }), committed, [scopes.stage, scopes.commit],
+        "Play one action in selected Modified Freestyle. Use a dependent step only with its explicit required outcome on the current committed receipt. " +
+        "Stop on an unconfirmed condition and report the observed result. Never retry a stopped dependency as a standalone action. " + playPresentation + " " + exactPresentation,
+        true, false, async (who, { target, step, selection_id }) => {
+          const guard = step.kind === "dependent" ? { selection_id, requires: step.requires } : { selection_id };
+          const result = await service.playBeta(scoped(who, target), target, step.action, guard);
+          return result.ok ? ok(committedView(service.viewFixtureReceipt(result.value, false))) : result;
         }),
     } : {}),
     inspect_session: route(ref.extend({ ...readOptions, query: inspectionQuery }), inspection, scopes.read,

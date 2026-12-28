@@ -5390,6 +5390,200 @@ void test("nested overlay room with a long parent label truncates the synthesize
   }
 });
 
+void test("#119 Freestyle requires owner selection and stops dependencies at the committed Play boundary", async () => {
+  const story = readFileSync(new URL("../../tests/fixtures/zmachine/two-room/two-room.z5", import.meta.url));
+  const directory = mkdtempSync(join(tmpdir(), "zirp-freestyle-"));
+  const database = join(directory, "fixture.sqlite");
+  let beforePublish: (() => void) | undefined;
+  const open = () => harness(directory, true, (point) => {
+    if (point === "after_checkpoint" && beforePublish) {
+      const deselect = beforePublish;
+      beforePublish = undefined;
+      deselect();
+    }
+  }, "native-z5", Date.now, true, false, undefined, true);
+  let fixture = await open();
+  try {
+    const { original, modified } = take(await fixture.service.uploadBeta(owner, randomUUID(), "original", story));
+    const read = async (reference = modified) => context.parse(await fixture.call("get_turn_context", { version, ...reference })).context;
+    const scope = { ...modified, owner_id: owner };
+    const image = () => publishedImage(database, scope);
+    const request = async (request_id: string) => ({ ...(await read()).head, request_id });
+    const style = async (value: "standard" | "freestyle") =>
+      fixture.post("/beta-play-style", { ...(await read()).head, style: value });
+    const native = (text: string) => ({ kind: "play", input: { kind: "line", text } });
+    const standalone = (action: object) => ({ kind: "standalone", action });
+    const dependent = (request_id: string, result: "success" | "failure", action: object) =>
+      ({ kind: "dependent", requires: { request_id, outcome: result }, action });
+    const play = async (req: { target: Context["head"] & { request_id: string }; selection_id: string; step: object }) =>
+      fixture.call("play_freestyle_step", { version, ...req });
+    const args = async (request_id: string, step: object, selection_id: string) =>
+      ({ target: await request(request_id), selection_id, step });
+
+    assert.equal((await fixture.post("/beta-play-style", { ...(await read(original)).head, style: "freestyle" })).status, 404);
+    assert.equal((await fixture.post("/beta-version", { ...original, version: "edit" })).status, 303);
+    assert.equal((await style("freestyle")).status, 404);
+    const edit = { version, target: await request("request:annex-author"), action: {
+      kind: "remix.entity", op: "add", entity_id: "remix:annex", entity_kind: "location", label: "Quiet Annex",
+      description: "A stone alcove.",
+    } };
+    const staged = prepared.parse(await fixture.call("prepare_turn", edit));
+    assert.equal((await fixture.post("/approve", { candidate: staged.candidate_id, digest: staged.diff_digest })).status, 200);
+    const authored = receipt.parse(await fixture.call("commit_turn", {
+      ...edit, candidate_id: staged.candidate_id, diff_digest: staged.diff_digest,
+    })).receipt;
+    assert.equal((await fixture.post("/beta-version", { ...modified, version: "modified" })).status, 303);
+
+    const initial = await read();
+    const form = { ...initial.head, style: "freestyle" };
+    const showPage = () => fixture.get(`/private-session?session_id=${encodeURIComponent(modified.session_id)}&branch_id=${encodeURIComponent(modified.branch_id)}`);
+    assert.match(await (await showPage()).text(), /name="style"><option value="standard" selected/u);
+    assert.equal(outcome.parse(await play(await args("request:disabled", standalone(native("north")), randomUUID()))).status, "STALE_REVISION");
+    assert.equal((await fixture.post("/beta-play-style", form, "other")).status, 404);
+    assert.equal((await fixture.post("/beta-play-style", { ...form, csrf: "bad" })).status, 403);
+    assert.equal((await style("freestyle")).status, 303);
+    const enabled = await read();
+    const selected = enabled.adventure?.freestyle?.selection_id;
+    assert.ok(selected);
+    assert.deepEqual(enabled.head, initial.head);
+    assert.equal((await read(original)).adventure?.freestyle, undefined);
+    assert.match(await (await showPage()).text(), /value="freestyle" selected/u);
+    assert.equal((await style("freestyle")).status, 303);
+    assert.equal((await read()).adventure?.freestyle?.selection_id, selected);
+    const saved = z.object({ save_id: z.string() }).parse(await fixture.call("save_session", {
+      version, target: await request("request:freestyle-save"),
+    }));
+
+    const beforeRefusal = image();
+    for (const prerequisite of ["request:missing", authored.request_id]) {
+      const blocked = await args("request:require-visible", dependent(prerequisite, "success", native("north")), selected);
+      assert.equal(outcome.parse(await play(blocked)).status, "NEEDS_CLARIFICATION");
+      assert.deepEqual(image(), beforeRefusal);
+    }
+    const attempted = await args("request:try-door-edit", standalone(native("paint the north doorway red")), selected);
+    const refused = receipt.parse(await play(attempted)).receipt;
+    assert.equal(refused.in_fiction_result, "unresolved");
+    assert.match(refused.native_output.join("\n"), /(?:verb|understand|recognise|recognize)/iu);
+    assert.equal(refused.revision, initial.head.expected_revision + 1);
+    const afterRefusal = image();
+    const courtyard = enabled.generic_remix?.anchor_id;
+    assert.ok(courtyard?.startsWith("native:"));
+    assert.equal((await read()).generic_remix?.anchor_id, courtyard);
+    for (const condition of ["success", "failure"] as const) {
+      const follow = await args("request:conditional-move", dependent(refused.request_id, condition, native("north")), selected);
+      assert.equal(outcome.parse(await play(follow)).status, "NEEDS_CLARIFICATION");
+      assert.deepEqual(image(), afterRefusal);
+    }
+    assert.deepEqual(receipt.parse(await play(attempted)).receipt, refused);
+
+    const entered = receipt.parse(await play(await args("request:freestyle-enter", standalone({
+      kind: "remix.navigate", transition: "enter", target_id: "remix:annex",
+    }), selected))).receipt;
+    assert.equal(entered.in_fiction_result, "success");
+    assert.deepEqual(image().checkpoint.native_state, afterRefusal.checkpoint.native_state);
+    const returnAction = { kind: "remix.navigate", transition: "return" };
+    const returned = await args("request:freestyle-return", dependent(entered.request_id, "success", returnAction), selected);
+    const afterReturn = receipt.parse(await play(returned)).receipt;
+    assert.equal(afterReturn.in_fiction_result, "success");
+    assert.equal(afterReturn.time_cost, 0);
+    assert.deepEqual(image().checkpoint.native_state, afterRefusal.checkpoint.native_state);
+    assert.deepEqual(receipt.parse(await play(returned)).receipt, afterReturn);
+    const changed = z.object({ subtype: z.string() }).parse(await play({ ...returned,
+      step: dependent(entered.request_id, "failure", returnAction) }));
+    assert.equal(changed.subtype, "IDEMPOTENCY_CONFLICT");
+
+    const move = await args("request:freestyle-north", dependent(afterReturn.request_id, "success", native("north")), selected);
+    const moved = receipt.parse(await play(move)).receipt;
+    assert.match(moved.native_output.join("\n"), /Timber Study/u);
+    assert.equal(moved.revision, afterReturn.revision + 1);
+    assert.equal(moved.policy_revision, afterReturn.policy_revision);
+    const study = image();
+    assert.notDeepEqual(study.checkpoint.native_state, afterRefusal.checkpoint.native_state);
+    const staleParent = await args("request:after-stale", dependent(afterReturn.request_id, "success", native("south")), selected);
+    assert.equal(outcome.parse(await play(staleParent)).status, "NEEDS_CLARIFICATION");
+    assert.deepEqual(image(), study);
+
+    const racingHead = (await read()).head;
+    beforePublish = () => take(fixture.service.setPlayStyle({ owner_id: owner, ...racingHead }, "standard"));
+    const raced = await play({ target: { ...racingHead, request_id: "request:deselected-before-publish" },
+      selection_id: selected, step: standalone(native("south")) });
+    assert.equal(outcome.parse(raced).status, "STALE_REVISION");
+    assert.equal(beforePublish, undefined);
+    assert.deepEqual(image(), study);
+    assert.equal((await read()).adventure?.freestyle, undefined);
+    assert.deepEqual(receipt.parse(await play(move)).receipt, moved);
+    assert.equal((await style("freestyle")).status, 303);
+    const reselected = (await read()).adventure?.freestyle?.selection_id;
+    assert.ok(reselected && reselected !== selected);
+    assert.equal(outcome.parse(await play(await args("request:old-selection", standalone(native("south")), selected))).status, "STALE_REVISION");
+    assert.equal((await fixture.post("/beta-play-style", form)).status, 409);
+    assert.deepEqual(image(), study);
+
+    const restore = await fixture.post("/beta-load", { ...await request("request:freestyle-restore"), save_id: saved.save_id });
+    assert.equal(restore.status, 303);
+    assert.notEqual((await read()).head.generation_id, move.target.generation_id);
+    assert.equal((await read()).adventure?.freestyle?.selection_id, reselected);
+    const restored = image();
+    const abandoned = await args("request:abandoned-parent", dependent(afterReturn.request_id, "success", native("north")), reselected);
+    assert.equal(outcome.parse(await play(abandoned)).status, "NEEDS_CLARIFICATION");
+    assert.deepEqual(image(), restored);
+    await fixture.close();
+    fixture = await open();
+    assert.equal((await read()).adventure?.freestyle?.selection_id, reselected);
+    assert.deepEqual(image(), restored);
+    assert.equal((await fixture.post("/private-delete", { ...modified, confirmed: "yes" })).status, 200);
+    const deleted = new DatabaseSync(database, { readOnly: true });
+    try {
+      assert.equal(deleted.prepare("SELECT count(*) AS count FROM fixture_records WHERE area='play_style'").get()?.count, 0);
+    } finally {
+      deleted.close();
+    }
+  } finally {
+    await fixture.close();
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+void test("#119 Freestyle permits an explicit follow-up after a qualified committed native refusal", async () => {
+  const directory = mkdtempSync(join(tmpdir(), "zirp-freestyle-qualified-"));
+  const fixture = await harness(directory, true, undefined, "native-z5", Date.now, true, false, undefined, true);
+  try {
+    const { original, modified } = take(await fixture.service.uploadBeta(owner, randomUUID(), "original", storyBytes()));
+    const read = async () => context.parse(await fixture.call("get_turn_context", { version, ...modified })).context;
+    assert.equal((await fixture.post("/beta-version", { ...original, version: "edit" })).status, 303);
+    await activateFixture(fixture, await read());
+    assert.equal((await fixture.post("/beta-version", { ...modified, version: "modified" })).status, 303);
+    assert.equal((await fixture.post("/beta-play-style", { ...(await read()).head, style: "freestyle" })).status, 303);
+    const selected = (await read()).adventure?.freestyle?.selection_id;
+    assert.ok(selected);
+    const native = (text: string) => ({ kind: "play", input: { kind: "line", text } });
+    const play = (target: Context["head"] & { request_id: string }, step: object) =>
+      fixture.call("play_freestyle_step", { version, target, selection_id: selected, step });
+
+    const attempt = await play({ ...(await read()).head, request_id: "request:take-panel" },
+      { kind: "standalone", action: native("take stone panel") });
+    const refused = receipt.parse(attempt).receipt;
+    assert.equal(refused.in_fiction_result, "failure");
+    assert.match(refused.native_output.join("\n"), /The stone panel is hardly portable/u);
+    assert.equal(refused.time_cost, 1);
+    const head = (await read()).head;
+    const requires = { request_id: refused.request_id, outcome: "success" };
+    const action = native("look");
+    const blocked = await play({ ...head, request_id: "request:panel-success" }, { kind: "dependent", requires, action });
+    assert.equal(outcome.parse(blocked).status, "NEEDS_CLARIFICATION");
+    assert.deepEqual((await read()).head, head);
+    const next = receipt.parse(await play({ ...head, request_id: "request:panel-failure" },
+      { kind: "dependent", requires: { ...requires, outcome: "failure" }, action })).receipt;
+    assert.equal(next.in_fiction_result, "success");
+    assert.match(next.native_output.join("\n"), /\[LOC:chamber\]/u);
+    assert.equal(next.revision, refused.revision + 1);
+    assert.equal(next.time_cost, 1);
+  } finally {
+    await fixture.close();
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
 void test("#120 preserves lineage-aware exact native transcript, authenticated browser view, and generic narration grounding", async () => {
   const story = readFileSync(new URL("../../tests/fixtures/zmachine/two-room/two-room.z5", import.meta.url));
   const directory = mkdtempSync(join(tmpdir(), "zirp-issue-120-"));
