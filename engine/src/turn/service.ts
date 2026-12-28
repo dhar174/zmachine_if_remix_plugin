@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { z } from "zod";
-import { adventurePlayAction, capture, compilationRecord, compilerView, fixtureContext, isEditorAction, launchRecord, preparedAction, publicHead,
+import { adventurePlayAction, capture, compilationRecord, compilerView, fixtureContext, freestylePrerequisite, freestyleSelection,
+  isEditorAction, launchRecord, playStyle, preparedAction, publicHead,
   receiptView, requestAction, sessionRef, sourceRecord, subset, target } from "../fixture/session-contracts.ts";
 import { fixtureGuards, fixtureImage, fixtureNativeWrite, fixtureRoom, fixtureStory, rulesFixtureImage } from "../fixture/synthetic-world.ts";
 import type { FixtureProfile } from "../fixture/synthetic-world.ts";
@@ -54,10 +55,15 @@ import { FixtureRecovery } from "../fixture/recovery.ts";
 import { decodePortable, encodePortable, relocatePortable } from "../fixture/portable-session.ts";
 import type { UploadPurpose } from "../fixture/portable-session.ts";
 
+const freestyleGuard = freestyleSelection.extend({ requires: freestylePrerequisite.optional() });
+type FreestyleGuard = z.infer<typeof freestyleGuard>;
+const playStyleRecord = z.strictObject({ style: playStyle, revision: z.uuid() });
+
 const TurnEnvelope = CoreTurnEnvelope.extend({
   input: z.union([CoreTurnEnvelope.shape.input, OfferAccept, BridgeAction, NativeRelocation, OpeningPresentationAction,
     ScenePresentationAction, RemixEntityAction, RemixFactAction, RemixRuleAction, RemixNavigateAction, RemixInteractAction]),
   fixture_action_digest: z.string().regex(/^[0-9a-f]{64}$/u).optional(),
+  freestyle: freestyleGuard.optional(),
 });
 type TurnEnvelope = z.infer<typeof TurnEnvelope>;
 type FixtureRead = { expected_head?: z.infer<typeof publicHead> | undefined; focus_entity_id?: string | undefined;
@@ -117,6 +123,8 @@ const timedOut = () => failure("ABORTED", "The candidate was cancelled or exceed
 const expiredEditor = () => failure("NEEDS_APPROVAL", "The Editor candidate expired or was invalidated. Prepare a fresh request.");
 const restagePlay = () => failure("ABORTED", "The Play candidate is no longer available. Prepare the identical request again.", "refresh");
 const cancelled = () => failure("ABORTED", "The candidate was cancelled. Prepare a fresh request.");
+const freestyleStopped = () =>
+  failure("NEEDS_CLARIFICATION", "The required result is not confirmed by the current committed Play receipt. The dependent action did not run.");
 const unavailable =() => failure("ABORTED", "Turn storage or execution is unavailable. Retry the same request to check its receipt.", "same_request");
 
 /** Application boundary. Access and compiler context come from the authenticated coordinator. */
@@ -431,6 +439,7 @@ export class TurnService {
         opening_editable: Boolean(this.genericOpeningRoot(original)),
         edit_open: beta.edit_open === 1,
         edit_support,
+        play_style_revision: scope.branch_id === beta.modified ? this.readPlayStyle(scope)?.revision ?? "" : "",
         context: context.ok ? context.value : null,
         saves: this.store.betaSaves(scope).map(({ save_id, head }) => ({ save_id, head: this.publicFixtureHead(head) })),
       });
@@ -515,15 +524,16 @@ export class TurnService {
     return this.recovery.restore(owner, request, save, true, true);
   }
 
-  async playBeta(access: Access, request: z.infer<typeof target>, action: z.infer<typeof adventurePlayAction>): Promise<Commit> {
+  async playBeta(access: Access, request: z.infer<typeof target>, action: z.infer<typeof adventurePlayAction>,
+    freestyle?: FreestyleGuard): Promise<Commit> {
     if (!this.isBetaVersion(access)) {
       return failure("CAPABILITY_MISSING", "This tool accepts only Play actions on this private adventure.");
     }
-    const prepared = this.prepareFixture(access, request, action, false);
+    const prepared = this.prepareFixture(access, request, action, false, freestyle);
     if (!prepared.ok) return prepared;
     if (prepared.value.kind === "committed") return ok(prepared.value.record);
     if (prepared.value.kind !== "prepared") return invalid();
-    return this.commitFixture(access, request, action, prepared.value.handle.candidate_id, prepared.value.diff_digest, false);
+    return this.commitFixture(access, request, action, prepared.value.handle.candidate_id, prepared.value.diff_digest, false, freestyle);
   }
 
   revokePrivateUpload(owner: Access["owner_id"], handle: string): Result<void> {
@@ -722,7 +732,9 @@ export class TurnService {
     const head = this.publicFixtureHead(image.snapshot.head);
     const beta = this.store.betaAdventure(access);
     const generic = isGenericNative(checkpoint);
-    const adventure = beta ? { version: access.branch_id === beta.original ? "original" : "modified", generic } : undefined;
+    const freestyle = beta?.modified === access.branch_id && !draft && mode.value.mode === "PLAY" ? this.selectedFreestyle(access) : undefined;
+    const adventure = beta ? { version: access.branch_id === beta.original ? "original" : "modified", generic,
+      ...(freestyle ? { freestyle } : {}) } : undefined;
     if (purpose === "native_objects" && generic) return failure("CAPABILITY_MISSING", "Original exposes the story transcript and input boundary only.");
     if (purpose === "native_objects" && !options.expected_head) return invalid();
     if (options.expected_head && canonicalJson(options.expected_head) !== canonicalJson(head)) return stale();
@@ -854,6 +866,59 @@ export class TurnService {
     });
   }
 
+  private readPlayStyle(access: Access) {
+    const preference = playStyleRecord.safeParse(this.store.fixtureRecord("play_style", branchKey(access)));
+    return preference.success ? preference.data : undefined;
+  }
+
+  private selectedFreestyle(access: Access) {
+    const preference = this.readPlayStyle(access);
+    return preference?.style === "freestyle" ? { selection_id: preference.revision } : undefined;
+  }
+
+  setPlayStyle(access: Head, style: z.infer<typeof playStyle>, styleRevision: string): Result<void> {
+    return this.atomic(() => {
+      const live = this.store.head(access);
+      if (!live || !this.privateZ5Beta || this.store.betaAdventure(access)?.modified !== access.branch_id) return invalid();
+      if (canonicalDigest(live.snapshot.head) !== canonicalDigest(expected(access))) return stale();
+      const mode = this.authority.context(access.owner_id, live.snapshot.head);
+      if (!mode.ok) return mode;
+      if (mode.value.mode !== "PLAY") return failure("CAPABILITY_MISSING", "Choose a gameplay style in Modified Play.");
+      const current = this.readPlayStyle(access);
+      if ((current?.revision ?? "") !== styleRevision) return stale();
+      if ((current?.style ?? "standard") !== style) {
+        this.store.saveFixtureRecord("play_style", branchKey(access), { style, revision: randomUUID() });
+      }
+      return ok(undefined);
+    });
+  }
+
+  private checkFreestyleSelection(envelope: TurnEnvelope): Result<void> {
+    if (!envelope.freestyle) return ok(undefined);
+    const head = expected(envelope);
+    if (!this.privateZ5Beta || this.store.betaAdventure(head)?.modified !== head.branch_id ||
+        this.selectedFreestyle(head)?.selection_id !== envelope.freestyle.selection_id) {
+      return failure("STALE_REVISION", "Freestyle is unavailable for this selection. Refresh the adventure context.", "refresh");
+    }
+    const mode = this.authority.context(head.owner_id, head, envelope.request_id);
+    if (!mode.ok) return mode;
+    return mode.value.mode === "PLAY" ? ok(undefined) : failure("CAPABILITY_MISSING", "Freestyle is available only in Play.");
+  }
+
+  private checkFreestylePrerequisite(envelope: TurnEnvelope, image: TurnImage): Result<void> {
+    const requires = envelope.freestyle?.requires;
+    if (!requires) return ok(undefined);
+    const identity = requestKey({ ...envelope, request_id: requires.request_id });
+    const prior = this.store.request(identity)?.receipt;
+    if (!prior || requestKey(prior.receipt) !== identity || prior.receipt.post_checkpoint !== image.checkpoint.checkpoint_id ||
+        prior.receipt.visibility !== "player" ||
+        this.viewFixtureReceipt(prior, false).in_fiction_result !== requires.outcome) {
+      this.store.bindFreestyleStop(requestKey(envelope), canonicalDigest(envelope));
+      return freestyleStopped();
+    }
+    return ok(undefined);
+  }
+
   recordFixtureSource(owner: Access["owner_id"], input: z.infer<typeof capture>): Result<string> {
     return this.atomic(() => {
       const { request_id, purpose, text, ...requested } = input;
@@ -921,7 +986,7 @@ export class TurnService {
     });
   }
 
-  private fixtureEnvelope(access: Access, request: z.infer<typeof target>, action: z.infer<typeof requestAction>) {
+  private fixtureEnvelope(access: Access, request: z.infer<typeof target>, action: z.infer<typeof requestAction>, freestyle?: FreestyleGuard) {
     const editor = isEditorAction(action);
     const input = action.kind === "play" ? action.input : action.kind === "offer.accept" || action.kind === "native.relocate" ||
       action.kind === "presentation.opening" || isGenericRemixAction(action) || isBridgeAction(action) ? action : { kind: "line",
@@ -930,7 +995,7 @@ export class TurnService {
     const fixtureAction = action.kind === "play" || action.kind === "directive" ? {} :
       { fixture_action_digest: canonicalDigest(action) };
     return TurnEnvelope.parse({ ...request, owner_id: access.owner_id, version: "1.0.0",
-      intent: editor ? "editor" : "play", input, ...fixtureAction });
+      intent: editor ? "editor" : "play", input, ...fixtureAction, ...(freestyle ? { freestyle } : {}) });
   }
 
   private prepareCompiledFixture(access: Access, envelope: TurnEnvelope, context: z.infer<typeof CompilationInput>,
@@ -974,17 +1039,27 @@ export class TurnService {
     return this.prepareTurn(access, envelope, proposal, context);
   }
 
-  prepareFixture(access: Access, request: z.infer<typeof target>, action: z.infer<typeof preparedAction>, browserAvailable: boolean):
+  prepareFixture(access: Access, request: z.infer<typeof target>, action: z.infer<typeof preparedAction>, browserAvailable: boolean,
+    freestyle?: FreestyleGuard):
     Result<Preparation | { kind: "inactive"; proposal: CompilationProposal }> {
     return this.atomic<Preparation | { kind: "inactive"; proposal: CompilationProposal }>(() => {
       const base = this.fixtureBase(access);
       if (!base) return invalid();
       const generic = isGenericNative(base.image.checkpoint);
       if (action.kind === "mixed") return failure("NEEDS_CLARIFICATION", "Separate the Play attempt and Editor instruction.");
-      const envelope = this.fixtureEnvelope(access, request, action);
+      const envelope = this.fixtureEnvelope(access, request, action, freestyle);
       const id = requestKey(envelope);
       const prior = this.store.request(id);
       if (prior && prior.envelope !== canonicalDigest(envelope)) return conflict();
+      if (prior?.disposition === "freestyle-stopped") return freestyleStopped();
+      if (freestyle && !prior?.receipt) {
+        if (base.draft || !adventurePlayAction.safeParse(action).success) return invalid();
+        if (canonicalDigest(base.image.snapshot.head) !== canonicalDigest(expected(envelope))) return stale();
+        const selection = this.checkFreestyleSelection(envelope);
+        if (!selection.ok) return selection;
+        const prerequisite = this.checkFreestylePrerequisite(envelope, base.image);
+        if (!prerequisite.ok) return prerequisite;
+      }
       if (action.kind === "presentation.opening") {
         if (prior?.receipt) return ok({ kind: "committed", record: prior.receipt });
         const beta = this.store.betaAdventure(access);
@@ -1160,10 +1235,10 @@ export class TurnService {
   }
 
   commitFixture(access: Access, request: z.infer<typeof target>, action: z.infer<typeof requestAction>,
-    candidate: string, diff: string, browserAvailable: boolean): Promise<Commit> {
+    candidate: string, diff: string, browserAvailable: boolean, freestyle?: FreestyleGuard): Promise<Commit> {
     const owned = this.atomic(() => this.store.fixtureRecord("session", branchKey(access)) === true ? ok(undefined) : invalid());
     if (!owned.ok) return Promise.resolve(owned);
-    return this.commitTurn(access, this.fixtureEnvelope(access, request, action), candidate, undefined, { diff, browserAvailable });
+    return this.commitTurn(access, this.fixtureEnvelope(access, request, action, freestyle), candidate, undefined, { diff, browserAvailable });
   }
 
   inspectFixture(access: Access, query: InspectionQuery, options: FixtureRead = {}): Result<FixtureInspection> {
@@ -1394,6 +1469,7 @@ export class TurnService {
       const envelopeHash = canonicalDigest(envelope);
       const prior = this.store.request(id);
       if (prior && prior.envelope !== envelopeHash) return conflict();
+      if (prior?.disposition === "freestyle-stopped") return freestyleStopped();
       const parsed = ResolverProposal.safeParse(rawProposal);
       const compiler = CompilationInput.nullable().safeParse(trustedCompiler);
       if (prior?.proposal && (!parsed.success || !compiler.success ||
@@ -1413,6 +1489,17 @@ export class TurnService {
       };
       if (!parsed.success || !compiler.success) return reject(invalid());
       const proposal = parsed.data;
+      if (envelope.freestyle) {
+        const operation = proposal.operations[0];
+        if (!live || envelope.intent !== "play" || proposal.mode !== "PLAY" || proposal.amendment ||
+            proposal.operations.length !== 1 ||
+            (operation?.kind !== "native.line" && operation?.kind !== "native.character" &&
+             operation?.kind !== "remix.navigate" && operation?.kind !== "remix.interact")) return invalid();
+        const selection = this.checkFreestyleSelection(envelope);
+        if (!selection.ok) return selection;
+        const prerequisite = this.checkFreestylePrerequisite(envelope, live);
+        if (!prerequisite.ok) return prerequisite;
+      }
       const openingDraft = isGenericDraftEditorProposal(image, proposal);
       if (!live && (envelope.intent !== "editor" || proposal.mode !== "EDITOR" ||
           (!openingDraft && (!proposal.amendment?.selection || !compiler.data?.sources.every(({ origin }) => origin === "initial"))))) {
@@ -1582,6 +1669,7 @@ export class TurnService {
     const result = this.atomic<Work | DurableReceipt>(() => {
       const request = this.store.request(id);
       if (request && request.envelope !== hash) return conflict();
+      if (request?.disposition === "freestyle-stopped") return freestyleStopped();
       if (request?.receipt) {
         if (exact && (request.committed_candidate !== candidateId || request.committed_digest !== exact.diff)) return invalid();
         return ok(request.receipt);
@@ -1592,6 +1680,8 @@ export class TurnService {
       const wanted = expected(envelope);
       if (!image) return invalid();
       if (canonicalDigest(image.snapshot.head) !== canonicalDigest(wanted)) return stale();
+      const selection = this.checkFreestyleSelection(envelope);
+      if (!selection.ok) return selection;
       if (request?.disposition === "expired") return expiredEditor();
       if (request?.disposition === "cancelled") return cancelled();
       const stage = request?.stage;
@@ -1760,6 +1850,8 @@ export class TurnService {
         const live = this.store.head(access);
         const current = work.draft && !live ? this.store.draft(access) : live;
         if (!current || current.checkpoint.checkpoint_id !== image.checkpoint.checkpoint_id) return stale();
+        const selection = this.checkFreestyleSelection(envelope);
+        if (!selection.ok) return selection;
         const fresh = this.plan(access, current, request.stage, permit, budget, work.draft);
         if (!fresh.ok) return fresh;
         if (canonicalDigest(jsonEvent.parse(fresh.value)) !== canonicalDigest(jsonEvent.parse(plan))) return invalid();

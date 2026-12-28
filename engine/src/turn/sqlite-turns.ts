@@ -18,10 +18,11 @@ import type { PortableEntry, UploadPurpose } from "../fixture/portable-session.t
 import { storyProfileMaxBytes } from "./z5-inspector.ts";
 
 export const branchKey = (scope: Access) => canonicalJson([scope.owner_id, scope.session_id, scope.branch_id]);
-const dispositions = ["active", "cancelled", "expired"] as const;
+const dispositions = ["active", "cancelled", "expired", "freestyle-stopped"] as const;
 const requestRow = z.object({
   envelope: z.string(), proposal: z.string().nullable(), stage: z.string().nullable(),
-  claim: z.string().nullable(), committed_candidate: z.string().nullable(), committed_digest: z.string().nullable(), receipt: z.string().nullable(), cancelled: z.union([z.literal(0), z.literal(1), z.literal(2)]),
+  claim: z.string().nullable(), committed_candidate: z.string().nullable(), committed_digest: z.string().nullable(), receipt: z.string().nullable(),
+  cancelled: z.union([z.literal(0), z.literal(1), z.literal(2), z.literal(3)]),
 });
 const parseJson = (text: string): unknown => JSON.parse(text) as unknown;
 export const activeLineageBackfillBatch = 128;
@@ -479,12 +480,12 @@ export class SQLiteTurns {
       .run(branchKey(image.snapshot.head), image.checkpoint.checkpoint_id, canonicalDigest(image), canonicalJson(image));
   }
 
-  fixtureRecord(area: "launch" | "session" | "source" | "compilation" | "presentation", key: string): unknown {
+  fixtureRecord(area: "launch" | "session" | "source" | "compilation" | "presentation" | "play_style", key: string): unknown {
     const row = this.db.prepare("SELECT body FROM fixture_records WHERE area=? AND key=?").get(area, key);
     return typeof row?.body === "string" ? parseJson(row.body) : undefined;
   }
 
-  saveFixtureRecord(area: "launch" | "session" | "source" | "compilation" | "presentation", key: string, body: CanonicalValue): void {
+  saveFixtureRecord(area: "launch" | "session" | "source" | "compilation" | "presentation" | "play_style", key: string, body: CanonicalValue): void {
     this.db.prepare("INSERT INTO fixture_records VALUES(?,?,?) ON CONFLICT(area,key) DO UPDATE SET body=excluded.body")
       .run(area, key, canonicalJson(body));
   }
@@ -1246,7 +1247,7 @@ export class SQLiteTurns {
     this.db.prepare("DELETE FROM fixture_records WHERE area='compilation' AND key IN " +
       "(SELECT key FROM fixture_records WHERE area='source' AND json_extract(body,'$.head.owner_id')=? " +
       "AND json_extract(body,'$.head.session_id')=? AND json_extract(body,'$.head.branch_id')=?)").run(owner_id, session_id, branch_id);
-    this.db.prepare("DELETE FROM fixture_records WHERE (area IN ('session','presentation') AND key=?) OR (area='source' AND " +
+    this.db.prepare("DELETE FROM fixture_records WHERE (area IN ('session','presentation','play_style') AND key=?) OR (area='source' AND " +
       "json_extract(body,'$.head.owner_id')=? AND json_extract(body,'$.head.session_id')=? AND json_extract(body,'$.head.branch_id')=?)")
       .run(branch, owner_id, session_id, branch_id);
     this.db.prepare("DELETE FROM authority WHERE (area IN ('states','generations') AND key=?) " +
@@ -1289,6 +1290,12 @@ export class SQLiteTurns {
   bind(id: string, envelope: string, stage: Stage): void {
     this.db.prepare("INSERT INTO requests(id,envelope,proposal,stage) VALUES(?,?,?,?) ON CONFLICT(id) DO UPDATE SET stage=excluded.stage")
       .run(id, envelope, stage.handle.proposal_digest, canonicalJson(stage));
+  }
+
+  bindFreestyleStop(id: string, envelope: string): void {
+    // A stopped step has a request identity but produces no candidate, event, or receipt.
+    this.db.prepare("INSERT INTO requests(id,envelope,cancelled) VALUES(?,?,?) ON CONFLICT(id) DO NOTHING")
+      .run(id, envelope, dispositions.indexOf("freestyle-stopped"));
   }
 
   claim(id: string, claim: string | null): void {
@@ -1445,7 +1452,7 @@ export class SQLiteTurns {
 /** Synchronous atomic storage boundary for one active coordinator per database. */
 export type TurnStore = Pick<SQLiteTurns, "transaction" | "close" | "authority" | "head" | "initialRoot" | "initialize" |
   "receiptTransition" | "draft" | "initializeDraft" | "fixtureRecord" | "saveFixtureRecord" | "fixtureReceipts" | "lineageTranscript" | "hasCheckpoint" | "request" | "bind" | "claim" |
-  "cancel" | "insertCheckpoint" | "publish" | "collect" | "isAncestor" | "restoreOrigin" | "checkpointHistoryValid" |
+  "bindFreestyleStop" | "cancel" | "insertCheckpoint" | "publish" | "collect" | "isAncestor" | "restoreOrigin" | "checkpointHistoryValid" |
   "savedSession" | "savedImage" | "insertSave" | "recoveryRequest" | "restoreKey" | "bindRecovery" | "approveRestore" |
   "claimRestore" | "completeRecovery" | "publishRestore" | "stageStory" | "pendingStory" | "removeUpload" | "retainStory" | "storyFor" |
   "privateStoryKey" | "retainedStoryFor" | "readStoryProfile" | "writeStoryProfile" |

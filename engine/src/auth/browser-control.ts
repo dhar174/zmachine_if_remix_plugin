@@ -4,7 +4,7 @@ import { z } from "zod";
 import { GenerationId, HeadExpectation, OwnerId } from "../contracts.ts";
 import type { Authority } from "./authority.ts";
 import { storyUploadBytes } from "../native/checkpoint.ts";
-import { capture, digest, opaque, requestId, sessionRef, subset, target } from "../fixture/session-contracts.ts";
+import { capture, digest, opaque, playStyle, publicHead, requestId, sessionRef, subset, target } from "../fixture/session-contracts.ts";
 import type { TurnService } from "../turn/service.ts";
 import { GenericRemixDiffPreview } from "../turn/generic-remix-contracts.ts";
 import { restoreId, saveId } from "../fixture/recovery-contracts.ts";
@@ -47,7 +47,8 @@ async function body(request: IncomingMessage): Promise<unknown> {
 type FixtureControl = Pick<TurnService, "fixtureProfile" | "issueFixtureLaunch" | "readFixture" | "recordFixtureSource" |
   "readFixtureSubset" | "selectFixtureSubset" | "inspectFixture" | "recovery" | "privateStories" | "uploadPrivateStory" | "revokePrivateUpload" |
   "privateZ5Beta" | "uploadBeta" | "betaDetails" | "chooseBetaVersion" | "loadBeta" |
-  "listPrivateSessions" | "managePrivateSession" | "deletePrivateSession" | "authorizePrivateDownload" | "exportPrivateSession" | "importPrivateSession" | "setPresentationPreference">;
+  "listPrivateSessions" | "managePrivateSession" | "deletePrivateSession" | "authorizePrivateDownload" | "exportPrivateSession" | "importPrivateSession" |
+  "setPresentationPreference" | "setPlayStyle">;
 const restoreForm = z.strictObject({ id: restoreId, digest });
 const fixtureMode = target.extend({ command: z.enum(["/play", "/edit"]) });
 const transcriptIdentity = z.strictObject({ generation_id: GenerationId, request_id: requestId });
@@ -194,13 +195,22 @@ export function browserControl(authority: Pick<Authority, "display" | "confirm" 
         const beta = fixture.betaDetails(access);
         if (beta.ok) {
           const { modified, modified_playable, modified_exists, original_progressed, opening_editable,
-            edit_open, edit_support, context, saves } = beta.value;
+            edit_open, edit_support, play_style_revision, context, saves } = beta.value;
           const fields = hidden("session_id", scope.data.session_id) + hidden("branch_id", scope.data.branch_id);
           const choose = (version: string, label: string, extraFields = "") => `<form method="post" action="/beta-version">
             ${csrfField}${fields}${hidden("version", version)}${extraFields}<button>${label}</button></form>`;
           const current = context?.head;
           const editingVersion = scope.data.branch_id === modified.branch_id;
           const opened = !editingVersion ? "Original" : context?.state === "active" ? "Modified" : "Edit draft";
+          const freestyle = context?.adventure?.freestyle;
+          const playStyleControl = current && editingVersion && context?.state === "active" && context.mode === "PLAY"
+            ? `<form method="post" action="/beta-play-style">${csrfField}${fields}
+            ${hidden("generation_id", current.generation_id)}${hidden("expected_revision", String(current.expected_revision))}
+            ${hidden("expected_policy_revision", String(current.expected_policy_revision))}
+            ${hidden("style_revision", play_style_revision)}
+            <label>Gameplay style <select name="style"><option value="standard"${freestyle ? "" : " selected"}>Standard</option>
+            <option value="freestyle"${freestyle ? " selected" : ""}>Freestyle</option></select></label>
+            <button>Save gameplay style</button></form>` : "";
           const restore = current && context?.state === "active" ? saves.map(({ head, save_id }) => `<li>
             <form method="post" action="/beta-load">${csrfField}${fields}
             ${hidden("generation_id", current.generation_id)}${hidden("expected_revision", String(current.expected_revision))}
@@ -283,6 +293,7 @@ export function browserControl(authority: Pick<Authority, "display" | "confirm" 
             (current ? `<p>To continue in a new chat, use this version’s session and branch.</p>
               <dl><dt>Session</dt><dd>${escaped(current.session_id)}</dd><dt>Branch</dt><dd>${escaped(current.branch_id)}</dd></dl>` : "") +
             (context?.restored_from ? `<p>Continued from saved revision ${context.restored_from.expected_revision}.</p>` : "") +
+            playStyleControl +
             (editingVersion ? `<form method="post" action="/presentation-preference">${csrfField}${fields}<label><input type="checkbox" name="show_original_alongside" value="yes"${context?.presentation?.show_original_alongside ? " checked" : ""}> Show original output alongside narration in Modified play</label><button>Save presentation preference</button></form>` : "") +
             openingSection + remixSection +
             (context?.native_latest ? `<details><summary>${remix?.scene_presentation || context?.opening_presentation ? "Original Z-machine output (unmodified native interpreter)" : "Latest story output"}</summary><pre>${escaped(context.native_latest.join("\n"))}</pre></details>` : "") +
@@ -515,6 +526,15 @@ export function browserControl(authority: Pick<Authority, "display" | "confirm" 
       const { csrf, ...data } = input.data;
       if (!session.csrf || (csrf ?? request.headers["x-csrf-token"]) !== session.csrf) {
         return reply(403, { error: "CONTROL_CSRF" });
+      }
+      if (fixture?.privateZ5Beta && url.pathname === "/beta-play-style") {
+        const parsed = publicHead.extend({ style: playStyle, style_revision: z.union([z.literal(""), z.uuid()]) })
+          .safeParse({ ...data, expected_revision: formRevision(data.expected_revision),
+          expected_policy_revision: formRevision(data.expected_policy_revision) });
+        if (!parsed.success) return reply(400, { error: "INVALID_CONTROL" });
+        const { style, style_revision, ...head } = parsed.data;
+        const saved = fixture.setPlayStyle({ ...head, owner_id: session.owner }, style, style_revision);
+        return saved.ok ? redirectAdventure(head) : result(saved);
       }
       if (fixture?.privateStories && fixture?.privateZ5Beta && url.pathname === "/presentation-preference") {
         const parsed = sessionRef.extend({ show_original_alongside: z.literal("yes").optional() }).safeParse(data);

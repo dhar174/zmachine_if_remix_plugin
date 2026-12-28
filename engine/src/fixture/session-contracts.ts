@@ -46,6 +46,13 @@ export const requestAction = z.union([z.discriminatedUnion("kind", [
   OpeningPresentationAction, ScenePresentationAction, RemixEntityAction, RemixFactAction, RemixRuleAction, RemixNavigateAction,
 ]), RemixInteractAction]);
 export const adventurePlayAction = z.union([z.discriminatedUnion("kind", [play, RemixNavigateAction]), RemixInteractAction]);
+export const playStyle = z.enum(["standard", "freestyle"]);
+export const freestyleSelection = z.strictObject({ selection_id: z.uuid() });
+export const freestylePrerequisite = z.strictObject({ request_id: requestId, outcome: z.enum(["success", "failure"]) });
+export const freestyleStep = z.discriminatedUnion("kind", [
+  z.strictObject({ kind: z.literal("standalone"), action: adventurePlayAction }),
+  z.strictObject({ kind: z.literal("dependent"), requires: freestylePrerequisite, action: adventurePlayAction }),
+]);
 export const preparedAction = z.union([z.discriminatedUnion("kind", [
   play, directive.extend({ interpretation: ModelInterpretation }), speech, install, generate, inventory, OfferAccept, NativeRelocation, ...BridgeAction.options,
   OpeningPresentationAction, ScenePresentationAction, RemixEntityAction, RemixFactAction, RemixRuleAction, RemixNavigateAction,
@@ -92,7 +99,8 @@ export const fixtureContext = z.strictObject({
   clocks: z.strictObject({ native: z.int().nonnegative(), overlay: z.int().nonnegative() }).nullable(),
   facts: visibleFacts, rules: publicRules, native: nativeContext.optional(), restored_from: publicHead.optional(),
   retrieval: ContextRetrieval.optional(),
-  adventure: z.strictObject({ version: z.enum(["original", "modified"]), generic: z.boolean() }).optional(),
+  adventure: z.strictObject({ version: z.enum(["original", "modified"]), generic: z.boolean(),
+    freestyle: freestyleSelection.optional() }).optional(),
   presentation: z.strictObject({ show_original_alongside: z.boolean() }).optional(),
   native_latest: z.array(z.string()).max(2).optional(),
   opening_presentation: OpeningPresentationContext.optional(),
