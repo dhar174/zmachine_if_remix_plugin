@@ -4448,6 +4448,24 @@ void test("#118 Generic Z5 interactions authorize, replay and restore an approve
     fixture = await open();
     assert.deepEqual(await inspect(spoken), spoken);
     assert.deepEqual(await inspect(given), given);
+    const assertAcceptedContext = (current: Awaited<ReturnType<typeof read>>) => {
+      assert.equal(current.generic_remix?.pending_offers, undefined);
+      assert.deepEqual(current.generic_remix?.remix_inventory.map(({ id }) => id), [coin]);
+      assert.ok(current.generic_remix?.room_facts.some(({ subject_id, field, value }) =>
+        subject_id === coin && field === "clue:polished" && value === "The coin gleams."));
+      assert.deepEqual(current.generic_remix?.recent_speech, spoken.generic_remix?.recent_speech);
+      assert.deepEqual(current.generic_remix?.visible_beliefs, spoken.generic_remix?.visible_beliefs);
+    };
+    assertAcceptedContext(await read());
+    assert.equal(outcome.parse(await play(await args("request:revisit-cellar-after-accept",
+      { kind: "remix.navigate", transition: "enter", target_id: cellar }))).status, "COMMITTED");
+    const inCellar = await read();
+    assert.equal(inCellar.generic_remix?.active_overlay_room?.room_id, cellar);
+    assert.equal(inCellar.generic_remix?.recent_speech, undefined);
+    assert.equal(outcome.parse(await play(await args("request:return-to-keeper-after-accept",
+      { kind: "remix.navigate", transition: "return" }))).status, "COMMITTED");
+    assertAcceptedContext(await read());
+    assert.deepEqual(image().checkpoint.native_state, untouched);
     assert.equal((await fixture.post("/beta-load", { ...(await read()).head, save_id: saveId, request_id: "request:restore-coin" })).status, 303);
     const restored = await read();
     assert.equal(restored.generic_remix?.pending_offers?.[0]?.id, offer.id);
