@@ -3809,6 +3809,7 @@ void test("StoryProfile survives v6 migration and restart and follows confirmed 
     assert.equal(first.native_inspection?.object_visibility, "withheld");
     assert.deepEqual(first.native_inspection?.visible_objects, []);
     assert.equal(first.native_vocabulary, undefined);
+    assert.equal(Object.hasOwn(first.native_inspection ?? {}, "fingerprint"), false);
     assert.equal(count(), 1);
     assert.equal((await fixture.post("/beta-version", { ...a.original, version: "edit" })).status, 303);
     assert.equal(count(), 1);
@@ -3849,7 +3850,15 @@ void test("StoryProfile survives v6 migration and restart and follows confirmed 
     assert.equal((await inspect(c.original, "other")).native_inspection?.object_visibility, "withheld");
     assert.equal(writes.mock.callCount(), 0);
     assert.equal(reads.mock.callCount(), 2);
-    assert.ok(reads.mock.calls.every(({ result }) => typeof result === "string"));
+    for (const { result } of reads.mock.calls) {
+      assert.ok(typeof result === "string");
+      const persisted: unknown = JSON.parse(result);
+      assert.ok(persisted && typeof persisted === "object" && "fingerprint" in persisted);
+      assert.deepEqual(persisted.fingerprint, {
+        release: 1, serial: "261215", library: "inform6_standard", library_version: "6.12.8",
+        turn_counter_global: 13, parser_profile: "inform_standard",
+      });
+    }
     await inspect(b.original);
     await inspect(c.original, "other");
     assert.equal(reads.mock.callCount(), 2);

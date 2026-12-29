@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { z } from "zod";
 import type { Json } from "../contracts.ts";
+import { nativeStory } from "../native/checkpoint.ts";
 import { genericAdmission, genericView } from "../native/generic.ts";
 
 const storyLimitBytes = 256 * 1024;
@@ -93,6 +94,7 @@ export interface Z5StoryIndex {
   story_sha256: string;
   compiler: "inform6" | "generic_v5";
   compiler_version?: string | undefined;
+  fingerprint: z.infer<typeof storedFingerprint>;
   end: number;
   dictionary: number;
   objects: number;
@@ -263,7 +265,7 @@ function decodeDictionary(bytes: Buffer,
 }
 
 const sha256 = (value: Buffer | string) => createHash("sha256").update(value).digest("hex");
-const profileVersion = 1;
+const profileVersion = 2;
 export const storyProfileMaxBytes = 512 * 1024;
 
 function computeAnalyzerBuild(): string {
@@ -283,10 +285,19 @@ const analyzerBuild = (() => {
 })();
 
 const offset = z.int().min(0).max(storyLimitBytes);
+const storedFingerprint = z.strictObject({
+  release: z.int().min(0).max(65535),
+  serial: z.string().regex(/^[ -~]{6}$/u).nullable(),
+  library: z.enum(["inform6_standard", "unknown"]),
+  library_version: z.literal("6.12.8").nullable(),
+  turn_counter_global: z.int().min(0).max(239).nullable(),
+  parser_profile: z.enum(["inform_standard", "unknown"]),
+});
 const storedIndex = z.strictObject({
   story_sha256: z.string().regex(/^[0-9a-f]{64}$/u),
   compiler: z.enum(["inform6", "generic_v5"]),
   compiler_version: z.string().regex(/^6\.\d{2}$/u).optional(),
+  fingerprint: storedFingerprint,
   end: offset, dictionary: offset, objects: offset, globals: offset, dynamic: offset, abbreviations: offset,
   alphabets: z.tuple([z.string().length(26), z.string().length(26), z.string().length(26)]),
   unicode: z.array(z.int().min(0).max(65535)).max(255),
@@ -296,11 +307,25 @@ const storedIndex = z.strictObject({
 });
 
 function profileHeader(bytes: Buffer, digest: string) {
-  const sig = bytes.toString("ascii", 0x3c, 0x40);
+  // Unlike Node's ASCII decoder, latin1 preserves the high bit so the regex rejects it.
+  const sig = bytes.toString("latin1", 0x3c, 0x40);
   const compiler_version = /^6\.\d{2}$/u.test(sig) ? sig : undefined;
+  const serial = bytes.toString("latin1", 0x12, 0x18);
+  // For these two exact fixture builds, Inform 6.44 -k emits byte-identical stories
+  // and records the vendored 6.12.8 library's `turns` at globals + 26 bytes (G13).
+  const knownLibrary = digest === qualifiedTwoRoomIdentity.story_sha256 || digest === nativeStory;
+  const fingerprint: Z5StoryIndex["fingerprint"] = {
+    release: bytes.readUInt16BE(0x02),
+    serial: /^[ -~]{6}$/u.test(serial) && serial.trim() ? serial : null,
+    library: knownLibrary ? "inform6_standard" : "unknown",
+    library_version: knownLibrary ? "6.12.8" : null,
+    turn_counter_global: knownLibrary ? 13 : null,
+    parser_profile: knownLibrary ? "inform_standard" : "unknown",
+  };
   return {
     story_sha256: digest, compiler: compiler_version ? "inform6" as const : "generic_v5" as const,
     ...(compiler_version ? { compiler_version } : {}),
+    fingerprint,
     end: bytes.readUInt16BE(0x1a) * 4,
     dictionary: bytes.readUInt16BE(0x08), objects: bytes.readUInt16BE(0x0a),
     globals: bytes.readUInt16BE(0x0c), dynamic: bytes.readUInt16BE(0x0e), abbreviations: bytes.readUInt16BE(0x18),
@@ -313,8 +338,10 @@ function loadIndex(body: string | undefined, header: ReturnType<typeof profileHe
     const decoded = storedIndex.safeParse(JSON.parse(body));
     if (!decoded.success) return undefined;
     const data = decoded.data;
-    if (Object.entries(header).some(([key, value]) => data[key as keyof typeof header] !== value) ||
-        data.compiler_version !== header.compiler_version ||
+    const { fingerprint, ...staticHeader } = header;
+    if (Object.entries(staticHeader).some(([key, value]) => data[key as keyof typeof staticHeader] !== value) ||
+        Object.entries(fingerprint).some(([key, value]) => data.fingerprint[key as keyof typeof fingerprint] !== value) ||
+        data.compiler_version !== staticHeader.compiler_version ||
         data.objects + 126 + data.object_count * 14 > data.dynamic) return undefined;
     return data;
   } catch { return undefined; }
