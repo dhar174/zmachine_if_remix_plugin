@@ -41,7 +41,7 @@ import { interactionAnchorDigest, interactionEffects, isInteractiveRemix, planGe
 import { persistedTransitionValid } from "../world/history.ts";
 import { advanceGenericRemixOnNativePlay, applyGenericRemixTransition, genericRemixEffects,
   projectGenericRemixContext, resolveCurrentAnchor } from "./generic-remix.ts";
-import { defaultNativeInspectionProvider, indexZ5Story, qualifyGenericRoomInspection, Z5StoryIndexCache } from "./z5-inspector.ts";
+import { defaultNativeInspectionProvider, genericRoomTracking, indexZ5Story, qualifyGenericRoomInspection, Z5StoryIndexCache } from "./z5-inspector.ts";
 import type { GenericNativeInspection, NativeInspectionProvider, RetainedStoryProfile, StoryProfilePublication, Z5StoryIndex } from "./z5-inspector.ts";
 import { NativeRelocation, NativeRelocationEvent, relocationCapability } from "../native/relocation-contract.ts";
 import { brassKeyRelocation, observeRelocation, relocationCoverage, relocationDeclaredEffects, nativeInventoryPlanningEntities } from "../native/relocation.ts";
@@ -261,7 +261,9 @@ export class TurnService {
       const previous = this.privateZ5Beta && this.store.betaUpload(owner, operation);
       if (!previous) return invalid();
       if (previous.upload_digest !== canonicalDigest([sha256, choice])) return conflict();
-      const details = this.betaDetails({ owner_id: owner, session_id: previous.session_id, branch_id: previous.branch_id });
+      const original = { owner_id: owner, session_id: previous.session_id, branch_id: previous.branch_id };
+      const modified = choice === "edit" ? this.store.betaAdventure(original)?.modified : undefined;
+      const details = this.betaDetails(modified ? { ...original, branch_id: modified } : original);
       if (details.ok && choice === "edit" && !details.value.edit_open) {
         return failure("ABORTED", "The Edit draft is not open yet. Retry the same upload.", "same_request");
       }
@@ -439,6 +441,7 @@ export class TurnService {
         opening_editable: Boolean(this.genericOpeningRoot(original)),
         edit_open: beta.edit_open === 1,
         edit_support,
+        room_tracking: (context.ok ? context.value.adventure?.room_tracking : undefined) ?? "unknown",
         play_style_revision: scope.branch_id === beta.modified ? this.readPlayStyle(scope)?.revision ?? "" : "",
         context: context.ok ? context.value : null,
         saves: this.store.betaSaves(scope).map(({ save_id, head }) => ({ save_id, head: this.publicFixtureHead(head) })),
@@ -734,6 +737,7 @@ export class TurnService {
     const generic = isGenericNative(checkpoint);
     const freestyle = beta?.modified === access.branch_id && !draft && mode.value.mode === "PLAY" ? this.selectedFreestyle(access) : undefined;
     const adventure = beta ? { version: access.branch_id === beta.original ? "original" : "modified", generic,
+      room_tracking: genericRoomTracking(checkpoint),
       ...(freestyle ? { freestyle } : {}) } : undefined;
     if (purpose === "native_objects" && generic) return failure("CAPABILITY_MISSING", "Original exposes the story transcript and input boundary only.");
     if (purpose === "native_objects" && !options.expected_head) return invalid();

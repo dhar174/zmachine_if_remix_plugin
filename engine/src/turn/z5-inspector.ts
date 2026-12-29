@@ -2,8 +2,9 @@ import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { z } from "zod";
 import type { Json } from "../contracts.ts";
+import type { RoomTracking } from "../fixture/room-tracking.ts";
 import { nativeStory } from "../native/checkpoint.ts";
-import { genericAdmission, genericView } from "../native/generic.ts";
+import { genericAdmission, genericView, isGenericNative } from "../native/generic.ts";
 
 const storyLimitBytes = 256 * 1024;
 const maxQuetzalBase64Chars = 1024 * 1024;
@@ -78,12 +79,20 @@ const qualifiedTwoRoomAdapters = new Set([
   "b8a1d6fee84c22c094d05963ffa688c88ccee99edf22cdf45c196a2546c749cd", // emitted JavaScript
 ]);
 
-export function qualifyGenericRoomInspection(inspection: GenericNativeInspection | undefined,
-  identity: { story_sha256: string; runtime_build: string; adapter_build: string; checkpoint_format: string }): GenericNativeInspection | undefined {
-  if (!inspection || inspection.room.status !== "verified") return inspection;
+type RoomTrackingIdentity = { story_sha256: string; runtime_build: string; adapter_build: string; checkpoint_format: string };
+
+/** Qualification describes what a runtime can observe, without asserting a current room. */
+export function genericRoomTracking(identity?: RoomTrackingIdentity): RoomTracking {
+  if (!identity) return "unknown";
+  if (!isGenericNative(identity)) return "unavailable";
   const qualified = qualifiedTwoRoomAdapters.has(identity.adapter_build) &&
     Object.entries(qualifiedTwoRoomIdentity).every(([key, value]) => identity[key as keyof typeof qualifiedTwoRoomIdentity] === value);
-  if (qualified) return inspection;
+  return qualified ? "qualified" : "checkpoint_only";
+}
+
+export function qualifyGenericRoomInspection(inspection: GenericNativeInspection | undefined,
+  identity: RoomTrackingIdentity): GenericNativeInspection | undefined {
+  if (!inspection || inspection.room.status !== "verified" || genericRoomTracking(identity) === "qualified") return inspection;
   return { ...inspection, room: { status: "unverified",
     reason: "Room identity is not qualified for this exact story, runtime, and adapter build.",
     ...(inspection.room.status_headline ? { status_headline: inspection.room.status_headline } : {}) },

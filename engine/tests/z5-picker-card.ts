@@ -4,6 +4,7 @@ import { runInNewContext } from "node:vm";
 import { setTimeout } from "node:timers/promises";
 import { transformSync } from "esbuild";
 import { z } from "zod";
+import * as roomTrackingContract from "../src/fixture/room-tracking.ts";
 
 const source = readFileSync(new URL("../src/mcp/ui/z5-picker.ts", import.meta.url), "utf8");
 const { code } = transformSync(source, { loader: "ts", format: "cjs" });
@@ -36,6 +37,7 @@ export function mountPicker(launch: unknown, call: (request: ToolCall) => Promis
   runInNewContext(code, {
     require: (name: string) => {
       if (name === "zod") return { z };
+      if (name === "../../fixture/room-tracking.ts") return roomTrackingContract;
       assert.equal(name, "@modelcontextprotocol/ext-apps");
       return { App: function App() { return host; } };
     },

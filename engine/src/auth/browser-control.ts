@@ -5,6 +5,7 @@ import { GenerationId, HeadExpectation, OwnerId } from "../contracts.ts";
 import type { Authority } from "./authority.ts";
 import { storyUploadBytes } from "../native/checkpoint.ts";
 import { capture, digest, opaque, playStyle, publicHead, requestId, sessionRef, subset, target } from "../fixture/session-contracts.ts";
+import { roomTrackingMessage } from "../fixture/room-tracking.ts";
 import type { TurnService } from "../turn/service.ts";
 import { GenericRemixDiffPreview } from "../turn/generic-remix-contracts.ts";
 import { restoreId, saveId } from "../fixture/recovery-contracts.ts";
@@ -195,7 +196,7 @@ export function browserControl(authority: Pick<Authority, "display" | "confirm" 
         const beta = fixture.betaDetails(access);
         if (beta.ok) {
           const { modified, modified_playable, modified_exists, original_progressed, opening_editable,
-            edit_open, edit_support, play_style_revision, context, saves } = beta.value;
+            edit_open, edit_support, room_tracking, play_style_revision, context, saves } = beta.value;
           const fields = hidden("session_id", scope.data.session_id) + hidden("branch_id", scope.data.branch_id);
           const choose = (version: string, label: string, extraFields = "") => `<form method="post" action="/beta-version">
             ${csrfField}${fields}${hidden("version", version)}${extraFields}<button>${label}</button></form>`;
@@ -289,6 +290,7 @@ export function browserControl(authority: Pick<Authority, "display" | "confirm" 
             : choose("edit", editingVersion && context?.state === "active" && context?.mode === "PLAY" ? "Edit this scene" : edit_open ? "Reopen Edit" : "Edit");
           page(opened, choose("original", "Play Original") + editButtons +
             (modified_playable ? choose("modified", "Play Modified") : "") +
+            `<p>${escaped(roomTrackingMessage[room_tracking])}</p>` +
             (editingVersion && context?.mode !== "PLAY" ? `<p>${editNotice}</p>` : "") + controls +
             (current ? `<p>To continue in a new chat, use this version’s session and branch.</p>
               <dl><dt>Session</dt><dd>${escaped(current.session_id)}</dd><dt>Branch</dt><dd>${escaped(current.branch_id)}</dd></dl>` : "") +

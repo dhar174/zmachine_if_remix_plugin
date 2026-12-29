@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import { genericIdentity, runGeneric } from "../src/native/generic.ts";
-import { decodeZString, detectDynamicRoomReuse, extractQuetzalUmem, extractStatusHeadline, indexZ5Story,
+import { decodeZString, detectDynamicRoomReuse, extractQuetzalUmem, extractStatusHeadline, genericRoomTracking, indexZ5Story,
   inspectZ5Checkpoint, qualifyGenericRoomInspection, Z5StoryIndexCache } from "../src/turn/z5-inspector.ts";
 import { advanceGenericRemixOnNativePlay, applyGenericRemixTransition, applyScenePresentation,
   genericRemixNativeAdvanceConsistent, historicalGenericRemixNativeAdvanceConsistent,
@@ -226,12 +226,20 @@ void test("Z5 inspector decodes two-room Inform 6 story, tracks revisits, and de
   assert.ok(index.vocabulary.includes("south"));
   assert.ok(index.vocabulary.includes("look"));
 
+  const identity = genericIdentity(index.story_sha256);
+  assert.equal(genericRoomTracking(identity), "qualified");
+  assert.equal(genericRoomTracking({ ...identity, story_sha256: "f".repeat(64) }), "checkpoint_only");
+  assert.equal(genericRoomTracking({ ...identity, runtime_build: "other" }), "checkpoint_only");
+  assert.equal(genericRoomTracking({ ...identity, adapter_build: "other" }), "checkpoint_only");
+  assert.equal(genericRoomTracking({ ...identity, checkpoint_format: "other" }), "unavailable");
+  assert.equal(genericRoomTracking(), "unknown");
+  assert.equal(qualifyGenericRoomInspection(undefined, identity), undefined);
+
   const open = runGeneric(story, { kind: "bootstrap" });
   const start = inspectZ5Checkpoint(story, open.checkpoint);
   assert.ok(start);
   assert.equal(start.room.status, "verified");
   assert.equal(start.room.short_name, "Stone Courtyard");
-  const identity = genericIdentity(index.story_sha256);
   assert.equal(qualifyGenericRoomInspection(start, identity)?.room.status, "verified");
   assert.equal(qualifyGenericRoomInspection(start, { ...identity,
     adapter_build: "b8a1d6fee84c22c094d05963ffa688c88ccee99edf22cdf45c196a2546c749cd" })?.room.status, "verified");

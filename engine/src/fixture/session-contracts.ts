@@ -11,6 +11,7 @@ import { OpeningPresentationAction, OpeningPresentationContext } from "../turn/p
 import { GenericRemixContext, RemixEntityAction, RemixFactAction, RemixInteractAction, RemixNavigateAction,
   RemixRuleAction, ScenePresentationAction, isGenericRemixEditorAction } from "../turn/generic-remix-contracts.ts";
 import { GenericNativeInspection } from "../turn/z5-inspector.ts";
+import { roomTracking } from "./room-tracking.ts";
 
 const version = z.literal("1.0.0");
 export const opaque = (prefix: string) => z.string().regex(new RegExp("^" + prefix + ":[0-9a-f-]{36}$", "u"));
@@ -100,7 +101,7 @@ export const fixtureContext = z.strictObject({
   facts: visibleFacts, rules: publicRules, native: nativeContext.optional(), restored_from: publicHead.optional(),
   retrieval: ContextRetrieval.optional(),
   adventure: z.strictObject({ version: z.enum(["original", "modified"]), generic: z.boolean(),
-    freestyle: freestyleSelection.optional() }).optional(),
+    freestyle: freestyleSelection.optional(), room_tracking: roomTracking.optional() }).optional(),
   presentation: z.strictObject({ show_original_alongside: z.boolean() }).optional(),
   native_latest: z.array(z.string()).max(2).optional(),
   opening_presentation: OpeningPresentationContext.optional(),

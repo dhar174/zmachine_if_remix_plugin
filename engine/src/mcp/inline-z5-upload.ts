@@ -1,6 +1,7 @@
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import { z } from "zod";
 import { digest, sessionRef } from "../fixture/session-contracts.ts";
+import { roomTracking } from "../fixture/room-tracking.ts";
 import { storyUploadBytes } from "../native/checkpoint.ts";
 import { failure, ok } from "../turn/contracts.ts";
 import type { TurnService } from "../turn/service.ts";
@@ -22,7 +23,7 @@ export const uploadChunkInput = uploadFinishInput.extend({
   offset: z.int().min(0).max(storyUploadBytes - 1),
   data: z.string().min(4).max(4 * Math.ceil(chunkBytes / 3)),
 });
-export const uploadComplete = z.strictObject({ status: z.literal("ADVENTURE_OPEN"), adventure: sessionRef, choice });
+export const uploadComplete = z.strictObject({ status: z.literal("ADVENTURE_OPEN"), adventure: sessionRef, choice, room_tracking: roomTracking });
 export const uploadProgress = z.strictObject({ status: z.literal("UPLOAD_PROGRESS"), next_offset: z.int() });
 
 type Owner = Parameters<TurnService["uploadBeta"]>[0];
@@ -39,9 +40,9 @@ const retry = (message: string) => failure("ABORTED", message, "same_request");
 
 export function inlineZ5Upload(service: Service, clock = Date.now) {
   const pickers = new Map<Owner, Picker>();
-  const completed = (args: Identity, value: { original: unknown; modified: unknown }) =>
+  const completed = (args: Identity, value: { original: unknown; modified: unknown; room_tracking: z.infer<typeof roomTracking> }) =>
     ok({ status: "ADVENTURE_OPEN" as const, adventure: sessionRef.parse(args.choice === "edit" ? value.modified : value.original),
-      choice: args.choice });
+      choice: args.choice, room_tracking: value.room_tracking });
   function active(owner: Owner, token: string) {
     const picker = pickers.get(owner);
     const presented = Buffer.from(token, "hex");
