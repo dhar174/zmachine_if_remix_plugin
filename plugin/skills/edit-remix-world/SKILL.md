@@ -11,6 +11,8 @@ When context advertises generic Z5 Editor actions on a Modified branch in Editor
 - `remix.fact`: set or remove a `player` or `owner` fact on `"room"` or an accessible `remix:...` entity ID.
 - `presentation.opening` (at an active rev-0 opening): propose `{ "kind": "presentation.opening", ... }` for the opening scene name/description.
 
+- `remix.rule`: when advertised, install a bounded behavior rule with `op: "install"` and its typed `rule`, or remove the exact existing `rule_id` with `op: "remove"`. Use the current accessible owner's ID, a supported trigger and typed effects. `when.target_id` matches the primary target, and `when.with_target_id` can match a give recipient or a use secondary target. Preview each rule change and commit only after the owner approves the exact browser candidate.
+
 For every advertised Editor action, stage it through `prepare_turn`, direct the owner to `approval_url` to inspect the prior/proposed diff and approve the exact digest, commit with `commit_turn` using the exact original arguments, and call `get_turn_context` to refresh context (`generic_remix` / `opening_presentation` / `native_inspection`). Once published, the owner can toggle **Play Modified** and **Edit this scene** on their adventure page at any room. To ground edits in the game's recognized parser words, call `get_turn_context` with `purpose: "native_vocabulary"`.
 
 When the fixture advertises `rule.install`, use the typed rule form for explicitly requested behavior authoring. Enter Editor through authenticated browser control, then direct the owner to the candidate approval page to review the definition and approve its exact digest.

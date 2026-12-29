@@ -4628,6 +4628,8 @@ void test("#118 Generic Z5 interactions authorize, replay and restore an approve
 
     await fixture.close();
     fixture = await open();
+    assert.deepEqual(receipt.parse(await play(accept)).receipt, accepted);
+    assert.deepEqual(image(), acceptedImage);
     assert.deepEqual(await inspect(spoken), spoken);
     assert.deepEqual(await inspect(given), given);
     const assertAcceptedContext = (current: Awaited<ReturnType<typeof read>>) => {
@@ -4637,6 +4639,9 @@ void test("#118 Generic Z5 interactions authorize, replay and restore an approve
         subject_id === coin && field === "clue:polished" && value === "The coin gleams."));
       assert.deepEqual(current.generic_remix?.recent_speech, spoken.generic_remix?.recent_speech);
       assert.deepEqual(current.generic_remix?.visible_beliefs, spoken.generic_remix?.visible_beliefs);
+      assert.equal(current.generic_remix?.relationships, undefined);
+      assert.ok(image().generic_remix?.relationships?.some(({ actor_id, target_id, stance }) =>
+        actor_id === keeper && target_id === "remix:player" && stance === "hostile"));
     };
     assertAcceptedContext(await read());
     assert.equal(outcome.parse(await play(await args("request:revisit-cellar-after-accept",
@@ -4648,7 +4653,15 @@ void test("#118 Generic Z5 interactions authorize, replay and restore an approve
       { kind: "remix.navigate", transition: "return" }))).status, "COMMITTED");
     assertAcceptedContext(await read());
     assert.deepEqual(image().checkpoint.native_state, untouched);
-    assert.equal((await fixture.post("/beta-load", { ...(await read()).head, save_id: saveId, request_id: "request:restore-coin" })).status, 303);
+    const restoreTarget = { ...(await read()).head, request_id: "request:restore-coin" };
+    const restoreArgs = { version, target: restoreTarget, save_id: saveId };
+    const beforeLoad = image();
+    const loadControl = z.object({ status: z.literal("NEEDS_BROWSER_CONTROL"), control_url: z.url() });
+    const control = loadControl.parse(await fixture.call("restore_session", restoreArgs));
+    assert.equal(new URL(control.control_url).pathname, "/private-session");
+    assert.deepEqual(await fixture.call("restore_session", restoreArgs), control);
+    assert.deepEqual(image(), beforeLoad);
+    assert.equal((await fixture.post("/beta-load", { ...restoreTarget, save_id: saveId })).status, 303);
     const restored = await read();
     assert.equal(restored.generic_remix?.pending_offers?.[0]?.id, offer.id);
     assert.equal(restored.generic_remix?.recent_speech?.[0]?.text, "May I have the coin back?");

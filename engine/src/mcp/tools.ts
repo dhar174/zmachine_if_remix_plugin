@@ -252,7 +252,8 @@ export function fixtureTools(service: TurnService, origin: string, browserAvaila
       (who, args) => service.recovery.save(who.owner, args.target)),
     restore_session: route(z.strictObject({ version, target, save_id: saveId }),
       z.union([restoreControl, restoreResult]), scopes.commit,
-      "Restore a combined save after independent browser approval. Retry the exact same arguments to recover the result.",
+      "For a private Z5 beta adventure, direct the owner to Load on the signed-in adventure page and then refresh context. " +
+      "For a legacy fixture, confirm the restore in the browser and retry the exact same arguments to recover the result.",
       true, true, async (who, args) => {
         if (service.isBetaVersion(scoped(who, args.target))) {
           if (!browserAvailable) return unavailable();
