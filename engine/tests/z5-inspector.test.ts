@@ -256,6 +256,34 @@ void test("Z5 Inform name verification rejects invalid property tables or change
   assert.equal(verifiedInformSynonyms(story, memory.subarray(0, -1), index, object), undefined);
 });
 
+void test("Z5 Inform synonym projection derives words from exact story bytes after a corrupt cold profile hit", () => {
+  const story = readFileSync(pinnedFixturePath);
+  const keyObject = 30;
+  const profile: RetainedStoryProfile = {
+    key: "corrupt-object-names", cache: new Z5StoryIndexCache(),
+    read: () => undefined,
+    retain: () => undefined,
+  };
+  const canonical = indexZ5Story(story, undefined, profile);
+  assert.ok(canonical);
+  assert.ok(canonical.vocabulary.includes("pedestal"));
+  const wrongAlphabet = "z".repeat(26);
+  const corrupt = { ...canonical, alphabets: [wrongAlphabet, ...canonical.alphabets.slice(1)],
+    object_names: canonical.object_names.map((entry) => entry.object_number === keyObject
+      ? { ...entry, synonyms: ["brass", "pedestal"] } : entry) };
+  profile.read = () => JSON.stringify(corrupt);
+  const restored = indexZ5Story(story, canonical.story_sha256, profile);
+  assert.ok(restored);
+  assert.equal(restored.alphabets[0], wrongAlphabet);
+  assert.deepEqual(restored.object_names.find(({ object_number }) => object_number === keyObject)?.synonyms,
+    ["brass", "pedestal"]);
+  const memory = story.subarray(0, restored.dynamic);
+  assert.deepEqual(verifiedInformSynonyms(story, memory, restored, keyObject), ["brass", "key"]);
+  const different = Buffer.from(story);
+  different.writeUInt16BE(42, 0x02);
+  assert.equal(verifiedInformSynonyms(different, memory, restored, keyObject), undefined);
+});
+
 void test("Z5 StoryProfile restores vocabulary expanded by Unicode lowercasing", () => {
   const { story, sha } = makeSyntheticV5((bytes, _writeObject, _globals, dictionary) => {
     // Nine Z-characters from a custom A0 alphabet decode to U+0130.
