@@ -247,7 +247,7 @@ void test("authenticated native object inspection is scoped, revision-bound and 
       capability: z.object({ id: z.literal("capability:fixture-visible-object-inspection"),
         identity: z.object({ story_sha256: z.string(), runtime_build: z.string(), adapter_build: z.string() }),
         inspector_build: z.string(), write_set: z.array(z.string()) }),
-      objects: z.array(z.object({ id: z.string(), name: z.string(), structural_parent: z.unknown(),
+      objects: z.array(z.object({ id: z.string(), name: z.string(), synonyms: z.array(z.string()).optional(), structural_parent: z.unknown(),
         mapped_attributes: z.record(z.string(), z.boolean()), semantic_role: z.unknown(),
         unmapped_attributes: z.unknown(), unmapped_properties: z.unknown() })),
     }),
@@ -271,7 +271,9 @@ void test("authenticated native object inspection is scoped, revision-bound and 
     const first = response.parse(await fixture.call("inspect_session", args(chamber.head), "reader")).native_inspection;
     assert.equal(first.capability.identity.story_sha256, nativeStory);
     assert.deepEqual(first.capability.write_set, []);
-    assert.ok(first.objects.some(({ id }) => id === `native:${nativeStory}:30`));
+    assert.deepEqual(first.objects.find(({ id }) => id === `native:${nativeStory}:30`)?.synonyms, ["brass", "key"]);
+    assert.deepEqual(first.objects.find(({ id }) => id === `native:${nativeStory}:31`)?.synonyms, ["stone", "panel"]);
+    assert.ok(!first.objects.some(({ synonyms }) => synonyms?.includes("red") || synonyms?.includes("anchor")));
     assert.ok(!JSON.stringify(first).includes("basalt pedestal"));
     assert.ok(!JSON.stringify(first).includes("vault door"));
     assert.equal(outcome.parse(await fixture.call("inspect_session",
@@ -279,16 +281,24 @@ void test("authenticated native object inspection is scoped, revision-bound and 
     assert.deepEqual(publishedImage(path), before);
     assert.deepEqual(fixtureRows(path), rowsBefore);
 
-    const move = await commitFixtureInput(fixture, chamber.head, "request:inspector-north", { kind: "line", text: "north" });
+    const take = await commitFixtureInput(fixture, chamber.head, "request:inspector-take", { kind: "line", text: "take brass key" });
+    assert.equal(outcome.parse(take.result).status, "COMMITTED");
+    const move = await commitFixtureInput(fixture, (await read()).head, "request:inspector-north", { kind: "line", text: "north" });
     assert.equal(outcome.parse(move.result).status, "COMMITTED");
     assert.equal(outcome.parse(await fixture.call("inspect_session", args(chamber.head))).status, "STALE_REVISION");
     const gallery = await read();
     const galleryImage = publishedImage(path);
     const objects = response.parse(await fixture.call("inspect_session", args(gallery.head))).native_inspection.objects;
+    const carried = objects.find(({ id }) => id === `native:${nativeStory}:30`);
+    assert.deepEqual(carried?.synonyms, ["brass", "key"]);
+    assert.deepEqual(carried?.structural_parent, { state: "known", value: `native:${nativeStory}:21` });
+    assert.ok(!objects.some(({ synonyms }) => synonyms?.includes("panel")));
+    assert.ok(!objects.some(({ id, synonyms }) => id === `native:${nativeStory}:35` || synonyms?.includes("anchor")));
     assert.deepEqual(objects.find(({ id }) => id === `native:${nativeStory}:34`)?.mapped_attributes, {});
     const tokens = objects.filter(({ name }) => name === "brass token");
     assert.deepEqual(tokens.map(({ id }) => id).sort(), [`native:${nativeStory}:32`, `native:${nativeStory}:33`].sort());
     for (const token of tokens) {
+      assert.deepEqual(token.synonyms, ["brass", "token", token.id.endsWith(":32") ? "red" : "blue"]);
       assert.deepEqual(token.structural_parent, { state: "known", value: `native:${nativeStory}:28` });
       assert.deepEqual(token.semantic_role, { state: "unknown" });
     }
@@ -354,6 +364,12 @@ void test("authenticated native object inspection is scoped, revision-bound and 
     assert.equal(legacyView.capability.identity.adapter_build, priorFixtureAdapter);
     assert.deepEqual(legacyView.objects, objects);
     assert.deepEqual(publishedImage(path), legacy);
+
+    const second = await fixture.open(await fixture.launch());
+    assert.notEqual(second.head.session_id, restored.head.session_id);
+    const foreignHead = await fixture.call("inspect_session", { ...args(restored.head),
+      session_id: second.head.session_id, branch_id: second.head.branch_id });
+    assert.equal(outcome.parse(foreignHead).status, "STALE_REVISION");
   } finally {
     await fixture.close();
     rmSync(directory, { recursive: true, force: true });
@@ -4253,6 +4269,10 @@ void test("generic Z5 Edit customizes opening scene, isolates Original, clears o
     assert.equal(draftCtx.mode, "EDITOR");
     assert.deepEqual(draftCtx.operations, ["presentation.opening", "presentation.scene", "remix.entity", "remix.fact"]);
     const origCtx0 = await read(originalRef);
+    const originalInspection = await fixture.call("inspect_session", { ...originalRef, version,
+      expected_head: origCtx0.head, query: { kind: "native_objects" } });
+    assert.equal(outcome.parse(originalInspection).status, "CAPABILITY_MISSING");
+    assert.equal(origCtx0.native_inspection?.object_visibility, "withheld");
     assert.equal(outcome.parse(await fixture.call("prepare_turn", {
       version, target: { ...origCtx0.head, request_id: "request:wrong-branch" },
       action: { kind: "presentation.opening", name: "Nope" },

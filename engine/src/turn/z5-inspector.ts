@@ -114,6 +114,7 @@ export interface Z5StoryIndex {
   unicode: number[];
   object_count: number;
   vocabulary: readonly string[];
+  object_names: readonly { object_number: number; synonyms: readonly string[] }[];
 }
 
 export type StoryProfilePublication = { build: string; version: number; body: string };
@@ -253,28 +254,96 @@ function countObjects(bytes: Buffer, objectsAddr: number, dynamicEnd: number): n
 }
 
 function decodeDictionary(bytes: Buffer,
-  index: Pick<Z5StoryIndex, "dictionary" | "end" | "abbreviations" | "alphabets" | "unicode">): string[] {
-  if (index.dictionary < 64 || index.dictionary + 4 > index.end || index.dictionary + 4 > bytes.length) return [];
+  index: Pick<Z5StoryIndex, "dictionary" | "end" | "abbreviations" | "alphabets" | "unicode">): Map<number, string> {
+  const words = new Map<number, string>();
+  const end = Math.min(bytes.length, index.end);
+  if (index.dictionary < 64 || index.dictionary + 4 > end) return words;
   const sepCount = bytes[index.dictionary] ?? 0;
-  if (index.dictionary + 4 + sepCount > index.end || index.dictionary + 4 + sepCount > bytes.length) return [];
+  if (index.dictionary + 4 + sepCount > end) return words;
   const entryLen = bytes[index.dictionary + 1 + sepCount] ?? 0;
   const entryCount = bytes.readInt16BE(index.dictionary + 2 + sepCount);
-  if (entryCount <= 0 || entryLen < 6) return [];
   const start = index.dictionary + 4 + sepCount;
-  const words = new Set<string>();
+  if (entryCount <= 0 || entryLen < 6 || start + entryLen * entryCount > end) return words;
   const boundedCount = Math.min(entryCount, maxVocabularyEntries);
   for (let i = 0; i < boundedCount; i++) {
     const addr = start + i * entryLen;
-    if (addr + 6 > index.end || addr + 6 > bytes.length) break;
     const decoded = decodeZString(bytes, addr, index, { maxWords: 3, allowAbbreviations: false, maxChars: 16 })
       .trim().toLowerCase();
-    if (decoded) words.add(decoded);
+    if (decoded) words.set(addr, decoded);
   }
-  return [...words].sort();
+  return words;
+}
+
+const maxNameObjects = 512;
+const maxNameWords = 32;
+const synonymWord = /^[a-z]+(?:[-'][a-z]+)*$/u;
+type NameLayout = Pick<Z5StoryIndex, "objects" | "object_count" | "dynamic">;
+
+/** The caller must qualify Inform's property 1 layout for the exact story before using this reader. */
+export function readInformNameAddresses(bytes: Buffer, index: NameLayout, object: number): number[] | undefined {
+  if (!Number.isInteger(object) || object < 1 || object > index.object_count || index.dynamic > bytes.length ||
+      readU16(bytes, 0x0a) !== index.objects || readU16(bytes, 0x0e) !== index.dynamic) return undefined;
+  const table = index.objects + 126;
+  const property = readU16(bytes, table + (object - 1) * 14 + 12);
+  if (property === undefined || property < table + index.object_count * 14 || property >= index.dynamic) return undefined;
+  let cursor = property + 1 + 2 * bytes.readUInt8(property);
+  let previous = 64;
+  while (cursor < index.dynamic) {
+    const header = bytes.readUInt8(cursor++);
+    const number = header & 63;
+    if (number === 0 || number >= previous) return undefined;
+    previous = number;
+    let size = (header & 64) === 0 ? 1 : 2;
+    if (header & 128) {
+      if (cursor >= index.dynamic) return undefined;
+      const descriptor = bytes.readUInt8(cursor++);
+      if ((descriptor & 128) === 0) return undefined;
+      size = (descriptor & 63) || 64;
+    }
+    const next = cursor + size;
+    if (next > index.dynamic) return undefined;
+    if (number === 1) {
+      if (size % 2 !== 0 || next >= index.dynamic || bytes[next] !== 0) return undefined;
+      const addresses: number[] = [];
+      for (; cursor < next; cursor += 2) addresses.push(bytes.readUInt16BE(cursor));
+      return addresses;
+    }
+    cursor = next;
+  }
+  return undefined;
+}
+
+function indexInformObjectNames(bytes: Buffer, index: NameLayout, dictionary: ReadonlyMap<number, string>): Z5StoryIndex["object_names"] {
+  if (index.object_count > maxNameObjects) return [];
+  const names: Z5StoryIndex["object_names"][number][] = [];
+  for (let object = 1; object <= index.object_count; object++) {
+    const addresses = readInformNameAddresses(bytes, index, object);
+    if (!addresses) continue;
+    const words = new Set<string>();
+    for (const address of addresses) {
+      const word = dictionary.get(address);
+      if (!word || !synonymWord.test(word)) { words.clear(); break; }
+      words.add(word);
+    }
+    if (words.size) names.push({ object_number: object, synonyms: [...words] });
+  }
+  return names;
+}
+
+/** Only call for objects already authorized by the current checkpoint's visibility projection. */
+export function verifiedInformSynonyms(story: Buffer, memory: Buffer, index: Z5StoryIndex, object: number): readonly string[] | undefined {
+  if (index.fingerprint.library !== "inform6_standard" || memory.length !== index.dynamic ||
+      index.dictionary < index.dynamic || readU16(memory, 0x08) !== index.dictionary) return undefined;
+  const entry = index.object_names.find(({ object_number }) => object_number === object);
+  if (!entry) return undefined;
+  const initial = readInformNameAddresses(story, index, object);
+  const current = readInformNameAddresses(memory, index, object);
+  return initial && current?.length === initial.length && current.every((address, i) => address === initial[i])
+    ? entry.synonyms : undefined;
 }
 
 const sha256 = (value: Buffer | string) => createHash("sha256").update(value).digest("hex");
-const profileVersion = 2;
+const profileVersion = 3;
 export const storyProfileMaxBytes = 512 * 1024;
 
 function computeAnalyzerBuild(): string {
@@ -313,6 +382,9 @@ const storedIndex = z.strictObject({
   object_count: z.int().min(0).max(65535),
   // The dictionary decoder can expand characters when it lowercases decoded words.
   vocabulary: z.array(z.string().min(1).max(32)).max(maxVocabularyEntries),
+  object_names: z.array(z.strictObject({ object_number: z.int().min(1).max(maxNameObjects),
+    synonyms: z.array(z.string().max(16).regex(synonymWord)).min(1).max(maxNameWords),
+  })).max(maxNameObjects),
 });
 
 function profileHeader(bytes: Buffer, digest: string) {
@@ -321,7 +393,7 @@ function profileHeader(bytes: Buffer, digest: string) {
   const compiler_version = /^6\.\d{2}$/u.test(sig) ? sig : undefined;
   const serial = bytes.toString("latin1", 0x12, 0x18);
   // For these two exact fixture builds, Inform 6.44 -k emits byte-identical stories
-  // and records the vendored 6.12.8 library's `turns` at globals + 26 bytes (G13).
+  // and records the vendored 6.12.8 library's `turns` at G13 and `name` as property 1.
   const knownLibrary = digest === qualifiedTwoRoomIdentity.story_sha256 || digest === nativeStory;
   const fingerprint: Z5StoryIndex["fingerprint"] = {
     release: bytes.readUInt16BE(0x02),
@@ -352,6 +424,16 @@ function loadIndex(body: string | undefined, header: ReturnType<typeof profileHe
         Object.entries(fingerprint).some(([key, value]) => data.fingerprint[key as keyof typeof fingerprint] !== value) ||
         data.compiler_version !== staticHeader.compiler_version ||
         data.objects + 126 + data.object_count * 14 > data.dynamic) return undefined;
+    if (data.object_names.length) {
+      if (fingerprint.library !== "inform6_standard" || data.object_count > maxNameObjects) return undefined;
+      const words = new Set(data.vocabulary);
+      let previous = 0;
+      for (const { object_number, synonyms } of data.object_names) {
+        if (object_number <= previous || object_number > data.object_count || new Set(synonyms).size !== synonyms.length ||
+            synonyms.some((word) => !words.has(word))) return undefined;
+        previous = object_number;
+      }
+    }
     return data;
   } catch { return undefined; }
 }
@@ -398,8 +480,12 @@ export function indexZ5Story(bytes: Buffer, digest?: string, profile?: RetainedS
       return persisted;
     }
     const base = { ...header, alphabets: readAlphabets(bytes, header.end), unicode: readUnicodeTable(bytes, header.end) };
+    const dictionary = decodeDictionary(bytes, base);
+    const object_count = countObjects(bytes, header.objects, header.dynamic);
     const result = {
-      ...base, object_count: countObjects(bytes, header.objects, header.dynamic), vocabulary: decodeDictionary(bytes, base),
+      ...base, object_count, vocabulary: [...new Set(dictionary.values())].sort(),
+      object_names: header.fingerprint.library === "inform6_standard"
+        ? indexInformObjectNames(bytes, { ...base, object_count }, dictionary) : [],
     };
     if (!profile) cache.remember(key, result);
     else {
