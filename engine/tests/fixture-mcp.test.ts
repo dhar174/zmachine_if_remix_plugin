@@ -27,7 +27,7 @@ import { createDemoTrace } from "../src/mcp/demo-trace.ts";
 import { chunkBytes, inlineZ5Upload, pickerResourceUri, uploadComplete, uploadProgress } from "../src/mcp/inline-z5-upload.ts";
 import { scopes } from "../src/mcp/tools.ts";
 import { capture, checkpointView, fingerprint, heidiStory, matchesCurrentNativeAdapter, nativeIdentity, nativePayload, nativeStory, openStory, priorGlkAdapter, priorOverlapAdapter, priorFixtureAdapter,
-  priorInspectionAdapter, priorRelocationAdapter, priorWorkerTransportAdapter, restore, send, storyBytes } from "../src/native/checkpoint.ts";
+  priorInspectionAdapter, priorRelocationAdapter, priorWorkerTransportAdapter, restore, send, storyBytes, storyUploadBytes } from "../src/native/checkpoint.ts";
 import { genericView, runGeneric } from "../src/native/generic.ts";
 import { lookupFixtureCapability } from "../src/native/inspector.ts";
 import { createNativeFixtureExecutor, openNativeFixture } from "../src/native/executor.ts";
@@ -3181,6 +3181,62 @@ void test("v1 store upgrade preserves the prior head and stored receipt", async 
       } finally { observed.close(); }
     } finally { migrated.close(); }
   } finally { rmSync(directory, { recursive: true, force: true }); }
+});
+
+void test("private story streaming enforces the upload limit before story processing", async (t) => {
+  const directory = mkdtempSync(join(tmpdir(), "zirp-private-story-stream-"));
+  const databasePath = join(directory, "fixture.sqlite");
+  const fixture = await harness(directory, true, undefined, "native-z5", Date.now, true, false);
+  t.after(async () => {
+    await fixture.close();
+    rmSync(directory, { recursive: true, force: true });
+  });
+
+  function streamStory(chunks: readonly Buffer[]) {
+    return new Promise<{ status: number | undefined; body: string }>((resolve, reject) => {
+      const upload = request(fixture.base + "/private-story", {
+        method: "POST", headers: {
+          host: "fixture.test", origin, cookie: "fixture=owner", "content-type": "application/octet-stream",
+          "x-csrf-token": "csrf-owner", "x-upload-consent": "yes", "x-upload-purpose": "open",
+          "transfer-encoding": "chunked",
+        },
+      }, (response) => {
+        let body = "";
+        response.setEncoding("utf8").on("data", (chunk: string) => { body += chunk; });
+        response.on("error", reject);
+        response.on("end", () => resolve({ status: response.statusCode, body }));
+      });
+      assert.equal(upload.hasHeader("content-length"), false);
+      upload.on("error", reject);
+      upload.setTimeout(5_000, () => upload.destroy(new Error("Private story upload timed out.")));
+      for (const chunk of chunks) upload.write(chunk);
+      upload.end();
+    });
+  }
+
+  function stagedUploads() {
+    const database = new DatabaseSync(databasePath, { readOnly: true });
+    try {
+      return database.prepare("SELECT id, owner, purpose, length(bytes) AS size FROM private_uploads ORDER BY id")
+        .all().map((row) => ({ ...row }));
+    } finally { database.close(); }
+  }
+
+  const stage = t.mock.method(fixture.service, "uploadPrivateStory");
+  const before = [fixtureRows(databasePath), stagedUploads()];
+  const rejected = await streamStory([Buffer.alloc(storyUploadBytes), Buffer.alloc(1)]);
+  assert.equal(rejected.status, 413, rejected.body);
+  assert.deepEqual(JSON.parse(rejected.body), { error: "REQUEST_LIMIT" });
+  assert.equal(stage.mock.callCount(), 0);
+  assert.deepEqual([fixtureRows(databasePath), stagedUploads()], before);
+
+  const story = storyBytes();
+  const accepted = await streamStory([story.subarray(0, chunkBytes), story.subarray(chunkBytes)]);
+  assert.equal(accepted.status, 200, accepted.body);
+  const { value: id } = z.object({ ok: z.literal(true), value: z.string() }).parse(JSON.parse(accepted.body));
+  assert.equal(stage.mock.callCount(), 1);
+  assert.ok(stage.mock.calls[0]?.arguments[2].equals(story));
+  assert.deepEqual(stagedUploads(), [{ id, owner, purpose: "open", size: story.length }]);
 });
 
 for (const profile of ["fixture-line", "fixture-character", "heidi"] as const) {
