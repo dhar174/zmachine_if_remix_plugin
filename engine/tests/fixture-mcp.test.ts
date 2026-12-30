@@ -3829,6 +3829,81 @@ void test("#123 qualified generic aliases follow visible and carried objects in 
   assert.deepEqual((await read(original)).native_inspection?.inventory, []);
 });
 
+void test("#123 restored aliases use the saved checkpoint across a cold StoryProfile read", async (t) => {
+  const directory = mkdtempSync(join(tmpdir(), "zirp-restored-aliases-"));
+  const path = join(directory, "fixture.sqlite");
+  const open = () => harness(directory, true, undefined, "native-z5", Date.now, true, false, undefined, true);
+  let fixture = await open();
+  t.after(async () => {
+    await fixture.close();
+    rmSync(directory, { recursive: true, force: true });
+  });
+
+  const story = readFileSync(new URL("../../tests/fixtures/zmachine/visible-aliases/visible-aliases.z5", import.meta.url));
+  const { original, modified } = take(await fixture.service.uploadBeta(owner, randomUUID(), "original", story));
+  const scope = { owner_id: owner, ...modified };
+  const ref = { version, ...modified };
+  const read = async () => context.parse(await fixture.call("get_turn_context", ref)).context;
+  assert.equal((await fixture.post("/beta-version", { ...original, version: "edit" })).status, 303);
+  const edit = {
+    version, target: { ...(await read()).head, request_id: "request:restore-aliases-scene" },
+    action: { kind: "presentation.scene", name: "Glass Atrium" },
+  };
+  const stage = prepared.parse(await fixture.call("prepare_turn", edit));
+  await fixture.approve(stage);
+  assert.equal(receipt.parse(await fixture.call("commit_turn", { ...edit, ...stage })).receipt.status, "COMMITTED");
+  assert.equal((await fixture.post("/beta-version", { ...modified, version: "modified" })).status, 303);
+
+  const play = async (text: string, request_id: string) => {
+    const current = await read();
+    const result = receipt.parse(await fixture.call("play_adventure_turn", {
+      version, target: { ...current.head, request_id },
+      action: { kind: "play", input: { kind: "line", text } },
+    })).receipt;
+    assert.equal(result.status, "COMMITTED");
+    return read();
+  };
+  const saved = await play("take beacon", "request:restore-aliases-take");
+  assert.equal(saved.native_inspection?.object_visibility, "verified");
+  assert.deepEqual(saved.native_inspection.inventory.map(({ synonyms }) => synonyms), [["copper", "lamp", "beacon"]]);
+  const savedImage = publishedImage(path, scope);
+  const save_id = await saveCombined(fixture, saved.head, "request:restore-aliases-save");
+  const gallery = await play("east", "request:restore-aliases-east");
+  assert.deepEqual(gallery.native_inspection?.visible_objects.map(({ synonyms }) => synonyms), [["woven", "spool", "bobbin"]]);
+  assert.notDeepEqual(gallery.native_inspection?.room, saved.native_inspection.room);
+
+  const profiles = () => {
+    const db = new DatabaseSync(path, { readOnly: true });
+    try { return db.prepare("SELECT * FROM story_profiles ORDER BY branch").all(); }
+    finally { db.close(); }
+  };
+  const retained = profiles();
+  assert.equal(retained.length, 1);
+  const restore = await fixture.post("/beta-load", { ...gallery.head, save_id, request_id: "request:restore-aliases-load" });
+  assert.equal(restore.status, 303);
+  const restored = await read();
+  assert.notEqual(restored.head.generation_id, gallery.head.generation_id);
+  assert.deepEqual(restored.restored_from, saved.head);
+  assert.deepEqual(restored.native_inspection, saved.native_inspection);
+  assert.doesNotMatch(JSON.stringify(restored), /ivory|cipher|cryptic|woven|spool|bobbin/u);
+  const restoredImage = publishedImage(path, scope);
+  assert.deepEqual(restoredImage.native, savedImage.native);
+  assert.deepEqual(restoredImage.checkpoint.clocks, savedImage.checkpoint.clocks);
+  assert.deepEqual(profiles(), retained);
+
+  await fixture.close();
+  fixture = await open();
+  const stale = await fixture.call("get_turn_context", { ...ref, expected_head: gallery.head });
+  assert.equal(outcome.parse(stale).status, "STALE_REVISION");
+  assert.doesNotMatch(JSON.stringify(stale), /beacon|cryptic|bobbin/u);
+  const cold = await read();
+  assert.deepEqual(cold.head, restored.head);
+  assert.deepEqual(cold.native_inspection, saved.native_inspection);
+  assert.doesNotMatch(JSON.stringify(cold), /ivory|cipher|cryptic|woven|spool|bobbin/u);
+  assert.deepEqual(publishedImage(path, scope), restoredImage);
+  assert.deepEqual(profiles(), retained);
+});
+
 void test("StoryProfile write rollback preserves the upload response and bounded hot reuse", async (t) => {
   const directory = mkdtempSync(join(tmpdir(), "zirp-story-profile-rollback-"));
   const path = join(directory, "fixture.sqlite");
