@@ -1,6 +1,7 @@
 import { spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { readFileSync } from "node:fs";
+import { request as requestDocker } from "node:http";
 import { fileURLToPath } from "node:url";
 import { setTimeout as delay } from "node:timers/promises";
 import { z } from "zod";
@@ -12,7 +13,8 @@ import type { JournalRow } from "./supervisor-journal.ts";
 import { LaunchBinding, decodeCanonicalBase64, payloadDigest, supervisorLimits } from "./supervisor-protocol.ts";
 
 const executable = "/usr/bin/docker";
-const prefix = ["--config", "/nonexistent/zirp-docker-config", "--host", "unix:///var/run/docker.sock"];
+const dockerSocket = "/var/run/docker.sock";
+const prefix = ["--config", "/nonexistent/zirp-docker-config", "--host", "unix://" + dockerSocket];
 const role = "native-worker-v1";
 const workerName = (lease: string) => "zirp-native-" + lease;
 const randomLease = () => randomBytes(16).toString("hex");
@@ -78,9 +80,9 @@ const inspected = z.object({
   }),
 });
 
-export function confinedContainer(value: unknown, item: Pick<JournalRow, "lease" | "image" | "claim_digest">, expectedId?: string): boolean {
+function confinedId(value: unknown, item: Pick<JournalRow, "lease" | "image" | "claim_digest">, expectedId?: string): string | null {
   const result = inspected.safeParse(value);
-  if (!result.success) return false;
+  if (!result.success) return null;
   const container = result.data;
   const labels = container.Config.Labels;
   const limits = container.HostConfig.Ulimits;
@@ -89,25 +91,58 @@ export function confinedContainer(value: unknown, item: Pick<JournalRow, "lease"
     labels["org.zirp.role"] === role && labels["org.zirp.lease"] === item.lease && labels["org.zirp.claim"] === item.claim_digest &&
     container.HostConfig.DeviceRequests === null && container.HostConfig.DeviceCgroupRules === null &&
     limits.some((limit) => limit.Name === "cpu" && limit.Soft === 2 && limit.Hard === 2) &&
-    limits.some((limit) => limit.Name === "core" && limit.Soft === 0 && limit.Hard === 0);
+    limits.some((limit) => limit.Name === "core" && limit.Soft === 0 && limit.Hard === 0) ? container.Id : null;
 }
 
-async function namedContainer(item: JournalRow): Promise<string | null> {
-  const name = workerName(item.lease);
-  const listed = await docker(["container", "ls", "--all", "--no-trunc", "--format", "{{.ID}}", "--filter", "name=^/" + name + "$"], undefined, undefined, 1024);
-  if (listed.code !== 0 || listed.interrupted || listed.errors.length) throw new Error("Worker inventory unavailable.");
-  const matches = listed.output.toString("utf8").trim().split("\n").filter(Boolean);
-  if (matches.length === 0) return null;
-  if (matches.length !== 1 || !/^[a-f0-9]{64}$/u.test(matches[0] ?? "")) throw new Error("Ambiguous worker inventory.");
-  const id = matches[0] as string;
-  const result = await docker(["inspect", id], undefined, undefined, 131_072);
-  if (result.code !== 0 || result.interrupted || result.errors.length) throw new Error("Worker inspection unavailable.");
-  const values = JSON.parse(result.output.toString("utf8")) as unknown;
-  if (!Array.isArray(values) || values.length !== 1 || (item.container !== null && item.container !== id) ||
-      !confinedContainer(values[0], item, id)) {
-    throw new Error("Worker identity or confinement differs from its journal.");
+export function confinedContainer(value: unknown, item: Pick<JournalRow, "lease" | "image" | "claim_digest">, expectedId?: string): boolean {
+  return confinedId(value, item, expectedId) !== null;
+}
+
+export function workerInspection(status: number | undefined, reference: string, body: string,
+  item: Pick<JournalRow, "lease" | "image" | "claim_digest" | "container">): string | null {
+  const payload: unknown = JSON.parse(body);
+  if (status === 404) {
+    const reply = z.object({ message: z.string() }).safeParse(payload);
+    if (reply.success && reply.data.message === "No such container: " + reference) return null;
   }
+  if (status !== 200) throw new Error("Worker inspection unavailable.");
+  const id = confinedId(payload, item, item.container ?? undefined);
+  if (!id) throw new Error("Worker identity or confinement differs from its journal.");
   return id;
+}
+
+function inspectWorker(item: Pick<JournalRow, "lease" | "image" | "claim_digest" | "container">,
+  reference: string, signal?: AbortSignal): Promise<string | null> {
+  return new Promise((resolve, reject) => {
+    if (!/^(?:zirp-native-[a-f0-9]{32}|[a-f0-9]{64})$/u.test(reference)) {
+      reject(new Error("Invalid worker inspection reference."));
+      return;
+    }
+    const failed = () => reject(new Error("Worker inspection unavailable."));
+    const http = requestDocker({ socketPath: dockerSocket, method: "GET", signal,
+      path: "/v1.52/containers/" + reference + "/json" }, (response) => {
+      const chunks: Buffer[] = [];
+      let bytes = 0;
+      response.on("data", (chunk: Buffer) => {
+        bytes += chunk.length;
+        if (bytes > 131_072) http.destroy(new Error("Worker inspection exceeds its bound."));
+        else chunks.push(chunk);
+      });
+      response.once("error", failed);
+      response.once("end", () => {
+        try { resolve(workerInspection(response.statusCode, reference, Buffer.concat(chunks).toString("utf8"), item)); }
+        catch { failed(); }
+      });
+    });
+    const timeout = setTimeout(() => http.destroy(new Error("Worker inspection timed out.")), 5_000);
+    http.once("error", failed);
+    http.once("close", () => clearTimeout(timeout));
+    http.end();
+  });
+}
+
+function namedContainer(item: JournalRow): Promise<string | null> {
+  return inspectWorker(item, workerName(item.lease));
 }
 
 async function removeWorker(journal: SupervisorJournal, item: JournalRow, token?: string): Promise<void> {
@@ -230,10 +265,8 @@ export class DockerWorkerSupervisor {
       const id = create.output.toString("utf8").trim();
       if (signal.aborted) outcome = interrupted();
       else if (!this.broken && create.code === 0 && !create.interrupted && !create.errors.length && this.journal.attach(lease, id)) {
-        const info = await docker(["inspect", id], undefined, signal, 131_072);
-        const values = info.code === 0 && !info.interrupted && !info.errors.length ? JSON.parse(info.output.toString("utf8")) as unknown : null;
         const item = this.journal.get(lease);
-        if (!this.broken && item && Array.isArray(values) && values.length === 1 && confinedContainer(values[0], item, id)) {
+        if (!this.broken && item && await inspectWorker(item, id, signal) === id && !this.broken && !signal.aborted) {
           const request = Buffer.from(JSON.stringify({ version: 1, lease, digest, claim_digest: claimDigest, payload: payload.toString("base64") }));
           const run = await docker(["start", "--attach", "--interactive", id], request, signal);
           if (signal.aborted) outcome = interrupted();
