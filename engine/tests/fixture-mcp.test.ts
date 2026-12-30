@@ -3348,6 +3348,61 @@ void test("private portable import rejects a streamed oversize body and preserve
   assert.equal(importedHead.branch_id, value.head.branch_id);
 });
 
+void test("private download approval remains bound to the exact saved session and save", async (t) => {
+  const directory = mkdtempSync(join(tmpdir(), "zirp-export-session-scope-"));
+  const databasePath = join(directory, "fixture.sqlite");
+  const fixture = await harness(directory, true, undefined, "native-z5", Date.now, true, false);
+  t.after(async () => {
+    await fixture.close();
+    rmSync(directory, { recursive: true, force: true });
+  });
+
+  const story = storyBytes();
+  async function savedAdventure() {
+    const launch = take(fixture.service.uploadPrivateStory(owner, "open", story));
+    const ref = await activateFixture(fixture, await fixture.open(launch));
+    const { head } = context.parse(await fixture.call("get_turn_context", ref)).context;
+    const saveId = await saveCombined(fixture, head, "request:download-scope-save");
+    return { head, selection: { session_id: ref.session_id, branch_id: ref.branch_id, save_id: saveId } };
+  }
+
+  function downloadGrants() {
+    const database = new DatabaseSync(databasePath, { readOnly: true });
+    try { return database.prepare("SELECT * FROM private_downloads ORDER BY id").all(); }
+    finally { database.close(); }
+  }
+
+  const first = await savedAdventure();
+  const second = await savedAdventure();
+  assert.notEqual(first.selection.session_id, second.selection.session_id);
+  assert.equal(first.selection.branch_id, second.selection.branch_id);
+  const anotherSave = await saveCombined(fixture, first.head, "request:download-scope-other-save");
+  assert.notEqual(anotherSave, first.selection.save_id);
+  const review = await fixture.post("/private-export-review", first.selection);
+  assert.equal(review.status, 200);
+  const download = /download:[0-9a-f-]{36}/u.exec(await review.text())?.[0];
+  assert.ok(download);
+
+  const grants = downloadGrants();
+  assert.equal(grants.length, 1);
+  const before = fixtureRows(databasePath);
+  for (const wrong of [second.selection, { ...first.selection, save_id: anotherSave }]) {
+    const rejected = await fixture.post("/private-export", { ...wrong, download });
+    assert.equal(rejected.status, 404);
+    assert.equal(rejected.headers.get("content-disposition"), null);
+    assert.equal(z.object({ ok: z.literal(false), error: outcome }).parse(await rejected.json()).error.status, "VALIDATION_FAILED");
+    assert.deepEqual(downloadGrants(), grants);
+    assert.deepEqual(fixtureRows(databasePath), before);
+  }
+
+  const file = await fixture.post("/private-export", { ...first.selection, download });
+  assert.equal(file.status, 200);
+  assert.match(file.headers.get("content-disposition") ?? "", /^attachment;/u);
+  assert.ok((await file.arrayBuffer()).byteLength > 0);
+  assert.deepEqual(downloadGrants(), []);
+  assert.deepEqual(fixtureRows(databasePath), before);
+});
+
 for (const profile of ["fixture-line", "fixture-character", "heidi"] as const) {
   void test("private portable " + profile + " round trip transfers committed state and denies stale access", async (t) => {
     const sourceDir = mkdtempSync(join(tmpdir(), "zirp-transfer-source-"));
