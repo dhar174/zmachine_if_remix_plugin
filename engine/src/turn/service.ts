@@ -41,8 +41,8 @@ import { interactionAnchorDigest, interactionEffects, isInteractiveRemix, planGe
 import { persistedTransitionValid } from "../world/history.ts";
 import { advanceGenericRemixOnNativePlay, applyGenericRemixTransition, genericRemixEffects,
   projectGenericRemixContext, resolveCurrentAnchor } from "./generic-remix.ts";
-import { defaultNativeInspectionProvider, extractQuetzalUmem, genericRoomTracking, indexZ5Story, qualifyGenericRoomInspection,
-  verifiedInformSynonyms, Z5StoryIndexCache } from "./z5-inspector.ts";
+import { canInspectVisibleAliasFixture, defaultNativeInspectionProvider, extractQuetzalUmem, genericRoomTracking,
+  indexZ5Story, inspectVisibleAliasFixture, qualifyGenericRoomInspection, verifiedInformSynonyms, Z5StoryIndexCache } from "./z5-inspector.ts";
 import type { GenericNativeInspection, NativeInspectionProvider, RetainedStoryProfile, StoryProfilePublication, Z5StoryIndex } from "./z5-inspector.ts";
 import { NativeRelocation, NativeRelocationEvent, relocationCapability } from "../native/relocation-contract.ts";
 import { brassKeyRelocation, observeRelocation, relocationCoverage, relocationDeclaredEffects, nativeInventoryPlanningEntities } from "../native/relocation.ts";
@@ -800,6 +800,14 @@ export class TurnService {
     const genericEditAvailable = Boolean(modifiedGeneric && editor && pending !== "halted");
     const genericContext = generic ? projectGenericRemixContext(image, genericInfo?.inspection, editor, genericInfo?.legacyCandidate, modifiedGeneric && !draft) : undefined;
     const overlayActive = Boolean(image.generic_remix?.active_overlay_room);
+    const genericInspection = genericInfo?.inspection;
+    const playObjects = modifiedGeneric && !editor && !overlayActive && pending === "line" &&
+      genericInspection && canInspectVisibleAliasFixture(checkpoint) && validateImage(image, this.executor).ok
+      ? (() => {
+        const source = this.inspectionSource(access, checkpoint.story_sha256);
+        return source && inspectVisibleAliasFixture(source.story, nativePayload.parse(image.native).checkpoint,
+          checkpoint, genericInspection, source.profile);
+      })() : undefined;
     const canAuthorRemixRules = Boolean(genericEditAvailable && !draft && genericContext &&
       (genericContext.room_entities.length > 0 || overlayActive || genericContext.remix_inventory.length > 0) &&
       (genericContext.location_scope !== "checkpoint" || !image.generic_remix?.checkpoint_suspended));
@@ -820,10 +828,10 @@ export class TurnService {
         return [observation.text, ...(observation.status ? [observation.status] : [])];
       })() } : {}),
       ...(openingPresentation ? { opening_presentation: openingPresentation } : {}),
-      ...(genericInfo?.inspection ? { native_inspection: editor ? {
-        ...genericInfo.inspection, object_visibility: "unverified" as const,
+      ...(genericInspection ? { native_inspection: editor ? {
+        ...genericInspection, object_visibility: "unverified" as const,
       } : {
-        ...genericInfo.inspection, object_visibility: "withheld" as const, visible_objects: [], inventory: [],
+        ...genericInspection, ...(playObjects ?? { object_visibility: "withheld", visible_objects: [], inventory: [] }),
       } } : {}),
       ...(nativeVocabulary !== undefined ? { native_vocabulary: nativeVocabulary } : {}),
       ...(genericContext ? { generic_remix: genericContext } : {}),
