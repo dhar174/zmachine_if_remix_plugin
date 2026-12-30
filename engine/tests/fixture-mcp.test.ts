@@ -11,11 +11,12 @@ import type { IncomingMessage } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import { Readable } from "node:stream";
 import { test } from "node:test";
 import { z } from "zod";
 import { Authority } from "../src/auth/authority.ts";
 import { OwnerId, RequestIdentity, canonicalDigest, canonicalJson } from "../src/contracts.ts";
-import { decodePortable, encodePortable, importedSession } from "../src/fixture/portable-session.ts";
+import { decodePortable, encodePortable, importedSession, portableBytes } from "../src/fixture/portable-session.ts";
 import { compilerView, fixtureContext, receiptView } from "../src/fixture/session-contracts.ts";
 import { publicReference, redactPlayerWarnings } from "../src/fixture/context.ts";
 import { checkNarration, groundedReceipt } from "../src/fixture/narration.ts";
@@ -113,7 +114,7 @@ async function harness(directory: string, browserEnabled = true, fault?: (point:
     const raw = await rpc("tools/call", { name, arguments: args }, token);
     return z.object({ structuredContent: z.object({ version: z.literal(version), result: z.unknown() }) }).parse(raw).structuredContent.result;
   }
-  function browserRequest(path: string, method: string, browser: string, requestOrigin: string, body?: string | Buffer,
+  function browserRequest(path: string, method: string, browser: string, requestOrigin: string, body?: string | Buffer | Buffer[],
     extra: Record<string, string> = {}) {
     return new Promise<Response>((resolve, reject) => {
       const call = request(base + path, { method,
@@ -133,7 +134,11 @@ async function harness(directory: string, browserEnabled = true, fault?: (point:
       });
       call.on("error", reject);
       if (extra.expect === "100-continue") call.flushHeaders();
-      else call.end(body);
+      else if (Array.isArray(body)) {
+        assert.equal(call.hasHeader("content-length"), false);
+        call.setTimeout(5_000, () => call.destroy(new Error("Streamed upload timed out.")));
+        Readable.from(body).pipe(call);
+      } else call.end(body);
     });
   }
   function post(path: string, payload: Record<string, unknown>, browser = "owner", requestOrigin = origin) {
@@ -164,6 +169,10 @@ async function harness(directory: string, browserEnabled = true, fault?: (point:
     upload(path: string, bytes: Buffer, browser = "owner", headers: Record<string, string> = {}) {
       return browserRequest(path, "POST", browser, origin, bytes, { "content-type": "application/octet-stream",
         "x-csrf-token": "csrf-" + browser, "x-upload-consent": "yes", "content-length": String(bytes.length), ...headers });
+    },
+    streamUpload(path: string, chunks: Buffer[], headers: Record<string, string>) {
+      return browserRequest(path, "POST", "owner", origin, chunks, { "content-type": "application/octet-stream",
+        "x-csrf-token": "csrf-owner", "x-upload-consent": "yes", "transfer-encoding": "chunked", ...headers });
     },
     launch: () => reference("/fixture-launch", {}, /launch:[0-9a-f-]{36}/u),
     async approve({ candidate_id, diff_digest }: z.infer<typeof prepared>) {
@@ -3281,6 +3290,62 @@ void test("private story staging preserves the owner quota across restart and re
   assert.ok(!fullAgain.ok);
   assert.equal(fullAgain.error.status, "ABORTED");
   assert.deepEqual(ownerHandles(owner), [replacement, ...remaining].sort());
+});
+
+void test("private portable import rejects a streamed oversize body and preserves the same import request", async (t) => {
+  const sourceDir = mkdtempSync(join(tmpdir(), "zirp-portable-stream-source-"));
+  const targetDir = mkdtempSync(join(tmpdir(), "zirp-portable-stream-target-"));
+  const targetPath = join(targetDir, "fixture.sqlite");
+  const source = await harness(sourceDir, true, undefined, "native-z5", Date.now, true, false);
+  const target = await harness(targetDir, true, undefined, "native-z5", Date.now, true, false);
+  t.after(async () => {
+    await source.close();
+    await target.close();
+    rmSync(sourceDir, { recursive: true, force: true });
+    rmSync(targetDir, { recursive: true, force: true });
+  });
+
+  const story = storyBytes();
+  const launch = take(source.service.uploadPrivateStory(owner, "open", story));
+  const ref = await activateFixture(source, await source.open(launch));
+  const { head } = context.parse(await source.call("get_turn_context", ref)).context;
+  const saveId = await saveCombined(source, head, "request:portable-stream-save");
+  const access = { owner_id: owner, session_id: ref.session_id, branch_id: ref.branch_id };
+  const grant = take(source.service.authorizePrivateDownload(access, saveId));
+  const archive = take(source.service.exportPrivateSession(access, saveId, grant));
+
+  const handle = take(target.service.uploadPrivateStory(owner, "combined", story));
+  const headers = { "x-story-handle": handle, "x-import-request": randomUUID() };
+  const importSession = t.mock.method(target.service, "importPrivateSession");
+  const transferRows = () => {
+    const database = new DatabaseSync(targetPath, { readOnly: true });
+    try {
+      const uploads = database.prepare("SELECT id FROM private_uploads ORDER BY id").all().map(({ id }) => id);
+      const imported = database.prepare("SELECT count(*) AS total FROM private_imports").get()?.total;
+      return { uploads, imported };
+    } finally { database.close(); }
+  };
+
+  const before = fixtureRows(targetPath);
+  const part = Buffer.alloc(portableBytes / 64);
+  const tooLarge = await target.streamUpload("/private-import", [...new Array<Buffer>(64).fill(part), Buffer.alloc(1)], headers);
+  assert.equal(tooLarge.status, 413, await tooLarge.clone().text());
+  assert.deepEqual(await tooLarge.json(), { error: "REQUEST_LIMIT" });
+  assert.equal(importSession.mock.callCount(), 0);
+  assert.deepEqual(transferRows(), { uploads: [handle], imported: 0 });
+  assert.deepEqual(fixtureRows(targetPath), before);
+
+  const midpoint = Math.floor(archive.length / 2);
+  const imported = await target.streamUpload("/private-import", [archive.subarray(0, midpoint), archive.subarray(midpoint)], headers);
+  assert.equal(imported.status, 200, await imported.clone().text());
+  const { value } = z.object({ ok: z.literal(true), value: importedSession }).parse(await imported.json());
+  assert.equal(importSession.mock.callCount(), 1);
+  assert.ok(importSession.mock.calls[0]?.arguments[3].equals(archive));
+  assert.deepEqual(transferRows(), { uploads: [], imported: 1 });
+  const importedHead = publishedImage(targetPath).snapshot.head;
+  assert.equal(importedHead.owner_id, owner);
+  assert.equal(importedHead.session_id, value.head.session_id);
+  assert.equal(importedHead.branch_id, value.head.branch_id);
 });
 
 for (const profile of ["fixture-line", "fixture-character", "heidi"] as const) {
