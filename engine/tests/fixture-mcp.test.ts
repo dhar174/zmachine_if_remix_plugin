@@ -3662,6 +3662,73 @@ void test("inline Z5 MCP relay protects the picker, bounds transfers and recover
 
 const pickerResponse = z.object({ structuredContent: z.object({ result: z.unknown() }) });
 
+void test("inline Z5 upload rolls back an interrupted SQLite publication and retries once", async (t) => {
+  const directory = mkdtempSync(join(tmpdir(), "zirp-inline-z5-publication-"));
+  const path = join(directory, "fixture.sqlite");
+  const open = () => harness(directory, true, undefined, "native-z5", Date.now, true, false, undefined, true, true);
+  let fixture = await open();
+  t.after(async () => {
+    await fixture.close();
+    rmSync(directory, { recursive: true, force: true });
+  });
+
+  const bytes = storyBytes();
+  const existing = take(await fixture.service.uploadBeta(owner, randomUUID(), "original", bytes));
+  const publicationState = () => {
+    const database = new DatabaseSync(path, { readOnly: true });
+    try {
+      const tables = ["private_stories", "beta_adventures", "fixture_records", "active_lineage", "active_lineage_meta", "story_profiles"];
+      return Object.fromEntries(tables.map((table) => [table, database.prepare("SELECT * FROM " + table + " ORDER BY rowid").all()]));
+    } finally { database.close(); }
+  };
+  const before = [fixtureRows(path), publicationState()];
+  const writes = t.mock.method(SQLiteTurns.prototype, "saveFixtureRecord");
+  const database = new DatabaseSync(path);
+  try {
+    // Fail the final session marker only after the story and published head have been staged.
+    database.exec(`CREATE TRIGGER test_fail_inline_publication BEFORE INSERT ON fixture_records
+      WHEN NEW.area = 'session'
+        AND EXISTS (SELECT 1 FROM private_stories WHERE branch = NEW.key)
+        AND EXISTS (SELECT 1 FROM heads JOIN checkpoints ON checkpoints.id = heads.checkpoint
+                    WHERE heads.branch = NEW.key AND checkpoints.published = 1)
+        AND EXISTS (SELECT 1 FROM active_lineage_meta WHERE branch = NEW.key)
+      BEGIN SELECT RAISE(ABORT, 'test upload publication failure'); END`);
+  } finally { database.close(); }
+
+  const launch = await fixture.rpc("tools/call", { name: "open_z5_picker", arguments: { version } });
+  const picker = z.object({ _meta: z.object({ upload_capability: z.string() }) }).parse(launch);
+  const identity = { version, upload_id: randomUUID(), choice: "original", sha256: createHash("sha256").update(bytes).digest("hex") };
+  const finish = { ...identity, capability: picker._meta.upload_capability };
+  for (let offset = 0; offset < bytes.length; offset += chunkBytes) {
+    const chunk = bytes.subarray(offset, offset + chunkBytes);
+    assert.equal(uploadProgress.parse(await fixture.call("append_z5_chunk", {
+      ...finish, offset, size: bytes.length, data: chunk.toString("base64"),
+    })).next_offset, offset + chunk.length);
+  }
+  const failed = z.object({ status: z.string(), retry: z.string() }).parse(await fixture.call("finish_z5_upload", finish));
+  assert.deepEqual(failed, { status: "ABORTED", retry: "same_request" });
+  const failedMarker = writes.mock.calls.find(({ arguments: [area] }) => area === "session");
+  assert.match(String(failedMarker?.error), /test upload publication failure/u);
+  assert.deepEqual([fixtureRows(path), publicationState()], before);
+  assert.equal(uploadProgress.parse(await fixture.call("get_z5_upload_status", identity)).next_offset, bytes.length);
+
+  const recoveredDatabase = new DatabaseSync(path);
+  try { recoveredDatabase.exec("DROP TRIGGER test_fail_inline_publication"); } finally { recoveredDatabase.close(); }
+  const opened = uploadComplete.parse(await fixture.call("finish_z5_upload", finish));
+  assert.notEqual(opened.adventure.session_id, existing.original.session_id);
+  const committed = publicationState();
+  assert.equal(committed["beta_adventures"]?.length, 2);
+  const committedRows = fixtureRows(path);
+  assert.deepEqual(await fixture.call("finish_z5_upload", finish), opened);
+  assert.deepEqual([fixtureRows(path), publicationState()], [committedRows, committed]);
+  await fixture.close();
+  fixture = await open();
+  // Startup deliberately invalidates old authority epochs. The upload receipt and publication still survive.
+  const reopenedRows = fixtureRows(path);
+  assert.deepEqual(await fixture.call("get_z5_upload_status", identity), opened);
+  assert.deepEqual([fixtureRows(path), publicationState()], [reopenedRows, committed]);
+});
+
 void test("inline Z5 picker Upload & open recovers a lost finish response without replaying chunks", async () => {
   const directory = mkdtempSync(join(tmpdir(), "zirp-picker-lost-finish-"));
   const fixture = await harness(directory, true, undefined, "native-z5", Date.now, true, false, undefined, true, true);
