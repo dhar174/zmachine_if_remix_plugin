@@ -6068,6 +6068,60 @@ void test("A38 exact transcript links remain bound to one same-owner adventure",
   assert.deepEqual(fixtureRows(databasePath), before);
 });
 
+void test("A38 approval for one same-owner draft cannot authorize a pending change in another", async (t) => {
+  const story = readFileSync(new URL("../../tests/fixtures/zmachine/two-room/two-room.z5", import.meta.url));
+  const directory = mkdtempSync(join(tmpdir(), "zirp-approval-session-scope-"));
+  const databasePath = join(directory, "fixture.sqlite");
+  const fixture = await harness(directory, true, undefined, "native-z5", Date.now, true, false, undefined, true);
+  t.after(async () => {
+    await fixture.close();
+    rmSync(directory, { recursive: true, force: true });
+  });
+
+  const read = async (ref: { session_id: string; branch_id: string }) =>
+    context.parse(await fixture.call("get_turn_context", { version, ...ref })).context;
+  const name = "Sunlit Courtyard";
+  async function stageDraft() {
+    const { modified } = take(await fixture.service.uploadBeta(owner, randomUUID(), "edit", story));
+    const draft = await read(modified);
+    assert.equal(draft.state, "draft");
+    assert.equal(draft.mode, "EDITOR");
+    const request = {
+      version,
+      target: { ...draft.head, request_id: "request:approval-session-scope" },
+      action: { kind: "presentation.opening", name },
+    };
+    const candidate = prepared.parse(await fixture.call("prepare_turn", request));
+    return { modified, draft, candidate, commit: { ...request, ...candidate } };
+  }
+
+  const first = await stageDraft();
+  const second = await stageDraft();
+  assert.notEqual(first.modified.session_id, second.modified.session_id);
+  assert.notEqual(first.candidate.candidate_id, second.candidate.candidate_id);
+  await fixture.approve(first.candidate);
+
+  const before = fixtureRows(databasePath);
+  const rebound = { ...second.commit, ...first.candidate };
+  assert.equal(outcome.parse(await fixture.call("commit_turn", rebound)).status, "VALIDATION_FAILED");
+  assert.equal(outcome.parse(await fixture.call("commit_turn", second.commit)).status, "NEEDS_APPROVAL");
+  assert.deepEqual(fixtureRows(databasePath), before);
+
+  const firstReceipt = receipt.parse(await fixture.call("commit_turn", first.commit)).receipt;
+  assert.equal(firstReceipt.status, "COMMITTED");
+  assert.equal(firstReceipt.opening_presentation?.name, name);
+  const firstPublished = await read(first.modified);
+  assert.equal(firstPublished.head.expected_revision, first.draft.head.expected_revision + 1);
+  assert.deepEqual(await read(second.modified), second.draft);
+
+  await fixture.approve(second.candidate);
+  const secondReceipt = receipt.parse(await fixture.call("commit_turn", second.commit)).receipt;
+  assert.equal(secondReceipt.status, "COMMITTED");
+  assert.equal(secondReceipt.opening_presentation?.name, name);
+  assert.equal((await read(second.modified)).head.expected_revision, second.draft.head.expected_revision + 1);
+  assert.deepEqual(await read(first.modified), firstPublished);
+});
+
 void test("#120 preserves lineage-aware exact native transcript, authenticated browser view, and generic narration grounding", async () => {
   const story = readFileSync(new URL("../../tests/fixtures/zmachine/two-room/two-room.z5", import.meta.url));
   const directory = mkdtempSync(join(tmpdir(), "zirp-issue-120-"));
