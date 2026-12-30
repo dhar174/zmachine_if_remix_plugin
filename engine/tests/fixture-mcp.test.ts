@@ -3662,6 +3662,46 @@ void test("inline Z5 MCP relay protects the picker, bounds transfers and recover
 
 const pickerResponse = z.object({ structuredContent: z.object({ result: z.unknown() }) });
 
+void test("inline Z5 picker reuses only the expired slot at capacity", () => {
+  const start = 1_000;
+  let now = start;
+  const unexpectedServiceCall = () => assert.fail("Staging must not call the upload service.");
+  const pool = inlineZ5Upload({ uploadBeta: unexpectedServiceCall, recoverBetaUpload: unexpectedServiceCall }, () => now);
+  const bytes = Buffer.alloc(64);
+  const sha256 = createHash("sha256").update(bytes).digest("hex");
+
+  const stage = (player: z.infer<typeof OwnerId>) => {
+    const capability = pool.issue(player);
+    assert.ok(capability);
+    const identity = { upload_id: randomUUID(), choice: "original" as const, sha256 };
+    const segment = { ...identity, capability, offset: 0, size: bytes.length,
+      data: bytes.subarray(0, 4).toString("base64") };
+    assert.equal(take(pool.append(player, segment)).next_offset, 4);
+    return { player, identity, segment };
+  };
+
+  const oldest = stage(owner);
+  now++;
+  const remaining = [other, OwnerId.parse("owner:third"), OwnerId.parse("owner:fourth")].map(stage);
+  const waiting = OwnerId.parse("owner:waiting");
+  const staged = { ok: true, value: { status: "UPLOAD_PROGRESS", next_offset: 4 } };
+  const oldestExpiry = start + 5 * 60 * 1000;
+  now = oldestExpiry - 1;
+  assert.equal(pool.issue(waiting), undefined);
+  assert.deepEqual(pool.status(oldest.player, oldest.identity), staged);
+
+  now = oldestExpiry;
+  stage(waiting);
+  const expired = pool.append(oldest.player, oldest.segment);
+  assert.ok(!expired.ok);
+  assert.equal(expired.error.status, "VALIDATION_FAILED");
+  assert.equal(pool.issue(oldest.player), undefined);
+  for (const { player, identity, segment } of remaining) {
+    assert.deepEqual(pool.status(player, identity), staged);
+    assert.equal(take(pool.append(player, { ...segment, offset: 4 })).next_offset, 8);
+  }
+});
+
 void test("inline Z5 upload rolls back an interrupted SQLite publication and retries once", async (t) => {
   const directory = mkdtempSync(join(tmpdir(), "zirp-inline-z5-publication-"));
   const path = join(directory, "fixture.sqlite");
