@@ -3239,6 +3239,50 @@ void test("private story streaming enforces the upload limit before story proces
   assert.deepEqual(stagedUploads(), [{ id, owner, purpose: "open", size: story.length }]);
 });
 
+void test("private story staging preserves the owner quota across restart and reuses an expired slot", async (t) => {
+  const directory = mkdtempSync(join(tmpdir(), "zirp-private-story-quota-"));
+  const databasePath = join(directory, "fixture.sqlite");
+  const started = Date.now();
+  let now = started;
+  const open = () => harness(directory, true, undefined, "native-z5", () => now, true, false);
+  let fixture = await open();
+  t.after(async () => {
+    await fixture.close();
+    rmSync(directory, { recursive: true, force: true });
+  });
+
+  const story = storyBytes();
+  const oldest = take(fixture.service.uploadPrivateStory(owner, "open", story));
+  now++;
+  const remaining = Array.from({ length: 7 }, () => take(fixture.service.uploadPrivateStory(owner, "combined", story)));
+  const otherUpload = take(fixture.service.uploadPrivateStory(other, "open", story));
+  const ownerHandles = (id: z.infer<typeof OwnerId>) => {
+    const database = new DatabaseSync(databasePath, { readOnly: true });
+    try {
+      return database.prepare("SELECT id FROM private_uploads WHERE owner=? ORDER BY id").all(id).map((row) => row.id);
+    } finally { database.close(); }
+  };
+
+  const expires = started + 3_600_000;
+  now = expires - 1;
+  await fixture.close();
+  fixture = await open();
+  const full = fixture.service.uploadPrivateStory(owner, "open", story);
+  assert.ok(!full.ok);
+  assert.equal(full.error.status, "ABORTED");
+  assert.deepEqual(ownerHandles(owner), [oldest, ...remaining].sort());
+  assert.deepEqual(ownerHandles(other), [otherUpload]);
+
+  now = expires;
+  const replacement = take(fixture.service.uploadPrivateStory(owner, "open", story));
+  assert.deepEqual(ownerHandles(owner), [replacement, ...remaining].sort());
+  assert.deepEqual(ownerHandles(other), [otherUpload]);
+  const fullAgain = fixture.service.uploadPrivateStory(owner, "combined", story);
+  assert.ok(!fullAgain.ok);
+  assert.equal(fullAgain.error.status, "ABORTED");
+  assert.deepEqual(ownerHandles(owner), [replacement, ...remaining].sort());
+});
+
 for (const profile of ["fixture-line", "fixture-character", "heidi"] as const) {
   void test("private portable " + profile + " round trip transfers committed state and denies stale access", async (t) => {
     const sourceDir = mkdtempSync(join(tmpdir(), "zirp-transfer-source-"));
