@@ -3,8 +3,9 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import { genericIdentity, runGeneric } from "../src/native/generic.ts";
-import { decodeZString, detectDynamicRoomReuse, extractQuetzalUmem, extractStatusHeadline, indexZ5Story,
-  inspectZ5Checkpoint, qualifyGenericRoomInspection, Z5StoryIndexCache } from "../src/turn/z5-inspector.ts";
+import { decodeZString, detectDynamicRoomReuse, extractQuetzalUmem, extractStatusHeadline, genericRoomTracking, indexZ5Story,
+  inspectZ5Checkpoint, qualifyGenericRoomInspection, readInformNameAddresses, verifiedInformSynonyms,
+  Z5StoryIndexCache } from "../src/turn/z5-inspector.ts";
 import { advanceGenericRemixOnNativePlay, applyGenericRemixTransition, applyScenePresentation,
   genericRemixNativeAdvanceConsistent, historicalGenericRemixNativeAdvanceConsistent,
   legacyGenericRemixNativeAdvanceConsistent, resolveCurrentAnchor } from "../src/turn/generic-remix.ts";
@@ -12,6 +13,7 @@ import type { GenericRemixState } from "../src/turn/generic-remix-contracts.ts";
 import type { RetainedStoryProfile } from "../src/turn/z5-inspector.ts";
 
 const twoRoomPath = new URL("../../tests/fixtures/zmachine/two-room/two-room.z5", import.meta.url);
+const pinnedFixturePath = new URL("../../tests/fixtures/zmachine/fixture.z5", import.meta.url);
 
 function makeQuetzal(memory: Buffer): string {
   const umemLen = memory.length;
@@ -141,20 +143,145 @@ void test("Z5 StoryProfile reuses bounded static analysis without caching runtim
   assert.equal(indexZ5Story(Buffer.alloc(64), undefined, profile), undefined);
   assert.deepEqual([reads, writes], [2, 1]);
 
-  for (const corrupt of [{ build: "obsolete" }, { version: -1 }, { body: "{" },
-    { body: JSON.stringify({ ...original, globals: 65535 }) }, { body: " ".repeat(512 * 1024 + 1) }]) {
+  for (const corrupt of [{ build: "obsolete" }, { version: 2 }, { body: "{" },
+    { body: JSON.stringify({ ...original, globals: 65535 }) },
+    { body: JSON.stringify({ ...original, fingerprint: { ...original.fingerprint, turn_counter_global: 2 } }) },
+    { body: " ".repeat(512 * 1024 + 1) }]) {
     assert.ok(row);
     row = { ...row, ...corrupt };
     profile.cache = new Z5StoryIndexCache();
     assert.deepEqual(indexZ5Story(story, digest, profile), original);
   }
-  assert.deepEqual([reads, writes], [7, 6]);
+  assert.deepEqual([reads, writes], [8, 7]);
   profile.cache.forget(profile.key);
   assert.equal(profile.cache.get(profile.key, digest), undefined);
   assert.deepEqual(indexZ5Story(story, digest, profile), original);
-  assert.deepEqual([reads, writes], [8, 6]);
-  assert.notEqual(indexZ5Story(different, undefined, profile)?.story_sha256, digest);
   assert.deepEqual([reads, writes], [9, 7]);
+  assert.notEqual(indexZ5Story(different, undefined, profile)?.story_sha256, digest);
+  assert.deepEqual([reads, writes], [10, 8]);
+});
+
+void test("Z5 intake separates compiler header markers from qualified library metadata", () => {
+  for (const [path, serial] of [[twoRoomPath, "261215"], [pinnedFixturePath, "261022"]] as const) {
+    const index = indexZ5Story(readFileSync(path));
+    assert.equal(index?.compiler, "inform6");
+    assert.equal(index.compiler_version, "6.44");
+    assert.deepEqual(index.fingerprint, {
+      release: 1, serial, library: "inform6_standard", library_version: "6.12.8",
+      turn_counter_global: 13, parser_profile: "inform_standard",
+    });
+  }
+
+  const different = Buffer.from(readFileSync(twoRoomPath));
+  different.writeUInt16BE(42, 0x02);
+  const headerOnly = indexZ5Story(different);
+  assert.equal(headerOnly?.compiler_version, "6.44");
+  assert.deepEqual(headerOnly.fingerprint, {
+    release: 42, serial: "261215", library: "unknown", library_version: null,
+    turn_counter_global: null, parser_profile: "unknown",
+  });
+
+  // Node's ASCII decoder strips high bits, which could turn these bytes into false markers.
+  different[0x12] = 0xb2;
+  different[0x3c] = 0xb6;
+  const unrecognized = indexZ5Story(different);
+  assert.equal(unrecognized?.compiler, "generic_v5");
+  assert.equal(unrecognized.compiler_version, undefined);
+  assert.deepEqual(unrecognized.fingerprint, { ...headerOnly.fingerprint, serial: null });
+});
+
+void test("Z5 StoryProfile indexes dictionary-backed object names only for exact verified Inform layouts", () => {
+  const story = readFileSync(pinnedFixturePath);
+  let publication: { version: number; body: string } | undefined;
+  let writes = 0;
+  const profile: RetainedStoryProfile = {
+    key: "inform-object-names", cache: new Z5StoryIndexCache(),
+    read: (_sha, _build, version) => publication?.version === version ? publication.body : undefined,
+    retain: (index, value) => { writes++; publication = value; profile.cache.remember(profile.key, index); },
+  };
+  const index = indexZ5Story(story, undefined, profile);
+  assert.ok(index);
+  assert.deepEqual(index.object_names.find(({ object_number }) => object_number === 30)?.synonyms, ["brass", "key"]);
+  assert.deepEqual(index.object_names.find(({ object_number }) => object_number === 35)?.synonyms, ["basalt", "pedestal", "anchor"]);
+  assert.equal(indexZ5Story(story, undefined, profile), index);
+
+  profile.cache = new Z5StoryIndexCache();
+  assert.deepEqual(indexZ5Story(story, undefined, profile), index);
+  assert.equal(writes, 1);
+
+  const different = Buffer.from(story);
+  different.writeUInt16BE(42, 0x02);
+  const unverified = indexZ5Story(different);
+  assert.deepEqual(unverified?.object_names, []);
+  assert.ok(unverified?.vocabulary.includes("brass"));
+});
+
+void test("Z5 Inform name verification rejects invalid property tables or changed dictionary references", () => {
+  const story = readFileSync(pinnedFixturePath);
+  const index = indexZ5Story(story);
+  assert.ok(index);
+  const memory = story.subarray(0, index.dynamic);
+  const object = 30;
+  const pointer = index.objects + 126 + (object - 1) * 14 + 12;
+  const nameAddresses = readInformNameAddresses(memory, index, object);
+  assert.ok(nameAddresses);
+  assert.equal(nameAddresses.length, 2);
+  assert.deepEqual(verifiedInformSynonyms(story, memory, index, object), ["brass", "key"]);
+
+  const property = memory.readUInt16BE(pointer);
+  const [brass, key] = nameAddresses as [number, number];
+  const start = memory.indexOf(Buffer.from([brass >> 8, brass & 255, key >> 8, key & 255]), property);
+  assert.ok(start > property + 1);
+  assert.equal(memory[start - 2], 0x81);
+  assert.equal(memory[start - 1], 0x84);
+  assert.equal(memory[start + 4], 0);
+  for (const damage of [
+    (b: Buffer) => b.writeUInt16BE(pointer, pointer),
+    (b: Buffer) => b.writeUInt16BE(index.dynamic, pointer),
+    (b: Buffer) => b.writeUInt8(4, start - 1),
+    (b: Buffer) => b.writeUInt8(0x85, start - 1),
+    (b: Buffer) => b.writeUInt8(1, start + 4),
+  ]) {
+    const changed = Buffer.from(memory);
+    damage(changed);
+    assert.equal(readInformNameAddresses(changed, index, object), undefined);
+    assert.equal(verifiedInformSynonyms(story, changed, index, object), undefined);
+  }
+  for (const address of [brass + 1, key, index.dynamic - 1]) {
+    const changed = Buffer.from(memory);
+    changed.writeUInt16BE(address, start);
+    assert.deepEqual(readInformNameAddresses(changed, index, object), [address, key]);
+    assert.equal(verifiedInformSynonyms(story, changed, index, object), undefined);
+  }
+  assert.equal(verifiedInformSynonyms(story, memory.subarray(0, -1), index, object), undefined);
+});
+
+void test("Z5 Inform synonym projection derives words from exact story bytes after a corrupt cold profile hit", () => {
+  const story = readFileSync(pinnedFixturePath);
+  const keyObject = 30;
+  const profile: RetainedStoryProfile = {
+    key: "corrupt-object-names", cache: new Z5StoryIndexCache(),
+    read: () => undefined,
+    retain: () => undefined,
+  };
+  const canonical = indexZ5Story(story, undefined, profile);
+  assert.ok(canonical);
+  assert.ok(canonical.vocabulary.includes("pedestal"));
+  const wrongAlphabet = "z".repeat(26);
+  const corrupt = { ...canonical, alphabets: [wrongAlphabet, ...canonical.alphabets.slice(1)],
+    object_names: canonical.object_names.map((entry) => entry.object_number === keyObject
+      ? { ...entry, synonyms: ["brass", "pedestal"] } : entry) };
+  profile.read = () => JSON.stringify(corrupt);
+  const restored = indexZ5Story(story, canonical.story_sha256, profile);
+  assert.ok(restored);
+  assert.equal(restored.alphabets[0], wrongAlphabet);
+  assert.deepEqual(restored.object_names.find(({ object_number }) => object_number === keyObject)?.synonyms,
+    ["brass", "pedestal"]);
+  const memory = story.subarray(0, restored.dynamic);
+  assert.deepEqual(verifiedInformSynonyms(story, memory, restored, keyObject), ["brass", "key"]);
+  const different = Buffer.from(story);
+  different.writeUInt16BE(42, 0x02);
+  assert.equal(verifiedInformSynonyms(different, memory, restored, keyObject), undefined);
 });
 
 void test("Z5 StoryProfile restores vocabulary expanded by Unicode lowercasing", () => {
@@ -194,12 +321,20 @@ void test("Z5 inspector decodes two-room Inform 6 story, tracks revisits, and de
   assert.ok(index.vocabulary.includes("south"));
   assert.ok(index.vocabulary.includes("look"));
 
+  const identity = genericIdentity(index.story_sha256);
+  assert.equal(genericRoomTracking(identity), "qualified");
+  assert.equal(genericRoomTracking({ ...identity, story_sha256: "f".repeat(64) }), "checkpoint_only");
+  assert.equal(genericRoomTracking({ ...identity, runtime_build: "other" }), "checkpoint_only");
+  assert.equal(genericRoomTracking({ ...identity, adapter_build: "other" }), "checkpoint_only");
+  assert.equal(genericRoomTracking({ ...identity, checkpoint_format: "other" }), "unavailable");
+  assert.equal(genericRoomTracking(), "unknown");
+  assert.equal(qualifyGenericRoomInspection(undefined, identity), undefined);
+
   const open = runGeneric(story, { kind: "bootstrap" });
   const start = inspectZ5Checkpoint(story, open.checkpoint);
   assert.ok(start);
   assert.equal(start.room.status, "verified");
   assert.equal(start.room.short_name, "Stone Courtyard");
-  const identity = genericIdentity(index.story_sha256);
   assert.equal(qualifyGenericRoomInspection(start, identity)?.room.status, "verified");
   assert.equal(qualifyGenericRoomInspection(start, { ...identity,
     adapter_build: "b8a1d6fee84c22c094d05963ffa688c88ccee99edf22cdf45c196a2546c749cd" })?.room.status, "verified");
@@ -287,6 +422,10 @@ void test("Z5 inspector supports Inform 6.33 G00 + G03 layout and ZIL ROOMS cont
     story.writeUInt16BE(2, globals); // HERE = Harbor
   });
   const mem1 = Buffer.from(zil.story.subarray(0, zil.dynamic));
+  const zilIndex = indexZ5Story(zil.story);
+  assert.equal(zilIndex?.compiler, "generic_v5");
+  assert.equal(zilIndex.fingerprint.library, "unknown");
+  assert.equal(zilIndex.fingerprint.turn_counter_global, null);
   const atHarbor = inspectZ5Checkpoint(zil.story, zil.checkpointFor(mem1, "Harbor   Score: 0  Moves: 1"));
   assert.ok(atHarbor);
   assert.equal(atHarbor.compiler, "zil_rooms");

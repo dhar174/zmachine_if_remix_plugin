@@ -14,7 +14,7 @@ import type { ContextMemory, FactSelection, inspectionQuery, NarrationCheck, Nat
 import { OfferAccept } from "../world/rule-contracts.ts";
 import { offerEligible } from "../world/rule-state.ts";
 import { activeFact, remixStateRef } from "../world/model.ts";
-import { heidiStory, isNativeStory, nativePayload, nativeStory, validateStoryBytes } from "../native/checkpoint.ts";
+import { heidiStory, isNativeStory, nativePayload, nativeStory, storyBytes, validateStoryBytes } from "../native/checkpoint.ts";
 import { createNativeFixtureExecutor, nativeContext, openNativeFixture } from "../native/executor.ts";
 import { inspectFixtureObjects, lookupFixtureCapability } from "../native/inspector.ts";
 import { genericAdmission, genericCovered, genericView, isGenericNative } from "../native/generic.ts";
@@ -41,7 +41,8 @@ import { interactionAnchorDigest, interactionEffects, isInteractiveRemix, planGe
 import { persistedTransitionValid } from "../world/history.ts";
 import { advanceGenericRemixOnNativePlay, applyGenericRemixTransition, genericRemixEffects,
   projectGenericRemixContext, resolveCurrentAnchor } from "./generic-remix.ts";
-import { defaultNativeInspectionProvider, indexZ5Story, qualifyGenericRoomInspection, Z5StoryIndexCache } from "./z5-inspector.ts";
+import { defaultNativeInspectionProvider, extractQuetzalUmem, genericRoomTracking, indexZ5Story, qualifyGenericRoomInspection,
+  verifiedInformSynonyms, Z5StoryIndexCache } from "./z5-inspector.ts";
 import type { GenericNativeInspection, NativeInspectionProvider, RetainedStoryProfile, StoryProfilePublication, Z5StoryIndex } from "./z5-inspector.ts";
 import { NativeRelocation, NativeRelocationEvent, relocationCapability } from "../native/relocation-contract.ts";
 import { brassKeyRelocation, observeRelocation, relocationCoverage, relocationDeclaredEffects, nativeInventoryPlanningEntities } from "../native/relocation.ts";
@@ -75,6 +76,7 @@ type FixtureInspection = { context: z.infer<typeof fixtureContext>; receipts: z.
   native_inspection?: z.infer<typeof NativeInspection>; transcript?: z.infer<typeof NativeTranscript> };
 const fixtureCapability = "capability:fixture";
 const nativeInspectionCapability = "capability:fixture-visible-object-inspection";
+const fixtureSynonymCheckpoint = z.object({ payload: z.object({ quetzalB64: z.string() }) });
 const nativeInputCapability = (kind: "line" | "character") => "capability:z5-" + kind;
 const missingCapability = (message: string, code: string, capability: string) =>
   withWhy(failure("CAPABILITY_MISSING", message), { code, rule_ids: [], capability_ids: [capability], evidence_ids: [] });
@@ -261,7 +263,9 @@ export class TurnService {
       const previous = this.privateZ5Beta && this.store.betaUpload(owner, operation);
       if (!previous) return invalid();
       if (previous.upload_digest !== canonicalDigest([sha256, choice])) return conflict();
-      const details = this.betaDetails({ owner_id: owner, session_id: previous.session_id, branch_id: previous.branch_id });
+      const original = { owner_id: owner, session_id: previous.session_id, branch_id: previous.branch_id };
+      const modified = choice === "edit" ? this.store.betaAdventure(original)?.modified : undefined;
+      const details = this.betaDetails(modified ? { ...original, branch_id: modified } : original);
       if (details.ok && choice === "edit" && !details.value.edit_open) {
         return failure("ABORTED", "The Edit draft is not open yet. Retry the same upload.", "same_request");
       }
@@ -439,6 +443,7 @@ export class TurnService {
         opening_editable: Boolean(this.genericOpeningRoot(original)),
         edit_open: beta.edit_open === 1,
         edit_support,
+        room_tracking: (context.ok ? context.value.adventure?.room_tracking : undefined) ?? "unknown",
         play_style_revision: scope.branch_id === beta.modified ? this.readPlayStyle(scope)?.revision ?? "" : "",
         context: context.ok ? context.value : null,
         saves: this.store.betaSaves(scope).map(({ save_id, head }) => ({ save_id, head: this.publicFixtureHead(head) })),
@@ -734,6 +739,7 @@ export class TurnService {
     const generic = isGenericNative(checkpoint);
     const freestyle = beta?.modified === access.branch_id && !draft && mode.value.mode === "PLAY" ? this.selectedFreestyle(access) : undefined;
     const adventure = beta ? { version: access.branch_id === beta.original ? "original" : "modified", generic,
+      room_tracking: genericRoomTracking(checkpoint),
       ...(freestyle ? { freestyle } : {}) } : undefined;
     if (purpose === "native_objects" && generic) return failure("CAPABILITY_MISSING", "Original exposes the story transcript and input boundary only.");
     if (purpose === "native_objects" && !options.expected_head) return invalid();
@@ -1253,9 +1259,30 @@ export class TurnService {
       const view: FixtureInspection = { context, receipts: [] };
       switch (query.kind) {
         case "native_objects": {
-          const result = inspectFixtureObjects(image.checkpoint, nativePayload.parse(image.native).checkpoint, query.object_id, editor);
+          const checkpoint = nativePayload.parse(image.native).checkpoint;
+          const result = inspectFixtureObjects(image.checkpoint, checkpoint, query.object_id, editor);
           if (!result.ok) return result;
           view.native_inspection = result.value;
+          const projection = context.native?.projection;
+          const envelope = fixtureSynonymCheckpoint.safeParse(checkpoint);
+          // This route already verified current head and fixture capability. Match only
+          // objects in its current scene or inventory, even for a specific selector.
+          if (projection && envelope.success) {
+            try {
+              const story = storyBytes();
+              const index = indexZ5Story(story, nativeStory);
+              const memory = index && extractQuetzalUmem(envelope.data.payload.quetzalB64, index.dynamic);
+              if (index && memory) {
+                const visible = new Set([...projection.visible, ...projection.inventory].map(({ id }) => id));
+                view.native_inspection = { ...result.value, objects: result.value.objects.map((object) => {
+                  if (!visible.has(object.legacy_id)) return object;
+                  const number = Number(object.legacy_id.slice("native:object-".length));
+                  const synonyms = verifiedInformSynonyms(story, memory, index, number);
+                  return synonyms ? { ...object, synonyms: [...synonyms] } : object;
+                }) };
+              }
+            } catch { /* The optional synonym data could not be verified. */ }
+          }
           break;
         }
         case "fact":

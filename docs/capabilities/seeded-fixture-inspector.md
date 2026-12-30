@@ -9,11 +9,14 @@ The internal capability record describes its operation, preconditions, read set,
 | Visible objects and player | Existing fixture projection supplies the current room, visible objects, inventory, and player. IDs use `native:<story-sha256>:<object-number>`. Existing `native:object-<number>` aliases work only within this exact fixture capability. |
 | Structural parent | Reported when the parent is also visible, or as a known absence for object zero. Other parents are unknown. A root object is not automatically classified as a room. |
 | Attributes | Authenticated Editor inspection includes the visible vault door's mapped locked and open states. Play returns no mapped attributes. Other attribute semantics remain unknown. |
-| Properties and semantic role | Unknown. The projection does not infer universal meanings from numeric fields. |
+| Parser synonyms | The seeded fixture may return `synonyms` for objects in the current scene or inventory. Each value is a decoded dictionary token referenced by the fixture's verified Inform `name` property. The current checkpoint's references must match the exact story's references. |
+| Other properties and semantic role | Unknown. Numeric field meanings require story-specific evidence. |
 | Player teleport, item relocation, personality takeover | Unsupported. The capability lookup returns `CAPABILITY_MISSING`. |
 | F11 pedestal bridge | Existing separately verified capability, with its own preconditions. [Bridge evidence](../evidence/g4-native-extension-bridge.md) |
 
 The duplicate red and blue tokens have the same display name and different namespaced IDs. A display name does not select either object. An exact ID can select a visible object, while an unavailable or foreign ID yields a generic failure.
+
+Synonyms are parser tokens and may use the dictionary's shortened spelling. Object selection still requires an exact ID. Generic Z5 inspection continues to withhold object synonyms until it has a verified source of current object visibility.
 
 ## Evidence and integration boundary
 

@@ -247,7 +247,7 @@ void test("authenticated native object inspection is scoped, revision-bound and 
       capability: z.object({ id: z.literal("capability:fixture-visible-object-inspection"),
         identity: z.object({ story_sha256: z.string(), runtime_build: z.string(), adapter_build: z.string() }),
         inspector_build: z.string(), write_set: z.array(z.string()) }),
-      objects: z.array(z.object({ id: z.string(), name: z.string(), structural_parent: z.unknown(),
+      objects: z.array(z.object({ id: z.string(), name: z.string(), synonyms: z.array(z.string()).optional(), structural_parent: z.unknown(),
         mapped_attributes: z.record(z.string(), z.boolean()), semantic_role: z.unknown(),
         unmapped_attributes: z.unknown(), unmapped_properties: z.unknown() })),
     }),
@@ -271,7 +271,9 @@ void test("authenticated native object inspection is scoped, revision-bound and 
     const first = response.parse(await fixture.call("inspect_session", args(chamber.head), "reader")).native_inspection;
     assert.equal(first.capability.identity.story_sha256, nativeStory);
     assert.deepEqual(first.capability.write_set, []);
-    assert.ok(first.objects.some(({ id }) => id === `native:${nativeStory}:30`));
+    assert.deepEqual(first.objects.find(({ id }) => id === `native:${nativeStory}:30`)?.synonyms, ["brass", "key"]);
+    assert.deepEqual(first.objects.find(({ id }) => id === `native:${nativeStory}:31`)?.synonyms, ["stone", "panel"]);
+    assert.ok(!first.objects.some(({ synonyms }) => synonyms?.includes("red") || synonyms?.includes("anchor")));
     assert.ok(!JSON.stringify(first).includes("basalt pedestal"));
     assert.ok(!JSON.stringify(first).includes("vault door"));
     assert.equal(outcome.parse(await fixture.call("inspect_session",
@@ -279,16 +281,24 @@ void test("authenticated native object inspection is scoped, revision-bound and 
     assert.deepEqual(publishedImage(path), before);
     assert.deepEqual(fixtureRows(path), rowsBefore);
 
-    const move = await commitFixtureInput(fixture, chamber.head, "request:inspector-north", { kind: "line", text: "north" });
+    const take = await commitFixtureInput(fixture, chamber.head, "request:inspector-take", { kind: "line", text: "take brass key" });
+    assert.equal(outcome.parse(take.result).status, "COMMITTED");
+    const move = await commitFixtureInput(fixture, (await read()).head, "request:inspector-north", { kind: "line", text: "north" });
     assert.equal(outcome.parse(move.result).status, "COMMITTED");
     assert.equal(outcome.parse(await fixture.call("inspect_session", args(chamber.head))).status, "STALE_REVISION");
     const gallery = await read();
     const galleryImage = publishedImage(path);
     const objects = response.parse(await fixture.call("inspect_session", args(gallery.head))).native_inspection.objects;
+    const carried = objects.find(({ id }) => id === `native:${nativeStory}:30`);
+    assert.deepEqual(carried?.synonyms, ["brass", "key"]);
+    assert.deepEqual(carried?.structural_parent, { state: "known", value: `native:${nativeStory}:21` });
+    assert.ok(!objects.some(({ synonyms }) => synonyms?.includes("panel")));
+    assert.ok(!objects.some(({ id, synonyms }) => id === `native:${nativeStory}:35` || synonyms?.includes("anchor")));
     assert.deepEqual(objects.find(({ id }) => id === `native:${nativeStory}:34`)?.mapped_attributes, {});
     const tokens = objects.filter(({ name }) => name === "brass token");
     assert.deepEqual(tokens.map(({ id }) => id).sort(), [`native:${nativeStory}:32`, `native:${nativeStory}:33`].sort());
     for (const token of tokens) {
+      assert.deepEqual(token.synonyms, ["brass", "token", token.id.endsWith(":32") ? "red" : "blue"]);
       assert.deepEqual(token.structural_parent, { state: "known", value: `native:${nativeStory}:28` });
       assert.deepEqual(token.semantic_role, { state: "unknown" });
     }
@@ -354,6 +364,12 @@ void test("authenticated native object inspection is scoped, revision-bound and 
     assert.equal(legacyView.capability.identity.adapter_build, priorFixtureAdapter);
     assert.deepEqual(legacyView.objects, objects);
     assert.deepEqual(publishedImage(path), legacy);
+
+    const second = await fixture.open(await fixture.launch());
+    assert.notEqual(second.head.session_id, restored.head.session_id);
+    const foreignHead = await fixture.call("inspect_session", { ...args(restored.head),
+      session_id: second.head.session_id, branch_id: second.head.branch_id });
+    assert.equal(outcome.parse(foreignHead).status, "STALE_REVISION");
   } finally {
     await fixture.close();
     rmSync(directory, { recursive: true, force: true });
@@ -3509,8 +3525,6 @@ void test("inline Z5 MCP relay protects the picker, bounds transfers and recover
   assert.notEqual(pickerUri, pickerResourceUri(pickerHtml + "\n"));
   const pair = z.object({ structuredContent: z.unknown(), content: z.unknown(),
     _meta: z.object({ upload_capability: z.string().regex(/^[a-f0-9]{64}$/u) }) });
-  const ref = z.object({ status: z.literal("ADVENTURE_OPEN"), adventure: z.object({ session_id: z.string(), branch_id: z.string() }),
-    choice: z.enum(["original", "edit"]) });
   const start = async () => {
     const result = pair.parse(await fixture.rpc("tools/call", { name: "open_z5_picker", arguments: { version } }));
     const capability = result._meta.upload_capability;
@@ -3577,8 +3591,11 @@ void test("inline Z5 MCP relay protects the picker, bounds transfers and recover
     };
     await expectStatus("finish_z5_upload", first.credentials, "ABORTED");
     assert.equal(uploadProgress.parse(await fixture.call("get_z5_upload_status", first.identity)).next_offset, padded.length);
-    const original = ref.parse(await fixture.call("finish_z5_upload", first.credentials));
+    const original = uploadComplete.parse(await fixture.call("finish_z5_upload", first.credentials));
     assert.equal(original.choice, "original");
+    assert.equal(original.room_tracking, "checkpoint_only");
+    const originalPage = "/private-session?" + new URLSearchParams(original.adventure).toString();
+    assert.match(await (await fixture.get(originalPage)).text(), /Room tracking is unverified/u);
     assert.deepEqual(await fixture.call("finish_z5_upload", first.credentials), original);
     await expectStatus("get_z5_upload_status", first.identity, "VALIDATION_FAILED", "other");
     const committed = fixture.service.recoverBetaUpload(owner, first.identity.upload_id, first.identity.choice, first.identity.sha256);
@@ -3616,13 +3633,24 @@ void test("inline Z5 MCP relay protects the picker, bounds transfers and recover
     }
     const draft = uploadComplete.parse(await fixture.call("finish_z5_upload", edit.credentials));
     assert.equal(draft.choice, "edit");
+    assert.equal(draft.room_tracking, "unavailable");
     assert.equal(context.parse(await fixture.call("get_turn_context", { version, ...draft.adventure })).context.state, "draft");
+    const twoRoom = readFileSync(new URL("../../tests/fixtures/zmachine/two-room/two-room.z5", import.meta.url));
+    const qualified = transfer(await start(), "original", twoRoom);
+    for (let offset = 0; offset < twoRoom.length; offset += chunkBytes) {
+      await expectStatus("append_z5_chunk", qualified.chunk(offset), "UPLOAD_PROGRESS");
+    }
+    const qualifiedOriginal = uploadComplete.parse(await fixture.call("finish_z5_upload", qualified.credentials));
+    assert.equal(qualifiedOriginal.room_tracking, "qualified");
+    assert.deepEqual(Object.keys(qualifiedOriginal).sort(), ["adventure", "choice", "room_tracking", "status"]);
     const interrupted = transfer(await start());
     await expectStatus("append_z5_chunk", interrupted.chunk(0), "UPLOAD_PROGRESS");
     await fixture.close();
     fixture = await openService();
     assert.deepEqual(await fixture.call("get_z5_upload_status", first.identity), original);
+    assert.match(await (await fixture.get(originalPage)).text(), /Room tracking is unverified/u);
     assert.deepEqual(await fixture.call("get_z5_upload_status", edit.identity), draft);
+    assert.deepEqual(await fixture.call("get_z5_upload_status", qualified.identity), qualifiedOriginal);
     await expectStatus("get_z5_upload_status", { ...first.identity, sha256: "0".repeat(64) }, "VALIDATION_FAILED");
     await expectStatus("get_z5_upload_status", interrupted.identity, "VALIDATION_FAILED");
     await expectStatus("finish_z5_upload", interrupted.credentials, "VALIDATION_FAILED");
@@ -3661,6 +3689,7 @@ void test("inline Z5 picker Upload & open recovers a lost finish response withou
     card.submit();
     await card.waitFor(() => !card.opening.hidden || card.status.textContent.includes("Ask to reopen the picker"));
     assert.equal(card.continue.hidden, false, card.status.textContent);
+    assert.match(card.status.textContent, /Room tracking is unverified/u);
     assert.deepEqual(calls.slice(retryStart).map(({ name }) => name), ["get_z5_upload_status", "get_turn_context"]);
     const { version: sentVersion, upload_id, choice, sha256 } = finish.arguments;
     assert.deepEqual(calls[retryStart]?.arguments, { version: sentVersion, upload_id, choice, sha256 });
@@ -3723,7 +3752,7 @@ void test("inline Z5 picker reopens a partial transfer before expiry and preserv
     finishGate.resolve();
     await replacement.waitFor(() => !replacement.opening.hidden);
     assert.equal(replacement.continue.hidden, false);
-    assert.equal(replacement.status.textContent, "Your Original adventure is ready.");
+    assert.match(replacement.status.textContent, /^Your Original adventure is ready\. Room tracking is unverified/u);
   } finally {
     finishGate.resolve();
     await fixture.close();
@@ -3785,6 +3814,11 @@ void test("StoryProfile survives v6 migration and restart and follows confirmed 
     ])).map(take);
     assert.ok(a && duplicate);
     assert.deepEqual(duplicate.original, a.original);
+    assert.equal(a.room_tracking, "qualified");
+    assert.equal(take(fixture.service.betaDetails({ owner_id: owner, ...a.modified })).room_tracking, "unknown");
+    const adventurePage = "/private-session?" + new URLSearchParams(a.original).toString();
+    assert.match(await (await fixture.get(adventurePage)).text(), /Room tracking is qualified/u);
+    assert.equal((await fixture.get(adventurePage, "other")).status, 404);
     assert.equal(count(), 1);
     const b = take(await fixture.service.uploadBeta(owner, randomUUID(), "original", bytes));
     const c = take(await fixture.service.uploadBeta(other, randomUUID(), "original", bytes));
@@ -3806,9 +3840,12 @@ void test("StoryProfile survives v6 migration and restart and follows confirmed 
     fixture = await open();
     assert.equal(count(), 0);
     const first = await inspect(a.original);
+    assert.equal(first.adventure?.room_tracking, "qualified");
+    assert.match(await (await fixture.get(adventurePage)).text(), /Room tracking is qualified/u);
     assert.equal(first.native_inspection?.object_visibility, "withheld");
     assert.deepEqual(first.native_inspection?.visible_objects, []);
     assert.equal(first.native_vocabulary, undefined);
+    assert.equal(Object.hasOwn(first.native_inspection ?? {}, "fingerprint"), false);
     assert.equal(count(), 1);
     assert.equal((await fixture.post("/beta-version", { ...a.original, version: "edit" })).status, 303);
     assert.equal(count(), 1);
@@ -3849,7 +3886,15 @@ void test("StoryProfile survives v6 migration and restart and follows confirmed 
     assert.equal((await inspect(c.original, "other")).native_inspection?.object_visibility, "withheld");
     assert.equal(writes.mock.callCount(), 0);
     assert.equal(reads.mock.callCount(), 2);
-    assert.ok(reads.mock.calls.every(({ result }) => typeof result === "string"));
+    for (const { result } of reads.mock.calls) {
+      assert.ok(typeof result === "string");
+      const persisted: unknown = JSON.parse(result);
+      assert.ok(persisted && typeof persisted === "object" && "fingerprint" in persisted);
+      assert.deepEqual(persisted.fingerprint, {
+        release: 1, serial: "261215", library: "inform6_standard", library_version: "6.12.8",
+        turn_counter_global: 13, parser_profile: "inform_standard",
+      });
+    }
     await inspect(b.original);
     await inspect(c.original, "other");
     assert.equal(reads.mock.callCount(), 2);
@@ -4224,6 +4269,10 @@ void test("generic Z5 Edit customizes opening scene, isolates Original, clears o
     assert.equal(draftCtx.mode, "EDITOR");
     assert.deepEqual(draftCtx.operations, ["presentation.opening", "presentation.scene", "remix.entity", "remix.fact"]);
     const origCtx0 = await read(originalRef);
+    const originalInspection = await fixture.call("inspect_session", { ...originalRef, version,
+      expected_head: origCtx0.head, query: { kind: "native_objects" } });
+    assert.equal(outcome.parse(originalInspection).status, "CAPABILITY_MISSING");
+    assert.equal(origCtx0.native_inspection?.object_visibility, "withheld");
     assert.equal(outcome.parse(await fixture.call("prepare_turn", {
       version, target: { ...origCtx0.head, request_id: "request:wrong-branch" },
       action: { kind: "presentation.opening", name: "Nope" },

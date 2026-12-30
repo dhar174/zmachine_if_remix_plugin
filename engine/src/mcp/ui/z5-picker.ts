@@ -1,12 +1,13 @@
 import { App, applyDocumentTheme, applyHostStyleVariables } from "@modelcontextprotocol/ext-apps";
 import { z } from "zod";
+import { roomTracking, roomTrackingMessage } from "../../fixture/room-tracking.ts";
 
 const version = "1.0.0";
 const maxBytes = 256 * 1024;
 const chunkBytes = 48 * 1024;
 const mode = z.enum(["original", "edit"]);
 const openedResult = z.object({ status: z.literal("ADVENTURE_OPEN"), choice: mode,
-  adventure: z.object({ session_id: z.string(), branch_id: z.string() }) });
+  adventure: z.object({ session_id: z.string(), branch_id: z.string() }), room_tracking: roomTracking.optional() });
 const progressResult = z.object({ status: z.literal("UPLOAD_PROGRESS"), next_offset: z.int().min(0).max(maxBytes) });
 const uploadState = z.discriminatedUnion("status", [openedResult, progressResult]);
 const launchResult = z.object({ version: z.literal(version), result: z.object({
@@ -77,6 +78,10 @@ async function call(name: string, args: Record<string, string | number>) {
   return envelope.result;
 }
 
+function showOpenedStatus(message: string) {
+  status.textContent = `${message} ${roomTrackingMessage[opened?.room_tracking ?? "unknown"]}`;
+}
+
 async function enterChat() {
   if (!opened) return;
   continueButton.disabled = true;
@@ -90,10 +95,10 @@ async function enterChat() {
     const sent = await app.sendMessage({ role: "user", content: [{ type: "text", text: prompt }],
       ...(draft ? { _meta: { "openai/message": { target: "active", send: false } } } : {}) });
     if (sent.isError) throw new Error("Chat could not be opened.");
-    if (draft) status.textContent = "The adventure is ready. Press Send in chat to continue.";
+    if (draft) showOpenedStatus("The adventure is ready. Press Send in chat to continue.");
     continueButton.hidden = true;
   } catch {
-    status.textContent = "Your adventure is saved. Use Continue in chat to open it.";
+    showOpenedStatus("Your adventure is saved. Use Continue in chat to open it.");
     continueButton.hidden = false;
   } finally {
     continueButton.disabled = false;
@@ -106,7 +111,7 @@ async function accept(result: z.infer<typeof openedResult>) {
   check.hidden = true;
   cancel.hidden = true;
   upload.disabled = true;
-  status.textContent = result.choice === "edit" ? "Your Edit draft is ready." : "Your Original adventure is ready.";
+  showOpenedStatus(result.choice === "edit" ? "Your Edit draft is ready." : "Your Original adventure is ready.");
   continueButton.hidden = false;
   if (result.choice === "original") {
     try {
@@ -114,7 +119,7 @@ async function accept(result: z.infer<typeof openedResult>) {
       opening.textContent = view.context.native_latest.join("\n");
       opening.hidden = !opening.textContent;
     } catch {
-      if (!continueButton.hidden) status.textContent = "Your adventure is saved. Use Continue in chat to read the opening.";
+      if (!continueButton.hidden) showOpenedStatus("Your adventure is saved. Use Continue in chat to read the opening.");
     }
   }
 }

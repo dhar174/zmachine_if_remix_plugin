@@ -138,6 +138,7 @@ export const NativeInspection = z.strictObject({
   }),
   objects: z.array(z.strictObject({
     id: contextEntity, legacy_id: contextEntity, name: id, qualifier: id.nullable(),
+    synonyms: z.array(z.string().min(1).max(16)).min(1).max(32).optional(),
     structural_parent: nativeKnownParent, mapped_attributes: z.record(z.string(), z.boolean()),
     semantic_role: nativeUnknown, unmapped_attributes: nativeUnknown, unmapped_properties: nativeUnknown,
   })).max(32),
