@@ -15,6 +15,9 @@ import { LaunchBinding, decodeCanonicalBase64, payloadDigest, supervisorLimits }
 const executable = "/usr/bin/docker";
 const dockerSocket = "/var/run/docker.sock";
 const prefix = ["--config", "/nonexistent/zirp-docker-config", "--host", "unix://" + dockerSocket];
+const dockerApiMajor = 1;
+const dockerApiMinor = 52;
+const dockerApiPath = `/v${dockerApiMajor}.${dockerApiMinor}/containers/`;
 const role = "native-worker-v1";
 const workerName = (lease: string) => "zirp-native-" + lease;
 const randomLease = () => randomBytes(16).toString("hex");
@@ -25,6 +28,9 @@ type CommandResult = { code: number | null; output: Buffer; errors: Buffer; inte
 type WorkerOutcome = { kind: "complete"; code: number; output: Buffer; diagnostics: Buffer } |
   { kind: "signal"; signal: string; cpuMicros: number } | { kind: "resource_oom"; kills: number; cpuMicros: number } |
   { kind: "timeout" | "cancelled" | "unavailable" };
+
+type DockerTransport = { request: typeof requestDocker; setTimer: typeof setTimeout; clearTimer: typeof clearTimeout };
+const dockerTransport: DockerTransport = { request: requestDocker, setTimer: setTimeout, clearTimer: clearTimeout };
 
 async function docker(args: string[], input?: Buffer, signal?: AbortSignal, max: number = supervisorLimits.frame): Promise<CommandResult> {
   if (signal?.aborted) return { code: null, output: Buffer.alloc(0), errors: Buffer.alloc(0), interrupted: true };
@@ -68,14 +74,17 @@ const inspected = z.object({
   Id: z.string().regex(/^[a-f0-9]{64}$/u), Image: z.string(), Name: z.string(), Mounts: z.array(z.unknown()).length(0),
   Config: z.object({ User: z.literal("1000:1000"), Image: z.string(), Entrypoint: z.tuple([z.literal("/usr/bin/env")]),
     Cmd: z.tuple([z.literal("-i"), z.literal("/usr/local/bin/node"), z.literal("/fixture/engine/dist/native/supervisor-reporter.js")]),
-    Tty: z.literal(false), OpenStdin: z.literal(true), Volumes: z.null(), Labels: z.record(z.string(), z.string()) }),
+    Tty: z.literal(false), OpenStdin: z.literal(true), StdinOnce: z.literal(true), AttachStdin: z.literal(true),
+    AttachStdout: z.literal(true), AttachStderr: z.literal(true), Volumes: z.null(), Labels: z.record(z.string(), z.string()) }),
   HostConfig: z.object({ NetworkMode: z.literal("none"), IpcMode: z.literal("none"), CgroupnsMode: z.literal("private"),
     NanoCpus: z.literal(1_000_000_000), Memory: z.literal(supervisorLimits.memory), MemorySwap: z.literal(supervisorLimits.memory),
     PidsLimit: z.literal(supervisorLimits.pids), ReadonlyRootfs: z.literal(true), Privileged: z.literal(false),
     CapAdd: z.null(), CapDrop: z.array(z.literal("ALL")).length(1), SecurityOpt: z.array(z.literal("no-new-privileges")).length(1),
     Runtime: z.literal("runc"), Binds: z.null(), VolumesFrom: z.null(), Devices: z.array(z.unknown()).length(0),
     DeviceRequests: nullableList, DeviceCgroupRules: nullableList, PidMode: z.literal(""),
-    RestartPolicy: z.object({ Name: z.literal("no") }), LogConfig: z.object({ Type: z.literal("none") }),
+    AutoRemove: z.literal(false), PublishAllPorts: z.literal(false),
+    RestartPolicy: z.object({ Name: z.literal("no"), MaximumRetryCount: z.literal(0) }),
+    LogConfig: z.object({ Type: z.literal("none"), Config: z.strictObject({}) }),
     Ulimits: z.array(z.object({ Name: z.string(), Soft: z.number(), Hard: z.number() })).length(2),
   }),
 });
@@ -111,65 +120,140 @@ export function workerInspection(status: number | undefined, reference: string, 
   return id;
 }
 
-function inspectWorker(item: Pick<JournalRow, "lease" | "image" | "claim_digest" | "container">,
-  reference: string, signal?: AbortSignal): Promise<string | null> {
+function dockerApi(transport: DockerTransport, path: string, max: number, signal?: AbortSignal, body?: string):
+  Promise<{ status: number | undefined; body: string }> {
   return new Promise((resolve, reject) => {
-    if (!/^(?:zirp-native-[a-f0-9]{32}|[a-f0-9]{64})$/u.test(reference)) {
-      reject(new Error("Invalid worker inspection reference."));
-      return;
-    }
-    const failed = () => reject(new Error("Worker inspection unavailable."));
-    const http = requestDocker({ socketPath: dockerSocket, method: "GET", signal,
-      path: "/v1.52/containers/" + reference + "/json" }, (response) => {
+    if (signal?.aborted) throw new Error("Worker Docker request unavailable.");
+    const headers = body === undefined ? undefined : { "Content-Type": "application/json", "Content-Length": Buffer.byteLength(body) };
+    const http = transport.request({ socketPath: dockerSocket, method: body === undefined ? "GET" : "POST",
+      path: dockerApiPath + path, headers });
+    // Own cancellation so no transport teardown can race a still-pending result.
+    let settled = false;
+    const settle = () => {
+      if (settled) return false;
+      settled = true;
+      transport.clearTimer(timeout);
+      signal?.removeEventListener("abort", fail);
+      return true;
+    };
+    const fail = () => {
+      if (!settle()) return;
+      reject(new Error("Worker Docker request unavailable."));
+      http.destroy();
+    };
+    http.on("error", fail);
+    http.once("close", fail);
+    http.once("response", (response) => {
+      response.on("error", fail);
+      if (settled) { response.destroy(); return; }
+      response.once("aborted", fail);
+      response.once("close", fail);
       const chunks: Buffer[] = [];
       let bytes = 0;
       response.on("data", (chunk: Buffer) => {
+        if (settled) return;
         bytes += chunk.length;
-        if (bytes > 131_072) http.destroy(new Error("Worker inspection exceeds its bound."));
+        if (bytes > max) fail();
         else chunks.push(chunk);
       });
-      response.once("error", failed);
       response.once("end", () => {
-        try { resolve(workerInspection(response.statusCode, reference, Buffer.concat(chunks).toString("utf8"), item)); }
-        catch { failed(); }
+        if (!response.complete) { fail(); return; }
+        if (settle()) resolve({ status: response.statusCode, body: Buffer.concat(chunks).toString("utf8") });
       });
     });
-    const timeout = setTimeout(() => http.destroy(new Error("Worker inspection timed out.")), 5_000);
-    http.once("error", failed);
-    http.once("close", () => clearTimeout(timeout));
-    http.end();
+    const timeout = transport.setTimer(fail, 5_000);
+    signal?.addEventListener("abort", fail, { once: true });
+    if (signal?.aborted) { fail(); return; }
+    try { http.end(body); }
+    catch { fail(); }
   });
 }
 
-function namedContainer(item: JournalRow): Promise<string | null> {
-  return inspectWorker(item, workerName(item.lease));
+async function inspectWorker(item: Pick<JournalRow, "lease" | "image" | "claim_digest" | "container">,
+  reference: string, signal: AbortSignal | undefined, transport: DockerTransport): Promise<string | null> {
+  if (!/^(?:zirp-native-[a-f0-9]{32}|[a-f0-9]{64})$/u.test(reference)) throw new Error("Invalid worker inspection reference.");
+  const response = await dockerApi(transport, reference + "/json", 131_072, signal);
+  return workerInspection(response.status, reference, response.body, item);
 }
 
-async function removeWorker(journal: SupervisorJournal, item: JournalRow, token?: string): Promise<void> {
-  const id = await namedContainer(item);
+const createdWorker = z.strictObject({
+  Id: z.string().length(64).regex(/^[a-f0-9]+$/u), Warnings: z.array(z.string()).length(0).nullable(),
+});
+
+export function workerCreation(status: number | undefined, body: string): string {
+  if (status !== 201) throw new Error("Worker creation unavailable.");
+  return createdWorker.parse(JSON.parse(body) as unknown).Id;
+}
+
+async function createWorker(image: string, lease: string, claimDigest: string, signal: AbortSignal, transport: DockerTransport): Promise<string> {
+  const body = JSON.stringify({
+    Image: image, User: "1000:1000", Entrypoint: ["/usr/bin/env"],
+    Cmd: ["-i", "/usr/local/bin/node", "/fixture/engine/dist/native/supervisor-reporter.js"],
+    AttachStdin: true, AttachStdout: true, AttachStderr: true, OpenStdin: true, StdinOnce: true, Tty: false,
+    Labels: { "org.zirp.role": role, "org.zirp.lease": lease, "org.zirp.claim": claimDigest },
+    HostConfig: {
+      NetworkMode: "none", IpcMode: "none", CgroupnsMode: "private", NanoCpus: 1_000_000_000,
+      Memory: supervisorLimits.memory, MemorySwap: supervisorLimits.memory, PidsLimit: supervisorLimits.pids,
+      ReadonlyRootfs: true, Privileged: false, CapDrop: ["ALL"], SecurityOpt: ["no-new-privileges"], Devices: [],
+      Runtime: "runc", AutoRemove: false, PublishAllPorts: false, RestartPolicy: { Name: "no", MaximumRetryCount: 0 },
+      Ulimits: [{ Name: "cpu", Soft: 2, Hard: 2 }, { Name: "core", Soft: 0, Hard: 0 }],
+      LogConfig: { Type: "none", Config: {} },
+    },
+  });
+  const response = await dockerApi(transport, "create?name=" + workerName(lease), 4_096, signal, body);
+  return workerCreation(response.status, response.body);
+}
+
+async function removeWorker(journal: SupervisorJournal, item: JournalRow, transport: DockerTransport,
+  command: typeof docker, token?: string): Promise<void> {
+  const name = workerName(item.lease);
+  const id = await inspectWorker(item, name, undefined, transport);
   if (id) {
     if (item.container === null && !journal.recordRemovalTarget(item.lease, id, token)) {
       throw new Error("Worker cleanup target could not be recorded.");
     }
-    const removed = await docker(["container", "rm", "--force", id], undefined, undefined, 1024);
+    const removed = await command(["container", "rm", "--force", id], undefined, undefined, 1024);
     if (removed.code !== 0 || removed.interrupted || removed.errors.length || removed.output.toString("utf8").trim() !== id) {
       throw new Error("Worker cleanup failed.");
     }
   }
-  if (await namedContainer(id ? { ...item, container: id } : item)) throw new Error("Worker remained after cleanup.");
+  if (await inspectWorker(id ? { ...item, container: id } : item, name, undefined, transport)) {
+    throw new Error("Worker remained after cleanup.");
+  }
+}
+
+function apiVersion(text: string): number | undefined {
+  const parts = /^([1-9]\d{0,2})\.(0|[1-9]\d{0,2})$/u.exec(text);
+  return parts ? Number(parts[1]) * 1_000 + Number(parts[2]) : undefined;
+}
+
+export function approvedDockerRuntime(report: string): boolean {
+  const fields = report.trim().split(" ");
+  if (fields.length !== 5) return false;
+  const [version, os, arch, maxText, minText] = fields;
+  const max = apiVersion(maxText!);
+  const min = apiVersion(minText!);
+  const required = dockerApiMajor * 1_000 + dockerApiMinor;
+  return (version === "29.8.0" || version === "29.10.2") && os === "linux" && arch === "amd64" &&
+    min !== undefined && max !== undefined && min <= required && required <= max;
 }
 
 export class DockerWorkerSupervisor {
   private readonly image: string;
   private readonly journal: SupervisorJournal;
   private readonly privateZ5Beta: boolean;
+  private readonly transport: DockerTransport;
+  private readonly command: typeof docker;
   private broken = false;
   private sweeping = false;
 
-  private constructor(image: string, journal: SupervisorJournal, privateZ5Beta = false) {
+  private constructor(image: string, journal: SupervisorJournal, privateZ5Beta = false,
+    transport = dockerTransport, command = docker) {
     this.image = image;
     this.journal = journal;
     this.privateZ5Beta = privateZ5Beta;
+    this.transport = transport;
+    this.command = command;
   }
 
   private failClosed(): void {
@@ -183,11 +267,11 @@ export class DockerWorkerSupervisor {
         !import.meta.url.endsWith(".js")) throw new Error("Unsupported supervisor runtime.");
     const pin = imagePin.parse(JSON.parse(readFileSync(fileURLToPath(new URL("../../native-worker-image.json", import.meta.url)), "utf8")) as unknown);
     if (pin.adapter_build !== nativeIdentity().adapter_build) throw new Error("Worker image adapter differs.");
-    const version = await docker(["version", "--format", "{{.Server.Version}} {{.Server.Os}} {{.Server.Arch}}"], undefined, undefined, 1024);
+    const version = await docker(["version", "--format", "{{.Server.Version}} {{.Server.Os}} {{.Server.Arch}} {{.Server.APIVersion}} {{.Server.MinAPIVersion}}"],
+      undefined, undefined, 1024);
     const cgroup = await docker(["info", "--format", "{{.CgroupVersion}}"], undefined, undefined, 1024);
     const image = await docker(["image", "inspect", "--format", "{{.Id}} {{.Os}} {{.Architecture}}", pin.image], undefined, undefined, 1024);
-    const approvedDockerVersions = ["29.8.0 linux amd64", "29.10.2 linux amd64"];
-    if (version.code !== 0 || version.errors.length || !approvedDockerVersions.includes(version.output.toString("utf8").trim()) ||
+    if (version.code !== 0 || version.interrupted || version.errors.length || !approvedDockerRuntime(version.output.toString("utf8")) ||
         cgroup.code !== 0 || cgroup.errors.length || cgroup.output.toString("utf8").trim() !== "2" ||
         image.code !== 0 || image.errors.length || image.output.toString("utf8").trim() !== pin.image + " linux amd64") {
       throw new Error("The pinned container runtime cannot be attested.");
@@ -218,7 +302,7 @@ export class DockerWorkerSupervisor {
           if (starting && item.state !== "reaped") throw new Error("Another supervisor retains an active worker.");
           continue;
         }
-        await removeWorker(this.journal, item, token);
+        await removeWorker(this.journal, item, this.transport, this.command, token);
         if (!this.journal.finish(item.lease, token)) throw new Error("Worker cleanup claim was lost.");
       }
     } catch (error) {
@@ -252,23 +336,36 @@ export class DockerWorkerSupervisor {
     } catch { this.failClosed(); return { kind: "unavailable" }; }
     let outcome: WorkerOutcome = { kind: "unavailable" };
     let createDispatched = false;
+    const trace = process.env.ZIRP_NATIVE_WORKER_TIMING === "1";
+    const milliseconds: Record<string, number> = {};
+    let phase: string | undefined;
+    let phaseStart = 0;
+    let attachDispatchEpochMs: number | undefined;
+    const mark = (next?: string) => {
+      if (!trace) return;
+      const now = performance.now();
+      if (phase) milliseconds[phase] = Math.round((now - phaseStart) * 1_000) / 1_000;
+      phase = next;
+      phaseStart = now;
+    };
     try {
       if (signal.aborted) return interrupted();
       if (this.broken) return { kind: "unavailable" };
       createDispatched = true;
-      const create = await docker(["create", "--pull", "never", "-i", "--network", "none", "--ipc", "none", "--cgroupns", "private",
-        "--cpus", "1", "--memory", "192m", "--memory-swap", "192m", "--pids-limit", "64", "--read-only", "--user", "1000:1000",
-        "--cap-drop", "ALL", "--security-opt", "no-new-privileges", "--ulimit", "cpu=2:2", "--ulimit", "core=0:0", "--log-driver", "none",
-        "--name", workerName(lease), "--label", "org.zirp.role=" + role, "--label", "org.zirp.lease=" + lease,
-        "--label", "org.zirp.claim=" + claimDigest, "--entrypoint", "/usr/bin/env", this.image,
-        "-i", "/usr/local/bin/node", "/fixture/engine/dist/native/supervisor-reporter.js"], undefined, signal, 1024);
-      const id = create.output.toString("utf8").trim();
+      mark("create_response");
+      const id = await createWorker(this.image, lease, claimDigest, signal, this.transport);
+      mark("journal_update");
       if (signal.aborted) outcome = interrupted();
-      else if (!this.broken && create.code === 0 && !create.interrupted && !create.errors.length && this.journal.attach(lease, id)) {
+      else if (!this.broken && this.journal.attach(lease, id)) {
         const item = this.journal.get(lease);
-        if (!this.broken && item && await inspectWorker(item, id, signal) === id && !this.broken && !signal.aborted) {
+        mark("pre_start_inspect");
+        if (!this.broken && item && await inspectWorker(item, id, signal, this.transport) === id && !this.broken && !signal.aborted) {
+          mark("attach_prepare");
           const request = Buffer.from(JSON.stringify({ version: 1, lease, digest, claim_digest: claimDigest, payload: payload.toString("base64") }));
-          const run = await docker(["start", "--attach", "--interactive", id], request, signal);
+          mark("attach_to_cli_exit");
+          if (trace) attachDispatchEpochMs = performance.timeOrigin + performance.now();
+          const run = await this.command(["start", "--attach", "--interactive", id], request, signal);
+          mark("frame_validation");
           if (signal.aborted) outcome = interrupted();
           else if (!this.broken && run.code === 0 && !run.interrupted && !run.errors.length) {
             const frame = new LaunchBinding(lease, digest, claimDigest, process.versions.v8).consume(run.output);
@@ -287,17 +384,22 @@ export class DockerWorkerSupervisor {
       }
     } catch { outcome = { kind: "unavailable" }; }
     finally {
+      const lastSetupPhase = phase;
+      mark("cleanup");
       try {
         if (createDispatched) {
           if (!this.journal.beginRemoval(lease)) throw new Error("Worker cleanup ownership lost.");
           const item = this.journal.get(lease);
           if (!item) throw new Error("Worker intent disappeared.");
-          await removeWorker(this.journal, item);
+          await removeWorker(this.journal, item, this.transport, this.command);
           if (!this.journal.finish(lease)) throw new Error("Worker cleanup not recorded.");
         } else if (!this.journal.releaseUnstarted(lease)) {
           throw new Error("Unstarted worker intent could not be released.");
         }
       } catch { this.failClosed(); outcome = { kind: "unavailable" }; }
+      mark();
+      if (trace) process.stderr.write(JSON.stringify({ native_worker_timing: 1, lease, milliseconds, attachDispatchEpochMs,
+        lastSetupPhase, outcome: signal.aborted ? interrupted().kind : outcome.kind }) + "\n");
     }
     return signal.aborted ? interrupted() : this.broken ? { kind: "unavailable" } : outcome;
   }
