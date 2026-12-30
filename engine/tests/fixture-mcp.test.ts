@@ -7234,3 +7234,73 @@ void test("#118 MCP contracts advertise typed actions and reject authority or ow
     rmSync(directory, { recursive: true, force: true });
   }
 });
+
+void test("#119 disposable parser diagnostic distinguishes identical prose without publishing a turn", async () => {
+  const story = readFileSync(new URL("../../tests/fixtures/zmachine/parser-diagnostic/parser-diagnostic.z5", import.meta.url));
+  const directory = mkdtempSync(join(tmpdir(), "zirp-parser-diagnostic-"));
+  const fixture = await harness(directory, true, undefined, "native-z5", Date.now, true, false, undefined, true);
+  try {
+    const { original, modified } = take(await fixture.service.uploadBeta(owner, randomUUID(), "original", story));
+    const read = async (reference = modified) => context.parse(await fixture.call("get_turn_context", { version, ...reference })).context;
+    assert.equal((await fixture.post("/beta-version", { ...original, version: "edit" })).status, 303);
+    const edit = { version, target: { ...(await read()).head, request_id: "request:diagnostic-opening" },
+      action: { kind: "presentation.opening", name: "Diagnostic Workshop" } };
+    const draft = prepared.parse(await fixture.call("prepare_turn", edit));
+    await fixture.approve(draft);
+    assert.equal(outcome.parse(await fixture.call("commit_turn", { ...edit, ...draft })).status, "COMMITTED");
+    assert.equal((await fixture.post("/beta-version", { ...modified, version: "modified" })).status, 303);
+    const database = join(directory, "fixture.sqlite");
+    const scope = { owner_id: owner, ...modified };
+    const image = () => publishedImage(database, scope);
+    const play = (head: Context["head"], text: string, request_id: string) => fixture.call("play_adventure_turn", {
+      version, target: { ...head, request_id }, action: { kind: "play", input: { kind: "line", text } },
+    });
+    const opening = (await read()).head;
+    assert.equal(outcome.parse(await play(opening, "look", "request:diagnostic-look")).status, "COMMITTED");
+    const head = (await read()).head;
+    assert.equal((await fixture.post("/beta-play-style", { ...head, style: "freestyle", style_revision: "" })).status, 303);
+    const selection_id = (await read()).adventure?.freestyle?.selection_id;
+    assert.ok(selection_id);
+    const save = await saveCombined(fixture, head, "request:diagnostic-save");
+    const saved = () => {
+      const db = new DatabaseSync(database, { readOnly: true });
+      try { return db.prepare("SELECT * FROM saved_sessions ORDER BY id").all(); } finally { db.close(); }
+    };
+    const transcript = async () => z.object({ transcript: NativeTranscript }).parse(await fixture.call("inspect_session", {
+      version, ...modified, query: { kind: "transcript" },
+    })).transcript;
+    const before = { image: image(), rows: fixtureRows(database), saves: saved(), transcript: await transcript() };
+    assert.ok(before.saves.some(({ id }) => id === save));
+    assert.equal(before.transcript.entries.at(-1)?.input, "look");
+    const source = nativePayload.parse(before.image.native).checkpoint;
+    const simulate = (text: string) => runGeneric(story, { kind: "execute", checkpoint: source, input: { kind: "line", text } });
+    const unknown = simulate("xyzzy"), authored = simulate("unseal");
+    assert.match(genericView(unknown.checkpoint).observation.text, /not a verb/u);
+    assert.equal(genericView(unknown.checkpoint).observation.text, genericView(authored.checkpoint).observation.text);
+
+    const probe = (word: string, expected_head = head, token?: string, selection = selection_id) => fixture.call("probe_freestyle_parser", {
+      version, expected_head, selection_id: selection, word,
+    }, token);
+    for (const [word, result] of [["xyzzy", "parser_rejection"], ["unseal", "authored_refusal"], ["look", "inconclusive"], ["again", "inconclusive"]] as const) {
+      assert.deepEqual(await probe(word), { status: "DIAGNOSTIC", outcome: result });
+      assert.deepEqual(image(), before.image);
+      assert.deepEqual(fixtureRows(database), before.rows);
+      assert.deepEqual(saved(), before.saves);
+      assert.deepEqual(await transcript(), before.transcript);
+    }
+    assert.equal(outcome.parse(await probe("xyzzy", opening)).status, "STALE_REVISION");
+    assert.equal(outcome.parse(await probe("xyzzy", head, undefined, randomUUID())).status, "STALE_REVISION");
+    assert.equal(outcome.parse(await probe("xyzzy", head, "reader")).status, "INSUFFICIENT_SCOPE");
+    assert.equal(outcome.parse(await probe("xyzzy", head, "other")).status, "VALIDATION_FAILED");
+    assert.equal(outcome.parse(await probe("xyzzy", (await read(original)).head)).status, "VALIDATION_FAILED");
+    z.object({ isError: z.literal(true) }).parse(await fixture.rpc("tools/call", {
+      name: "probe_freestyle_parser", arguments: { version, expected_head: head, selection_id, word: "look then north" },
+    }));
+    assert.deepEqual(fixtureRows(database), before.rows);
+    assert.deepEqual(saved(), before.saves);
+    assert.deepEqual(await transcript(), before.transcript);
+  } finally {
+    await fixture.close();
+    rmSync(directory, { recursive: true, force: true });
+  }
+});

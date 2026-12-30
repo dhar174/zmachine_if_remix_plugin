@@ -9,6 +9,7 @@ import type { Failure, Result } from "../ports.ts";
 import { failure, ok } from "../turn/contracts.ts";
 import type { TurnService } from "../turn/service.ts";
 import { GenericRemixDiffPreview } from "../turn/generic-remix-contracts.ts";
+import { parserDiagnosticResult, parserDiagnosticWord } from "../turn/parser-diagnostic.ts";
 import { uploadCancelInput, uploadChunkInput, uploadComplete, uploadFinishInput,
   uploadProgress, uploadStatusInput } from "./inline-z5-upload.ts";
 import type { inlineZ5Upload } from "./inline-z5-upload.ts";
@@ -210,6 +211,12 @@ export function fixtureTools(service: TurnService, origin: string, browserAvaila
           const result = await service.playBeta(scoped(who, args.target), args.target, args.action);
           return result.ok ? ok(committedView(service.viewFixtureReceipt(result.value))) : result;
         }),
+      probe_freestyle_parser: route(freestyleSelection.extend({ version, expected_head: publicHead, word: parserDiagnosticWord }),
+        parserDiagnosticResult, [scopes.read, scopes.stage],
+        "Run one word in a disposable copy of the qualified Modified Freestyle fixture only when the player requests a parser diagnostic. " +
+        "The result is a classification, never a committed turn or a dependency receipt. No speculative transcript is returned. " +
+        "An inconclusive result establishes no outcome. Ask before taking any separately authorized Play action.", false, false,
+        (who, { expected_head, selection_id, word }) => service.probeFreestyleParser(scoped(who, expected_head), expected_head, selection_id, word)),
       play_freestyle_step: route(freestyleSelection.extend({ version, target, step: freestyleStep }), committed, [scopes.stage, scopes.commit],
         "Play one action in selected Modified Freestyle. Use a dependent step only with its explicit required outcome on the current committed receipt. " +
         "Stop on an unconfirmed condition and report the observed result. Never retry a stopped dependency as a standalone action. " + playPresentation + " " + exactPresentation,
