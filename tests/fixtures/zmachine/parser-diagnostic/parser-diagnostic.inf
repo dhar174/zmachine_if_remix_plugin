@@ -1,0 +1,39 @@
+! Original diagnostic fixture. Permission is granted to copy, redistribute,
+! modify and reuse this source and its compiled story without restriction.
+Constant Story "Parser Diagnostic Fixture";
+Constant Headline "^An original fixture for disposable parser diagnostics.^";
+Release 1;
+Serial "261230";
+
+Include "Parser";
+Include "VerbLib";
+
+Global rejected_verb_count = 0;
+Global authored_refusal_count = 0;
+
+[ ParserError error_number;
+    if (error_number == VERB_PE) rejected_verb_count++;
+    rfalse;
+];
+
+[ Initialise;
+    location = Workshop;
+];
+
+Object Workshop "Workshop"
+    with description "A sealed panel is set into the workshop wall.",
+    has light;
+
+Object Panel "sealed panel" Workshop
+    with name 'sealed' 'panel',
+    has scenery;
+
+[ PryingSub;
+    ! Deliberately imitate parser prose while executing a real authored action.
+    authored_refusal_count++;
+    "That's not a verb I recognise.";
+];
+
+Verb 'unseal' * -> Prying;
+
+Include "Grammar";

@@ -32,6 +32,7 @@ import type { EffectPlan, Resolution, ResolverSnapshot } from "../policy/resolve
 import { DurableReceipt, TurnImage, conflict, failure, invalid, limits, ok, stale } from "./contracts.ts";
 import type { Access, FaultPoint, Stage, TurnExecutor } from "./contracts.ts";
 import { turnBudget } from "./limits.ts";
+import { classifyParserDiagnostic, hasParserDiagnostic, parserDiagnosticPlan, parserDiagnosticWord } from "./parser-diagnostic.ts";
 import type { TurnBudget } from "./limits.ts";
 import { buildImage, executeBridge, executeGenericRemix, executeOpeningPresentation, executeWorld, genericOpeningView, isGenericOpeningActive, jsonEvent, supported, validateImage } from "./execution.ts";
 import { OpeningPresentationAction, mergeOpeningPresentation, openingPresentationCapability, openingPresentationContext, openingPresentationEffects } from "./presentation-contracts.ts";
@@ -138,6 +139,7 @@ export class TurnService {
     digest: string; candidate: string; diff: string; promise: Promise<Commit>;
     abort: AbortController; cancelled: boolean;
   }>();
+  private parserDiagnosticActive = false;
   private inTransaction = false;
   private pendingStoryProfiles: Map<string, () => void> | undefined;
   readonly browser: BrowserOperations;
@@ -539,6 +541,47 @@ export class TurnService {
     if (prepared.value.kind === "committed") return ok(prepared.value.record);
     if (prepared.value.kind !== "prepared") return invalid();
     return this.commitFixture(access, request, action, prepared.value.handle.candidate_id, prepared.value.diff_digest, false, freestyle);
+  }
+
+  async probeFreestyleParser(access: Access, head: z.infer<typeof publicHead>, selection: string, word: string) {
+    const input = parserDiagnosticWord.safeParse(word);
+    if (!input.success) return invalid();
+    const read = () => this.atomic(() => {
+      const image = this.store.head(access);
+      if (!image || !this.privateZ5Beta || this.store.betaAdventure(access)?.modified !== access.branch_id) return invalid();
+      if (canonicalDigest(this.publicFixtureHead(image.snapshot.head)) !== canonicalDigest(head) ||
+          this.selectedFreestyle(access)?.selection_id !== selection) return stale();
+      const mode = this.authority.context(access.owner_id, image.snapshot.head);
+      if (!mode.ok) return mode;
+      const { checkpoint } = image;
+      if (mode.value.mode !== "PLAY" || checkpoint.bridge?.owner === "remix" || image.generic_remix?.active_overlay_room ||
+          checkpoint.native_state.pending_input.kind !== "line" || !hasParserDiagnostic(checkpoint) ||
+          !this.inspectionSource(access, checkpoint.story_sha256)) {
+        return failure("CAPABILITY_MISSING", "The parser diagnostic requires the qualified fixture at a native line prompt in Modified Freestyle.");
+      }
+      return ok(image);
+    });
+    const base = read();
+    if (!base.ok) return base;
+    if (this.parserDiagnosticActive) return failure("ABORTED", "A disposable parser diagnostic is still running.", "refresh");
+    const image = base.value;
+    const request_id = "request:" + randomUUID();
+    const claim = { identity: RequestIdentity.parse({ ...access, generation_id: head.generation_id, request_id }),
+      claim: randomUUID(), candidate_id: "candidate:" + randomUUID() };
+    const plan = parserDiagnosticPlan(image, word, claim);
+    this.parserDiagnosticActive = true;
+    try {
+      const executed = await this.executor.execute(structuredClone(image), plan, limits, AbortSignal.timeout(limits.turn_ms), claim);
+      const current = read();
+      if (!current.ok) return current;
+      if (current.value.checkpoint.checkpoint_id !== image.checkpoint.checkpoint_id) return stale();
+      if (!executed.ok) return executed;
+      const verified = this.executor.verifyNative(image, executed.value, plan);
+      if (!verified.ok) return verified;
+      return ok({ status: "DIAGNOSTIC" as const, outcome: classifyParserDiagnostic(image.native, executed.value.native, word) });
+    } finally {
+      this.parserDiagnosticActive = false;
+    }
   }
 
   revokePrivateUpload(owner: Access["owner_id"], handle: string): Result<void> {
