@@ -7304,3 +7304,102 @@ void test("#119 disposable parser diagnostic distinguishes identical prose witho
     rmSync(directory, { recursive: true, force: true });
   }
 });
+
+void test("#119 separately approved spool thread pin survives revisiting without changing native state", async () => {
+  const story = readFileSync(new URL("../../tests/fixtures/zmachine/visible-aliases/visible-aliases.z5", import.meta.url));
+  const directory = mkdtempSync(join(tmpdir(), "zirp-spool-thread-"));
+  const fixture = await harness(directory, true, undefined, "native-z5", Date.now, true, false, undefined, true);
+  try {
+    const { original, modified } = take(await fixture.service.uploadBeta(owner, randomUUID(), "original", story));
+    const read = async () => context.parse(await fixture.call("get_turn_context", { version, ...modified })).context;
+    const target = async (request_id: string) => ({ ...(await read()).head, request_id });
+    const switchMode = async (value: "edit" | "modified") =>
+      assert.equal((await fixture.post("/beta-version", { ...(value === "edit" ? original : modified), version: value })).status, 303);
+    const prepare = async (request_id: string, action: object) => {
+      const input = { version, target: await target(request_id), action };
+      const draft = prepared.parse(await fixture.call("prepare_turn", input));
+      return { draft, commit: () => fixture.call("commit_turn", { ...input, ...draft }) };
+    };
+    const play = async (request_id: string, text: string) => receipt.parse(await fixture.call("play_adventure_turn", {
+      version, target: await target(request_id), action: { kind: "play", input: { kind: "line", text } },
+    })).receipt;
+    const image = () => publishedImage(join(directory, "fixture.sqlite"), { owner_id: owner, ...modified });
+    const change = { kind: "remix.interact", verb: "feature", feature: "zirp-pin-spool-thread" };
+    const field = "feature:zirp-pin-spool-thread";
+    const ready = "Use the copper lamp to weigh down the loose end of the spool’s thread.";
+    const pinned = "The copper lamp weighs down the loose end of the spool’s thread.";
+    const getFact = (ctx: Context) => ctx.generic_remix?.room_facts.find(fact => fact.field === field)?.value;
+    await switchMode("edit");
+    const opening = await prepare("request:thread-opening", { kind: "presentation.opening", name: "Glass Atrium Test" });
+    await fixture.approve(opening.draft);
+    assert.equal(outcome.parse(await opening.commit()).status, "COMMITTED");
+    await switchMode("modified");
+    assert.match((await play("request:thread-get-lamp", "take copper lamp")).native_output[0]!, /Taken\./u);
+    assert.match((await play("request:thread-enter-gallery", "east")).native_output[0]!, /Weaving Gallery/u);
+    assert.match((await play("request:thread-drop-lamp", "drop copper lamp")).native_output[0]!, /Dropped\./u);
+    const enabled = await read();
+    assert.equal((await fixture.post("/beta-play-style", { ...enabled.head, style: "freestyle", style_revision: "" })).status, 303);
+    const selection_id = (await read()).adventure?.freestyle?.selection_id;
+    assert.ok(selection_id);
+    const freestyle = async (request_id: string) => ({
+      version, selection_id, target: await target(request_id), step: { kind: "standalone", action: change },
+    });
+    const before = image();
+    assert.equal(outcome.parse(await fixture.call("play_freestyle_step", await freestyle("request:thread-unapproved"))).status, "CAPABILITY_MISSING");
+    assert.deepEqual(image(), before);
+    await switchMode("edit");
+    const approval = await prepare("request:thread-authorize", {
+      kind: "remix.fact", op: "set", subject: "room", field, value: ready, visibility: "player",
+    });
+    assert.equal(outcome.parse(await approval.commit()).status, "NEEDS_APPROVAL");
+    assert.deepEqual(image(), before);
+    await fixture.approve(approval.draft);
+    assert.equal(outcome.parse(await approval.commit()).status, "COMMITTED");
+    await switchMode("modified");
+    const available = await read();
+    assert.equal(getFact(available), ready);
+    assert.deepEqual(available.generic_remix?.scene_features, [{ id: change.feature, description: ready }]);
+    assert.equal(outcome.parse(await fixture.call("play_adventure_turn", {
+      version, target: await target("request:thread-standard-denied"), action: change,
+    })).status, "CAPABILITY_MISSING");
+    const beforePin = image();
+    const pin = await freestyle("request:thread-pin");
+    const applied = await fixture.call("play_freestyle_step", pin);
+    assert.equal(outcome.parse(applied).status, "COMMITTED", JSON.stringify(applied));
+    const committed = receipt.parse(applied).receipt;
+    assert.equal(committed.in_fiction_result, "success");
+    assert.equal(committed.time_cost, 1);
+    assert.deepEqual(committed.native_output, []);
+    const pinTranscript = z.object({ transcript: NativeTranscript }).parse(await fixture.call("inspect_session", {
+      version, ...modified, query: { kind: "transcript", from_revision: committed.revision, limit: 1, include_opening: false },
+    })).transcript.entries[0];
+    assert.ok(pinTranscript);
+    assert.equal(pinTranscript.input, null);
+    assert.deepEqual(pinTranscript.native_output, []);
+    assert.equal(pinTranscript.remix_events.length, 1);
+    assert.equal(getFact(await read()), pinned);
+    assert.deepEqual(image().native, beforePin.native);
+    assert.equal(image().checkpoint.clocks.native, beforePin.checkpoint.clocks.native);
+    assert.equal(image().checkpoint.clocks.overlay, beforePin.checkpoint.clocks.overlay + 1);
+    assert.deepEqual(await fixture.call("play_freestyle_step", pin), applied);
+    const saved = await saveCombined(fixture, (await read()).head, "request:thread-save");
+
+    assert.match((await play("request:thread-leave", "west")).native_output[0]!, /Glass Atrium/u);
+    assert.equal(getFact(await read()), undefined);
+    const outside = image();
+    assert.equal(outcome.parse(await fixture.call("play_freestyle_step", await freestyle("request:thread-outside"))).status, "CAPABILITY_MISSING");
+    assert.deepEqual(image(), outside);
+    assert.match((await play("request:thread-return", "east")).native_output[0]!, /copper lamp and a woven spool/u);
+    assert.equal(getFact(await read()), pinned);
+    assert.match((await play("request:thread-release-lamp", "take copper lamp")).native_output[0]!, /Taken\./u);
+    assert.equal(getFact(await read()), undefined);
+    assert.match((await play("request:thread-return-lamp", "drop copper lamp")).native_output[0]!, /Dropped\./u);
+    assert.equal(getFact(await read()), ready);
+    const load = await fixture.post("/beta-load", { ...await target("request:thread-restore"), save_id: saved });
+    assert.equal(load.status, 303, await load.text());
+    assert.equal(getFact(await read()), pinned);
+  } finally {
+    await fixture.close();
+    rmSync(directory, { recursive: true, force: true });
+  }
+});

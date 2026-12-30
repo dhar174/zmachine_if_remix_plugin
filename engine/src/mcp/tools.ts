@@ -219,6 +219,7 @@ export function fixtureTools(service: TurnService, origin: string, browserAvaila
         (who, { expected_head, selection_id, word }) => service.probeFreestyleParser(scoped(who, expected_head), expected_head, selection_id, word)),
       play_freestyle_step: route(freestyleSelection.extend({ version, target, step: freestyleStep }), committed, [scopes.stage, scopes.commit],
         "Play one action in selected Modified Freestyle. Use a dependent step only with its explicit required outcome on the current committed receipt. " +
+        "For a player request matching an approved generic_remix.scene_features entry, use a standalone remix.interact feature with that ID and no proposed effects. " +
         "Stop on an unconfirmed condition and report the observed result. Never retry a stopped dependency as a standalone action. " + playPresentation + " " + exactPresentation,
         true, false, async (who, { target, step, selection_id }) => {
           const guard = step.kind === "dependent" ? { selection_id, requires: step.requires } : { selection_id };

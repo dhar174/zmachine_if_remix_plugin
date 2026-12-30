@@ -22,6 +22,7 @@ import { GenericRemixPlanningSnapshot, GenericRemixState, isGenericRemixAction, 
 import { applyGenericRemixTransition, genericRemixCapabilityFor, genericRemixImageValid,
   genericRemixNativeAdvanceConsistent } from "./generic-remix.ts";
 
+import { releaseSpoolThreadAfterNative } from "./spool-thread.ts";
 import { interactionAnchorDigest, interactionEffects, interactionEventBody, interactionFacts, interactionTime,
   isInteractiveRemix, planGenericRemixInteraction } from "./generic-remix-interactions.ts";
 
@@ -220,7 +221,8 @@ export function buildImage(before: TurnImage, execution: Execution, plan: Effect
     if (canonicalDigest(z.json().parse(execution)) !== canonicalDigest(z.json().parse(verified.value))) return invalidEffect();
   } else if (execution.world !== undefined) return invalidEffect();
   if (runNative && isGenericNative(before.checkpoint)) {
-    if (!genericRemixNativeAdvanceConsistent(before.generic_remix, execution.generic_remix)) return invalidEffect();
+    const expectedRemix = releaseSpoolThreadAfterNative(before.generic_remix, { checkpoint: before.checkpoint, native: execution.native });
+    if (!genericRemixNativeAdvanceConsistent(expectedRemix, execution.generic_remix)) return invalidEffect();
   }
   if (!Number.isSafeInteger(execution.time_cost) || execution.time_cost < 0 ||
       (plan.time !== "native" && execution.time_cost !== 0) || execution.events.length > limits.events ||

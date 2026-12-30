@@ -33,6 +33,7 @@ import { DurableReceipt, TurnImage, conflict, failure, invalid, limits, ok, stal
 import type { Access, FaultPoint, Stage, TurnExecutor } from "./contracts.ts";
 import { turnBudget } from "./limits.ts";
 import { classifyParserDiagnostic, hasParserDiagnostic, parserDiagnosticPlan, parserDiagnosticWord } from "./parser-diagnostic.ts";
+import { canPinSpoolThread, isSpoolThreadAction, releaseSpoolThreadAfterNative, spoolThread, spoolThreadFact } from "./spool-thread.ts";
 import type { TurnBudget } from "./limits.ts";
 import { buildImage, executeBridge, executeGenericRemix, executeOpeningPresentation, executeWorld, genericOpeningView, isGenericOpeningActive, jsonEvent, supported, validateImage } from "./execution.ts";
 import { OpeningPresentationAction, mergeOpeningPresentation, openingPresentationCapability, openingPresentationContext, openingPresentationEffects } from "./presentation-contracts.ts";
@@ -390,6 +391,8 @@ export class TurnService {
         location_scope: resolved.scope,
         anchor_id: resolved.anchor_id,
         persists_on_revisit: resolved.persists_on_revisit,
+        ...(eligible && resolved.scope === "native_room" && resolved.anchor_id === spoolThread.anchor &&
+          canPinSpoolThread(image) ? { spool_thread_ready: true as const } : {}),
         ...(resolved.native_room_name ? { native_room_name: resolved.native_room_name } : {}),
         ...(image.generic_remix ? { state: image.generic_remix } : {}),
       },
@@ -841,7 +844,10 @@ export class TurnService {
     const openingEditAvailable = Boolean(modifiedGeneric && editor && isGenericOpeningActive(image));
     const genericInfo = generic ? this.genericPlanning(access, image, modifiedGeneric) : undefined;
     const genericEditAvailable = Boolean(modifiedGeneric && editor && pending !== "halted");
-    const genericContext = generic ? projectGenericRemixContext(image, genericInfo?.inspection, editor, genericInfo?.legacyCandidate, modifiedGeneric && !draft) : undefined;
+    const projected = generic ? projectGenericRemixContext(image, genericInfo?.inspection, editor, genericInfo?.legacyCandidate, modifiedGeneric && !draft) : undefined;
+    const threadFeature = freestyle && !draft && genericInfo?.planning.spool_thread_ready && spoolThreadFact(image.generic_remix)?.value === spoolThread.ready;
+    const genericContext = projected && threadFeature ? { ...projected,
+      scene_features: [{ id: spoolThread.id, description: spoolThread.ready }] } : projected;
     const overlayActive = Boolean(image.generic_remix?.active_overlay_room);
     const genericInspection = genericInfo?.inspection;
     const playObjects = modifiedGeneric && !editor && !overlayActive && pending === "line" &&
@@ -886,7 +892,7 @@ export class TurnService {
         ...(canAuthorRemixRules ? ["remix.rule" as const] : []),
         ...(!draft && !editor && !overlayActive && pending !== "halted" ? ["play" as const] : []),
         ...(canRemixNavigate ? ["remix.navigate" as const] : []),
-        ...(genericContext?.available_interactions?.length ? ["remix.interact" as const] : []),
+        ...(genericContext?.available_interactions?.length || genericContext?.scene_features?.length ? ["remix.interact" as const] : []),
       ] : draft ? ["initial_directive"] : [
         ...(!inside ? ["play"] : []), "editor_assignment", "policy_amendment", "inspect",
         ...(inspectionAvailable ? ["native.inspect"] : []),
@@ -1596,6 +1602,9 @@ export class TurnService {
       const genericRemixOp = proposal.operations.find((op) => isGenericRemixAction(op));
       if (genericRemixOp || isGenericRemixAction(envelope.input)) {
         const expectedMode = genericRemixOp && isGenericRemixEditorAction(genericRemixOp) ? "EDITOR" : "PLAY";
+        if (genericRemixOp?.kind === "remix.interact" && isSpoolThreadAction(genericRemixOp) && !envelope.freestyle) {
+          return reject(failure("CAPABILITY_MISSING", "The approved thread-pinning action requires Modified Freestyle."));
+        }
         if (!genericRemixOp || !isGenericRemixAction(envelope.input) || proposal.operations.length !== 1 ||
             proposal.amendment || proposal.mode !== expectedMode || envelope.intent !== expectedMode.toLowerCase() ||
             canonicalDigest(genericRemixOp) !== canonicalDigest(envelope.input)) {
@@ -1861,6 +1870,7 @@ export class TurnService {
       const executed = await Promise.race([isolated(), interrupted]);
       if (expired()) return timedOut();
       if (!executed.ok) return executed;
+      let releasedThread = false;
       if (isGenericNative(image.checkpoint) && plan.time === "native" && work.storyBytes) {
         const source = this.inspectionSource(access, image.checkpoint.story_sha256);
         if (!source || !source.story.equals(work.storyBytes)) return invalid();
@@ -1874,7 +1884,9 @@ export class TurnService {
         const legacyCandidate = beforeRaw?.room.status === "verified" && beforeInsp?.room.status !== "verified"
           ? beforeRaw.room.id : undefined;
         const advanced = advanceGenericRemixOnNativePlay(image.generic_remix, beforeInsp, afterInsp, legacyCandidate);
-        if (advanced) executed.value.generic_remix = advanced;
+        const retained = releaseSpoolThreadAfterNative(advanced, { checkpoint: image.checkpoint, native: executed.value.native });
+        releasedThread = advanced !== retained;
+        if (retained) executed.value.generic_remix = retained;
       }
       const next = buildImage(image, executed.value, plan, this.executor, budget, stage.proposal, work.genericRemixAnchor);
       if (expired()) return timedOut();
@@ -1893,7 +1905,7 @@ export class TurnService {
           { world_proposal: stage.proposal } : {}),
         ...(nativeInput !== undefined ? { input: nativeInput } : {}),
         ...(bridge ? { bridge } : {}),
-        ...(isGenericNative(image.checkpoint) && plan.time === "native" ? { generic_native_advance: "preserve-v2" as const } : {}),
+        ...(isGenericNative(image.checkpoint) && plan.time === "native" ? { generic_native_advance: releasedThread ? "preserve-v3" as const : "preserve-v2" as const } : {}),
         ...(openingEdit ? { opening_presentation_semantics: "native-only-v1" as const } : {}),
         ...(genericRemixOp && work.genericRemixAnchor ? { generic_remix: { proposal: stage.proposal, anchor: work.genericRemixAnchor,
           semantics: isInteractiveRemix(genericRemixOp) ? "interactive-v2" as const : "archive-v2" as const } } : {}),

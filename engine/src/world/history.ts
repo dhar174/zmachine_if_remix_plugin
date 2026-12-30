@@ -21,6 +21,7 @@ import { GenericRemixEvent, GenericRemixPlanningSnapshot, isGenericRemixAction, 
 import { applyGenericRemixTransition, genericRemixCapabilityFor,
   historicalGenericRemixNativeAdvanceConsistent, resolveGenericRemixReplayMode } from "../turn/generic-remix.ts";
 import { genericOpeningView } from "../turn/execution.ts";
+import { canPinSpoolThread, isSpoolThreadAction, releaseSpoolThreadAfterNative } from "../turn/spool-thread.ts";
 import { interactionAnchorDigest, interactionEventBody, interactionFacts, interactionTime, isInteractiveRemix,
   planGenericRemixInteraction } from "../turn/generic-remix-interactions.ts";
 
@@ -218,6 +219,8 @@ function interactiveTransitionValid(previous: TurnImage | undefined, image: Turn
   const policy = previewPolicy({
     ...previous.snapshot, mode, trigger: "player_attempt",
     generic_remix: { ...anchor, eligible: true, interaction_anchor_digest: anchorDigest, interaction_semantics: gr.semantics,
+      ...(action.kind === "remix.interact" && isSpoolThreadAction(action) && canPinSpoolThread(previous)
+        ? { spool_thread_ready: true as const } : {}),
       ...(previous.generic_remix ? { state: previous.generic_remix } : {}) },
   }, proposal);
   if (!policy.ok || !same(record.capability_ids, [...policy.preview.trace.capability_ids]) ||
@@ -344,8 +347,11 @@ export function persistedTransitionValid(previous: TurnImage | undefined, image:
     const expectedPresentation = previous?.opening_presentation
       ? { ...previous.opening_presentation, active: false } : undefined;
     if (!same(image.opening_presentation ?? null, expectedPresentation ?? null)) return false;
-    if (!historicalGenericRemixNativeAdvanceConsistent(previous?.generic_remix, image.generic_remix,
-      record.generic_native_advance)) return false;
+    const released = record.generic_native_advance === "preserve-v3";
+    const priorRemix = released ? releaseSpoolThreadAfterNative(previous?.generic_remix, image) : previous?.generic_remix;
+    if ((released && priorRemix === previous?.generic_remix) ||
+        !historicalGenericRemixNativeAdvanceConsistent(priorRemix, image.generic_remix,
+          record.generic_native_advance === "preserve-v3" ? "preserve-v2" : record.generic_native_advance)) return false;
   }
   if (!nativeReceiptMatches(previous, image, record, rows)) return false;
   const relocation = NativeRelocationEvent.safeParse(rows[0]);

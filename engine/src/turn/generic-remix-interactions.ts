@@ -4,6 +4,7 @@ import { isGenericNative } from "../native/generic.ts";
 import type { Result } from "../ports.ts";
 import { failure, ok } from "./contracts.ts";
 import type { TurnImage } from "./contracts.ts";
+import { canPinSpoolThread, isSpoolThreadAction, spoolThread, spoolThreadFact } from "./spool-thread.ts";
 import {
   GenericRemixState, NativeRoomId, RemixInteractAction, RemixNavigateAction, RemixRuleAction, genericRemixLimits, genericRemixPlayer,
 } from "./generic-remix-contracts.ts";
@@ -66,7 +67,7 @@ type Context = {
   mode: "PLAY" | "EDITOR";
   semantics?: GenericInteractionSemantics | undefined;
   // Captured by the service's trusted planning path, or supplied by a recorded replay anchor.
-  anchor: Pick<GenericRemixPlanningSnapshot, "location_scope" | "anchor_id">;
+  anchor: Pick<GenericRemixPlanningSnapshot, "location_scope" | "anchor_id" | "spool_thread_ready">;
 };
 
 type Draft = {
@@ -461,7 +462,11 @@ export function planGenericRemixInteraction(before: TurnImage, input: Action, co
   if (!isGenericNative(before.checkpoint) || !genericRemixImageValid(before) || before.checkpoint.native_state.pending_input.kind === "halted") {
     return unavailable("The checkpoint cannot host a generic remix interaction.");
   }
-  const candidate = deriveGenericRemixInteraction(before.snapshot.head, before.checkpoint.story_sha256, before.generic_remix, input, context);
+  const trustedContext = input.kind === "remix.interact" && isSpoolThreadAction(input)
+    ? { ...context, anchor: { location_scope: context.anchor.location_scope, anchor_id: context.anchor.anchor_id,
+      ...(canPinSpoolThread(before) ? { spool_thread_ready: true as const } : {}) } }
+    : context;
+  const candidate = deriveGenericRemixInteraction(before.snapshot.head, before.checkpoint.story_sha256, before.generic_remix, input, trustedContext);
   if (candidate.ok && !genericRemixImageValid({ ...before, generic_remix: candidate.value.nextState })) {
     return invalid("The candidate has invalid remix references.");
   }
@@ -507,6 +512,23 @@ export function deriveGenericRemixInteraction(head: TurnImage["snapshot"]["head"
     const result = navigateInventory(draft, action);
     if (!result.ok) return result;
     event = result.value;
+  } else if (isSpoolThreadAction(action)) {
+    if (action.target_id || action.target_query || action.text || action.proposed_effects?.length) {
+      return invalid("The approved thread-pinning feature accepts no additional effects or targets.");
+    }
+    read(draft, "facts");
+    const prior = spoolThreadFact(draft.state);
+    if (!context.anchor.spool_thread_ready || scope !== "native_room" || anchor !== spoolThread.anchor ||
+        (prior?.value !== spoolThread.ready && prior?.value !== spoolThread.pinned)) {
+      return unavailable("Thread pinning requires the exact owner-approved action and both objects on the gallery floor.");
+    }
+    if (prior.value === spoolThread.ready) {
+      const after = { ...prior, value: spoolThread.pinned };
+      const result = record(draft, { kind: "action" }, "remix:spool-thread", prior.field, prior, after);
+      if (!result.ok) return result;
+      draft.state.facts = draft.state.facts.map(fact => fact.id === prior.id ? after : fact);
+    }
+    event = { kind: "remix.interact", verb: "feature", feature: spoolThread.id, anchor_id: anchor, applied_effects: draft.changes.length };
   } else {
     const primary = primaryInteraction(draft, action);
     if (!primary.ok) return primary;
@@ -597,6 +619,9 @@ export function interactionFacts({ event, examination, outcome, changes }: Gener
     return item && "location_id" in item ? [(event.transition === "take" ? "Took " : "Dropped ") + item.label + "."] : [];
   }
   if (event.kind !== "remix.interact") return [];
+  if (event.feature === spoolThread.id) {
+    return [spoolThread.pinned];
+  }
   if (examination) {
     const { target, facts } = examination;
     return [target.label, ...(target.description ? [target.description] : []),
