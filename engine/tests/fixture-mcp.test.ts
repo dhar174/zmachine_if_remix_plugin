@@ -3760,6 +3760,75 @@ void test("inline Z5 picker reopens a partial transfer before expiry and preserv
   }
 });
 
+void test("#123 qualified generic aliases follow visible and carried objects in Modified Play", async (t) => {
+  const directory = mkdtempSync(join(tmpdir(), "zirp-visible-aliases-"));
+  const fixture = await harness(directory, true, undefined, "native-z5", Date.now, true, false, undefined, true);
+  t.after(async () => {
+    await fixture.close();
+    rmSync(directory, { recursive: true, force: true });
+  });
+
+  const story = readFileSync(new URL("../../tests/fixtures/zmachine/visible-aliases/visible-aliases.z5", import.meta.url));
+  const { original, modified } = take(await fixture.service.uploadBeta(owner, randomUUID(), "original", story));
+  const read = async (scope: typeof original, caller = "owner") =>
+    context.parse(await fixture.call("get_turn_context", { version, ...scope }, caller)).context;
+  const originalContext = await read(original);
+  assert.equal(originalContext.native_inspection?.object_visibility, "withheld");
+  assert.deepEqual(originalContext.native_inspection?.visible_objects, []);
+
+  assert.equal((await fixture.post("/beta-version", { ...original, version: "edit" })).status, 303);
+  const draft = await read(modified);
+  const edit = {
+    version, target: { ...draft.head, request_id: "request:visible-aliases-scene" },
+    action: { kind: "presentation.scene", name: "Glass Atrium" },
+  };
+  const stage = prepared.parse(await fixture.call("prepare_turn", edit));
+  await fixture.approve(stage);
+  assert.equal(receipt.parse(await fixture.call("commit_turn", { ...edit, ...stage })).receipt.status, "COMMITTED");
+  assert.equal((await fixture.post("/beta-version", { ...modified, version: "modified" })).status, 303);
+
+  const aliases = (value: Context) => {
+    assert.equal(value.mode, "PLAY");
+    assert.equal(value.native_vocabulary, undefined);
+    assert.equal(value.native_inspection?.object_visibility, "verified");
+    assert.doesNotMatch(JSON.stringify(value), /ivory|cipher|cryptic/u);
+    const lists = z.object({
+      visible_objects: z.array(z.object({ name: z.string(), synonyms: z.array(z.string()) })),
+      inventory: z.array(z.object({ name: z.string(), synonyms: z.array(z.string()) })),
+    }).parse(value.native_inspection);
+    return { visible: lists.visible_objects, inventory: lists.inventory };
+  };
+  const lamp = { name: "copper lamp", synonyms: ["copper", "lamp", "beacon"] };
+  const spool = { name: "woven spool", synonyms: ["woven", "spool", "bobbin"] };
+  const opening = await read(modified);
+  assert.deepEqual(aliases(opening), { visible: [lamp], inventory: [] });
+  assert.doesNotMatch(JSON.stringify(opening), /woven|spool|bobbin/u);
+  const foreign = await fixture.call("get_turn_context", { version, ...modified }, "other");
+  assert.equal(outcome.parse(foreign).status, "VALIDATION_FAILED");
+  assert.doesNotMatch(JSON.stringify(foreign), /beacon|cryptic|bobbin/u);
+
+  const play = async (text: string) => {
+    const current = await read(modified);
+    const result = receipt.parse(await fixture.call("play_adventure_turn", {
+      version, target: { ...current.head, request_id: "request:visible-aliases-" + randomUUID() },
+      action: { kind: "play", input: { kind: "line", text } },
+    })).receipt;
+    assert.equal(result.status, "COMMITTED");
+    return read(modified);
+  };
+  const carried = await play("take beacon");
+  assert.deepEqual(aliases(carried), { visible: [], inventory: [lamp] });
+  assert.doesNotMatch(JSON.stringify(carried), /woven|spool|bobbin/u);
+
+  const stale = await fixture.call("get_turn_context", { version, ...modified, expected_head: opening.head });
+  assert.equal(outcome.parse(stale).status, "STALE_REVISION");
+  assert.doesNotMatch(JSON.stringify(stale), /beacon|cryptic|bobbin/u);
+  const gallery = await play("east");
+  assert.deepEqual(aliases(gallery), { visible: [spool], inventory: [lamp] });
+  assert.deepEqual(aliases(await play("west")), { visible: [], inventory: [lamp] });
+  assert.deepEqual((await read(original)).native_inspection?.inventory, []);
+});
+
 void test("StoryProfile write rollback preserves the upload response and bounded hot reuse", async (t) => {
   const directory = mkdtempSync(join(tmpdir(), "zirp-story-profile-rollback-"));
   const path = join(directory, "fixture.sqlite");

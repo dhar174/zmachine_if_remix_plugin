@@ -105,4 +105,6 @@ Follow the D18 addendum in the decision register. Original shows exact native ou
 
 The MCP `inspect_session` transcript selector returns committed active-lineage entries. When the owner browser is available, it also returns `transcript_url` for the same requested slice. The authenticated page preserves native whitespace and exposes the original chunks as JSON. Hosts use the exact view when they cannot display the stored chunks directly. Host notes stay separate from the scene. A host checks the entire draft for fidelity. Structured claim verification covers the submitted claims.
 
+Modified Play context from `get_turn_context` can include per-object parser synonyms for currently visible and carried native objects when the exact story and checkpoint qualify for object visibility. Concealed objects and objects outside the current scene and inventory are withheld. Room-tracking qualification alone grants no object visibility, and full vocabulary remains Editor-only.
+
 The host resolves dependencies before proposing each action. When a requested effect is unsupported or its success is unverified, the host stops the dependent action and asks before proceeding with a substitute. The engine validates and executes one declared action at a time.
