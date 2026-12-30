@@ -6014,6 +6014,60 @@ void test("#119 Freestyle preserves a stopped request across coordinator replace
   }
 });
 
+void test("A38 exact transcript links remain bound to one same-owner adventure", async (t) => {
+  const story = readFileSync(new URL("../../tests/fixtures/zmachine/two-room/two-room.z5", import.meta.url));
+  const directory = mkdtempSync(join(tmpdir(), "zirp-transcript-session-scope-"));
+  const databasePath = join(directory, "fixture.sqlite");
+  const fixture = await harness(directory, true, undefined, "native-z5", Date.now, true, false, undefined, true);
+  t.after(async () => {
+    await fixture.close();
+    rmSync(directory, { recursive: true, force: true });
+  });
+
+  const request_id = "request:transcript-session-scope";
+  const linkSchema = z.object({ transcript_url: z.url() });
+  async function commitAndLink(text: string) {
+    const { original } = take(await fixture.service.uploadBeta(owner, randomUUID(), "original", story));
+    const { head } = context.parse(await fixture.call("get_turn_context", { version, ...original })).context;
+    const turn = receipt.parse(await fixture.call("play_adventure_turn", {
+      version, target: { ...head, request_id }, action: { kind: "play", input: { kind: "line", text } },
+    })).receipt;
+    assert.equal(turn.status, "COMMITTED");
+    const { transcript_url } = linkSchema.parse(await fixture.call("inspect_session", {
+      version, ...original, query: { kind: "transcript", from_revision: turn.revision, limit: 1, include_opening: false },
+    }));
+    const link = new URL(transcript_url);
+    link.searchParams.set("format", "json");
+    return { original, turn, link };
+  }
+
+  const first = await commitAndLink("look");
+  const second = await commitAndLink("north");
+  assert.notEqual(first.original.session_id, second.original.session_id);
+  assert.equal(first.original.branch_id, second.original.branch_id);
+  assert.equal(first.turn.revision, second.turn.revision);
+  assert.equal(first.turn.request_id, second.turn.request_id);
+  assert.notEqual(first.turn.generation_id, second.turn.generation_id);
+  assert.notDeepEqual(first.turn.native_output, second.turn.native_output);
+  for (const { turn, link } of [first, second]) {
+    assert.equal(link.searchParams.get("request_id"), turn.request_id);
+    assert.equal(link.searchParams.get("generation_id"), turn.generation_id);
+    const response = await fixture.get(link.pathname + link.search);
+    assert.equal(response.status, 200);
+    const transcript = NativeTranscript.parse(await response.json());
+    assert.equal(transcript.entries.length, 1);
+    assert.deepEqual(transcript.entries[0]?.native_output, turn.native_output);
+  }
+
+  const before = fixtureRows(databasePath);
+  const wrongSession = new URL(first.link);
+  wrongSession.searchParams.set("session_id", second.original.session_id);
+  const response = await fixture.get(wrongSession.pathname + wrongSession.search);
+  assert.equal(response.status, 404);
+  assert.deepEqual(await response.json(), { error: "UNAVAILABLE" });
+  assert.deepEqual(fixtureRows(databasePath), before);
+});
+
 void test("#120 preserves lineage-aware exact native transcript, authenticated browser view, and generic narration grounding", async () => {
   const story = readFileSync(new URL("../../tests/fixtures/zmachine/two-room/two-room.z5", import.meta.url));
   const directory = mkdtempSync(join(tmpdir(), "zirp-issue-120-"));
