@@ -1,0 +1,36 @@
+! Original Z-machine v5 fixture authored for this project.
+! Permission is granted to copy, redistribute, modify, and reuse the fixture
+! source and compiled story without restriction. Library notices are in ../lib.
+Constant Story "The Glass Atrium";
+Constant Headline "^A two-room fixture for visible native aliases.^";
+Release 1;
+Serial "261230";
+
+Include "Parser";
+Include "VerbLib";
+
+[ Initialise;
+    location = Atrium;
+];
+
+Object Atrium "Glass Atrium"
+    with description "Light falls through the glass roof. A gallery lies east.",
+    e_to Gallery,
+    has light;
+
+Object Gallery "Weaving Gallery"
+    with description "An empty loom stands against the wall. The atrium lies west.",
+    w_to Atrium,
+    has light;
+
+Object Lamp "copper lamp" Atrium
+    with name 'copper' 'lamp' 'beacon';
+
+Object Cipher "ivory cipher" Atrium
+    with name 'ivory' 'cipher' 'cryptic',
+    has concealed;
+
+Object Spool "woven spool" Gallery
+    with name 'woven' 'spool' 'bobbin';
+
+Include "Grammar";

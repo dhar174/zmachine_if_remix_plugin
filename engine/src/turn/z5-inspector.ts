@@ -11,6 +11,8 @@ const maxQuetzalBase64Chars = 1024 * 1024;
 const maxAncestorDepth = 16;
 const maxSiblingWalk = 128;
 const maxVocabularyEntries = 4096;
+const maxNameWords = 32;
+const synonymWord = /^[a-z]+(?:[-'][a-z]+)*$/u;
 
 const defaultA0 = "abcdefghijklmnopqrstuvwxyz";
 const defaultA1 = "ABCDEFGHIJKLMNOPQRSTUVWXYZ";
@@ -36,6 +38,7 @@ export const GenericObjectRef = z.strictObject({
   id: z.string().regex(/^native:[a-f0-9]{64}:obj:[1-9][0-9]*$/u),
   object_number: z.int().min(1).max(65535),
   name: z.string().min(1).max(256),
+  synonyms: z.array(z.string().max(16).regex(synonymWord)).min(1).max(maxNameWords).optional(),
 });
 export type GenericObjectRef = z.infer<typeof GenericObjectRef>;
 
@@ -61,20 +64,20 @@ export const GenericNativeInspection = z.strictObject({
   object_count: z.int().nonnegative(),
   vocabulary_count: z.int().nonnegative(),
   room: z.discriminatedUnion("status", [VerifiedGenericRoom, UnverifiedGenericRoom]),
-  object_visibility: z.enum(["unverified", "withheld"]).optional(),
+  object_visibility: z.enum(["verified", "unverified", "withheld"]).optional(),
   visible_objects: z.array(GenericObjectRef).max(32),
   inventory: z.array(GenericObjectRef).max(32),
 });
 export type GenericNativeInspection = z.infer<typeof GenericNativeInspection>;
 
-// The original two-room fixture is the only story for which this room mapping has
-// been qualified against this exact generic interpreter and adapter build.
-const qualifiedTwoRoomIdentity = {
-  story_sha256: "2513f19a93da2e467a5d9060640b02303ee1b13a66755d3cee3a5a6d3420aa60",
+const twoRoomStory = "2513f19a93da2e467a5d9060640b02303ee1b13a66755d3cee3a5a6d3420aa60";
+const visibleAliasStory = "a7ae75020e58fe3d9c2ee6126c69f23c13231d40b417aab54a4ea8fe2974756a";
+// Both rooms-and-exits fixtures have verified mappings on these exact adapter builds.
+const qualifiedRoomRuntime = {
   runtime_build: "d225d898a0c93b7efc020549d16bda391561632c3cc5b06dc62119d498863454",
   checkpoint_format: "format:ifvms-generic-v1",
 } as const;
-const qualifiedTwoRoomAdapters = new Set([
+const qualifiedRoomAdapters = new Set([
   "f8ccf3c44e51676f70fa1df351821b973300bc03d19ac867a20653229bcea7f9", // TypeScript source
   "b8a1d6fee84c22c094d05963ffa688c88ccee99edf22cdf45c196a2546c749cd", // emitted JavaScript
 ]);
@@ -85,8 +88,9 @@ type RoomTrackingIdentity = { story_sha256: string; runtime_build: string; adapt
 export function genericRoomTracking(identity?: RoomTrackingIdentity): RoomTracking {
   if (!identity) return "unknown";
   if (!isGenericNative(identity)) return "unavailable";
-  const qualified = qualifiedTwoRoomAdapters.has(identity.adapter_build) &&
-    Object.entries(qualifiedTwoRoomIdentity).every(([key, value]) => identity[key as keyof typeof qualifiedTwoRoomIdentity] === value);
+  const qualified = (identity.story_sha256 === twoRoomStory || identity.story_sha256 === visibleAliasStory) &&
+    qualifiedRoomAdapters.has(identity.adapter_build) &&
+    Object.entries(qualifiedRoomRuntime).every(([key, value]) => identity[key as keyof typeof qualifiedRoomRuntime] === value);
   return qualified ? "qualified" : "checkpoint_only";
 }
 
@@ -285,8 +289,6 @@ function decodeDictionary(bytes: Buffer, index: DictionaryLayout & DictionaryTex
 }
 
 const maxNameObjects = 512;
-const maxNameWords = 32;
-const synonymWord = /^[a-z]+(?:[-'][a-z]+)*$/u;
 type NameLayout = Pick<Z5StoryIndex, "objects" | "object_count" | "dynamic">;
 
 /** The caller must qualify Inform's property 1 layout for the exact story before using this reader. */
@@ -414,7 +416,7 @@ const storedIndex = z.strictObject({
 });
 
 function hasQualifiedInformLayout(digest: string): boolean {
-  return digest === qualifiedTwoRoomIdentity.story_sha256 || digest === nativeStory;
+  return digest === twoRoomStory || digest === nativeStory || digest === visibleAliasStory;
 }
 
 function profileHeader(bytes: Buffer, digest: string) {
@@ -422,7 +424,7 @@ function profileHeader(bytes: Buffer, digest: string) {
   const sig = bytes.toString("latin1", 0x3c, 0x40);
   const compiler_version = /^6\.\d{2}$/u.test(sig) ? sig : undefined;
   const serial = bytes.toString("latin1", 0x12, 0x18);
-  // For these two exact fixture builds, Inform 6.44 -k emits byte-identical stories
+  // For these exact fixture builds, Inform 6.44 -k emits byte-identical stories
   // and records the vendored 6.12.8 library's `turns` at G13 and `name` as property 1.
   const knownLibrary = hasQualifiedInformLayout(digest);
   const fingerprint: Z5StoryIndex["fingerprint"] = {
@@ -572,6 +574,53 @@ function readShortName(memory: Buffer, story: Buffer, index: Z5StoryIndex, objec
   if (lenWords === 0 || propAddr + 1 + lenWords * 2 > buf.length || propAddr + 1 + lenWords * 2 > index.end) return "";
   return decodeZString(buf, propAddr + 1, index, { maxWords: Math.min(lenWords, 64), allowAbbreviations: true, maxChars: 256 })
     .replace(/\s+/gu, " ").trim();
+}
+
+export function canInspectVisibleAliasFixture(identity: RoomTrackingIdentity): boolean {
+  return identity.story_sha256 === visibleAliasStory && genericRoomTracking(identity) === "qualified";
+}
+
+/** The exact visible-aliases fixture has two lit rooms and only direct room or inventory objects. */
+export function inspectVisibleAliasFixture(story: Buffer, raw: Json, identity: RoomTrackingIdentity,
+  inspection: GenericNativeInspection, profile?: RetainedStoryProfile):
+  Pick<GenericNativeInspection, "object_visibility" | "visible_objects" | "inventory"> | undefined {
+  const { room } = inspection;
+  if (!canInspectVisibleAliasFixture(identity) || room.status !== "verified") return undefined;
+  const roomNumber = room.object_number;
+  // Inform 6.44 debug symbols for this exact story supply the object and attribute numbers.
+  const player = 21;
+  const concealed = 3;
+  const light = 9;
+  const locationGlobal = 1;
+  const playerGlobal = 23;
+  if ((roomNumber !== 26 && roomNumber !== 27) || room.player_object !== player) return undefined;
+  const index = indexZ5Story(story, identity.story_sha256, profile);
+  const envelope = vmEnvelope.safeParse(genericView(raw).vm);
+  if (!index || !envelope.success || index.object_count < 30) return undefined;
+  const memory = extractQuetzalUmem(envelope.data.payload.quetzalB64, index.dynamic);
+  const entry = (object: number) => index.objects + 126 + (object - 1) * 14;
+  if (!memory || entry(30) + 14 > memory.length || readU16(memory, 0x0a) !== index.objects ||
+      readU16(memory, 0x0c) !== index.globals || readU16(memory, index.globals + 2 * locationGlobal) !== roomNumber ||
+      readU16(memory, index.globals + 2 * playerGlobal) !== player) return undefined;
+  const parent = (object: number) => readU16(memory, entry(object) + 6);
+  const hasAttribute = (object: number, attribute: number) =>
+    Boolean(memory[entry(object) + Math.floor(attribute / 8)]! & (0x80 >> (attribute % 8)));
+  if (parent(player) !== roomNumber || parent(roomNumber) !== 0 || !hasAttribute(roomNumber, light)) return undefined;
+  const visible_objects: GenericObjectRef[] = [];
+  const inventory: GenericObjectRef[] = [];
+  const text = { ...index, alphabets: readAlphabets(story, index.end), unicode: readUnicodeTable(story, index.end) };
+  for (const object of [28, 29, 30]) {
+    const holder = parent(object);
+    if ((holder !== roomNumber && holder !== player) || hasAttribute(object, concealed)) continue;
+    const target = holder === player ? inventory : visible_objects;
+    const linked = holder === player ? inspection.inventory : inspection.visible_objects;
+    if (!linked.some(({ object_number }) => object_number === object)) return undefined;
+    const synonyms = verifiedInformSynonyms(story, memory, index, object);
+    const name = readShortName(story, story, text, object);
+    if (!name || !synonyms) return undefined;
+    target.push({ id: `native:${index.story_sha256}:obj:${object}`, object_number: object, name, synonyms: [...synonyms] });
+  }
+  return { object_visibility: "verified", visible_objects, inventory };
 }
 
 export function extractStatusHeadline(status: string): string | undefined {

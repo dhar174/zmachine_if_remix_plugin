@@ -32,6 +32,8 @@ import type { EffectPlan, Resolution, ResolverSnapshot } from "../policy/resolve
 import { DurableReceipt, TurnImage, conflict, failure, invalid, limits, ok, stale } from "./contracts.ts";
 import type { Access, FaultPoint, Stage, TurnExecutor } from "./contracts.ts";
 import { turnBudget } from "./limits.ts";
+import { classifyParserDiagnostic, hasParserDiagnostic, parserDiagnosticPlan, parserDiagnosticWord } from "./parser-diagnostic.ts";
+import { canPinSpoolThread, isSpoolThreadAction, releaseSpoolThreadAfterNative, spoolThread, spoolThreadFact } from "./spool-thread.ts";
 import type { TurnBudget } from "./limits.ts";
 import { buildImage, executeBridge, executeGenericRemix, executeOpeningPresentation, executeWorld, genericOpeningView, isGenericOpeningActive, jsonEvent, supported, validateImage } from "./execution.ts";
 import { OpeningPresentationAction, mergeOpeningPresentation, openingPresentationCapability, openingPresentationContext, openingPresentationEffects } from "./presentation-contracts.ts";
@@ -41,8 +43,8 @@ import { interactionAnchorDigest, interactionEffects, isInteractiveRemix, planGe
 import { persistedTransitionValid } from "../world/history.ts";
 import { advanceGenericRemixOnNativePlay, applyGenericRemixTransition, genericRemixEffects,
   projectGenericRemixContext, resolveCurrentAnchor } from "./generic-remix.ts";
-import { defaultNativeInspectionProvider, extractQuetzalUmem, genericRoomTracking, indexZ5Story, qualifyGenericRoomInspection,
-  verifiedInformSynonyms, Z5StoryIndexCache } from "./z5-inspector.ts";
+import { canInspectVisibleAliasFixture, defaultNativeInspectionProvider, extractQuetzalUmem, genericRoomTracking,
+  indexZ5Story, inspectVisibleAliasFixture, qualifyGenericRoomInspection, verifiedInformSynonyms, Z5StoryIndexCache } from "./z5-inspector.ts";
 import type { GenericNativeInspection, NativeInspectionProvider, RetainedStoryProfile, StoryProfilePublication, Z5StoryIndex } from "./z5-inspector.ts";
 import { NativeRelocation, NativeRelocationEvent, relocationCapability } from "../native/relocation-contract.ts";
 import { brassKeyRelocation, observeRelocation, relocationCoverage, relocationDeclaredEffects, nativeInventoryPlanningEntities } from "../native/relocation.ts";
@@ -138,6 +140,7 @@ export class TurnService {
     digest: string; candidate: string; diff: string; promise: Promise<Commit>;
     abort: AbortController; cancelled: boolean;
   }>();
+  private parserDiagnosticActive = false;
   private inTransaction = false;
   private pendingStoryProfiles: Map<string, () => void> | undefined;
   readonly browser: BrowserOperations;
@@ -388,6 +391,8 @@ export class TurnService {
         location_scope: resolved.scope,
         anchor_id: resolved.anchor_id,
         persists_on_revisit: resolved.persists_on_revisit,
+        ...(eligible && resolved.scope === "native_room" && resolved.anchor_id === spoolThread.anchor &&
+          canPinSpoolThread(image) ? { spool_thread_ready: true as const } : {}),
         ...(resolved.native_room_name ? { native_room_name: resolved.native_room_name } : {}),
         ...(image.generic_remix ? { state: image.generic_remix } : {}),
       },
@@ -539,6 +544,47 @@ export class TurnService {
     if (prepared.value.kind === "committed") return ok(prepared.value.record);
     if (prepared.value.kind !== "prepared") return invalid();
     return this.commitFixture(access, request, action, prepared.value.handle.candidate_id, prepared.value.diff_digest, false, freestyle);
+  }
+
+  async probeFreestyleParser(access: Access, head: z.infer<typeof publicHead>, selection: string, word: string) {
+    const input = parserDiagnosticWord.safeParse(word);
+    if (!input.success) return invalid();
+    const read = () => this.atomic(() => {
+      const image = this.store.head(access);
+      if (!image || !this.privateZ5Beta || this.store.betaAdventure(access)?.modified !== access.branch_id) return invalid();
+      if (canonicalDigest(this.publicFixtureHead(image.snapshot.head)) !== canonicalDigest(head) ||
+          this.selectedFreestyle(access)?.selection_id !== selection) return stale();
+      const mode = this.authority.context(access.owner_id, image.snapshot.head);
+      if (!mode.ok) return mode;
+      const { checkpoint } = image;
+      if (mode.value.mode !== "PLAY" || checkpoint.bridge?.owner === "remix" || image.generic_remix?.active_overlay_room ||
+          checkpoint.native_state.pending_input.kind !== "line" || !hasParserDiagnostic(checkpoint) ||
+          !this.inspectionSource(access, checkpoint.story_sha256)) {
+        return failure("CAPABILITY_MISSING", "The parser diagnostic requires the qualified fixture at a native line prompt in Modified Freestyle.");
+      }
+      return ok(image);
+    });
+    const base = read();
+    if (!base.ok) return base;
+    if (this.parserDiagnosticActive) return failure("ABORTED", "A disposable parser diagnostic is still running.", "refresh");
+    const image = base.value;
+    const request_id = "request:" + randomUUID();
+    const claim = { identity: RequestIdentity.parse({ ...access, generation_id: head.generation_id, request_id }),
+      claim: randomUUID(), candidate_id: "candidate:" + randomUUID() };
+    const plan = parserDiagnosticPlan(image, word, claim);
+    this.parserDiagnosticActive = true;
+    try {
+      const executed = await this.executor.execute(structuredClone(image), plan, limits, AbortSignal.timeout(limits.turn_ms), claim);
+      const current = read();
+      if (!current.ok) return current;
+      if (current.value.checkpoint.checkpoint_id !== image.checkpoint.checkpoint_id) return stale();
+      if (!executed.ok) return executed;
+      const verified = this.executor.verifyNative(image, executed.value, plan);
+      if (!verified.ok) return verified;
+      return ok({ status: "DIAGNOSTIC" as const, outcome: classifyParserDiagnostic(image.native, executed.value.native, word) });
+    } finally {
+      this.parserDiagnosticActive = false;
+    }
   }
 
   revokePrivateUpload(owner: Access["owner_id"], handle: string): Result<void> {
@@ -798,8 +844,19 @@ export class TurnService {
     const openingEditAvailable = Boolean(modifiedGeneric && editor && isGenericOpeningActive(image));
     const genericInfo = generic ? this.genericPlanning(access, image, modifiedGeneric) : undefined;
     const genericEditAvailable = Boolean(modifiedGeneric && editor && pending !== "halted");
-    const genericContext = generic ? projectGenericRemixContext(image, genericInfo?.inspection, editor, genericInfo?.legacyCandidate, modifiedGeneric && !draft) : undefined;
+    const projected = generic ? projectGenericRemixContext(image, genericInfo?.inspection, editor, genericInfo?.legacyCandidate, modifiedGeneric && !draft) : undefined;
+    const threadFeature = freestyle && !draft && genericInfo?.planning.spool_thread_ready && spoolThreadFact(image.generic_remix)?.value === spoolThread.ready;
+    const genericContext = projected && threadFeature ? { ...projected,
+      scene_features: [{ id: spoolThread.id, description: spoolThread.ready }] } : projected;
     const overlayActive = Boolean(image.generic_remix?.active_overlay_room);
+    const genericInspection = genericInfo?.inspection;
+    const playObjects = modifiedGeneric && !editor && !overlayActive && pending === "line" &&
+      genericInspection && canInspectVisibleAliasFixture(checkpoint) && validateImage(image, this.executor).ok
+      ? (() => {
+        const source = this.inspectionSource(access, checkpoint.story_sha256);
+        return source && inspectVisibleAliasFixture(source.story, nativePayload.parse(image.native).checkpoint,
+          checkpoint, genericInspection, source.profile);
+      })() : undefined;
     const canAuthorRemixRules = Boolean(genericEditAvailable && !draft && genericContext &&
       (genericContext.room_entities.length > 0 || overlayActive || genericContext.remix_inventory.length > 0) &&
       (genericContext.location_scope !== "checkpoint" || !image.generic_remix?.checkpoint_suspended));
@@ -820,10 +877,10 @@ export class TurnService {
         return [observation.text, ...(observation.status ? [observation.status] : [])];
       })() } : {}),
       ...(openingPresentation ? { opening_presentation: openingPresentation } : {}),
-      ...(genericInfo?.inspection ? { native_inspection: editor ? {
-        ...genericInfo.inspection, object_visibility: "unverified" as const,
+      ...(genericInspection ? { native_inspection: editor ? {
+        ...genericInspection, object_visibility: "unverified" as const,
       } : {
-        ...genericInfo.inspection, object_visibility: "withheld" as const, visible_objects: [], inventory: [],
+        ...genericInspection, ...(playObjects ?? { object_visibility: "withheld", visible_objects: [], inventory: [] }),
       } } : {}),
       ...(nativeVocabulary !== undefined ? { native_vocabulary: nativeVocabulary } : {}),
       ...(genericContext ? { generic_remix: genericContext } : {}),
@@ -835,7 +892,7 @@ export class TurnService {
         ...(canAuthorRemixRules ? ["remix.rule" as const] : []),
         ...(!draft && !editor && !overlayActive && pending !== "halted" ? ["play" as const] : []),
         ...(canRemixNavigate ? ["remix.navigate" as const] : []),
-        ...(genericContext?.available_interactions?.length ? ["remix.interact" as const] : []),
+        ...(genericContext?.available_interactions?.length || genericContext?.scene_features?.length ? ["remix.interact" as const] : []),
       ] : draft ? ["initial_directive"] : [
         ...(!inside ? ["play"] : []), "editor_assignment", "policy_amendment", "inspect",
         ...(inspectionAvailable ? ["native.inspect"] : []),
@@ -1545,6 +1602,9 @@ export class TurnService {
       const genericRemixOp = proposal.operations.find((op) => isGenericRemixAction(op));
       if (genericRemixOp || isGenericRemixAction(envelope.input)) {
         const expectedMode = genericRemixOp && isGenericRemixEditorAction(genericRemixOp) ? "EDITOR" : "PLAY";
+        if (genericRemixOp?.kind === "remix.interact" && isSpoolThreadAction(genericRemixOp) && !envelope.freestyle) {
+          return reject(failure("CAPABILITY_MISSING", "The approved thread-pinning action requires Modified Freestyle."));
+        }
         if (!genericRemixOp || !isGenericRemixAction(envelope.input) || proposal.operations.length !== 1 ||
             proposal.amendment || proposal.mode !== expectedMode || envelope.intent !== expectedMode.toLowerCase() ||
             canonicalDigest(genericRemixOp) !== canonicalDigest(envelope.input)) {
@@ -1810,6 +1870,7 @@ export class TurnService {
       const executed = await Promise.race([isolated(), interrupted]);
       if (expired()) return timedOut();
       if (!executed.ok) return executed;
+      let releasedThread = false;
       if (isGenericNative(image.checkpoint) && plan.time === "native" && work.storyBytes) {
         const source = this.inspectionSource(access, image.checkpoint.story_sha256);
         if (!source || !source.story.equals(work.storyBytes)) return invalid();
@@ -1823,7 +1884,9 @@ export class TurnService {
         const legacyCandidate = beforeRaw?.room.status === "verified" && beforeInsp?.room.status !== "verified"
           ? beforeRaw.room.id : undefined;
         const advanced = advanceGenericRemixOnNativePlay(image.generic_remix, beforeInsp, afterInsp, legacyCandidate);
-        if (advanced) executed.value.generic_remix = advanced;
+        const retained = releaseSpoolThreadAfterNative(advanced, { checkpoint: image.checkpoint, native: executed.value.native });
+        releasedThread = advanced !== retained;
+        if (retained) executed.value.generic_remix = retained;
       }
       const next = buildImage(image, executed.value, plan, this.executor, budget, stage.proposal, work.genericRemixAnchor);
       if (expired()) return timedOut();
@@ -1842,7 +1905,7 @@ export class TurnService {
           { world_proposal: stage.proposal } : {}),
         ...(nativeInput !== undefined ? { input: nativeInput } : {}),
         ...(bridge ? { bridge } : {}),
-        ...(isGenericNative(image.checkpoint) && plan.time === "native" ? { generic_native_advance: "preserve-v2" as const } : {}),
+        ...(isGenericNative(image.checkpoint) && plan.time === "native" ? { generic_native_advance: releasedThread ? "preserve-v3" as const : "preserve-v2" as const } : {}),
         ...(openingEdit ? { opening_presentation_semantics: "native-only-v1" as const } : {}),
         ...(genericRemixOp && work.genericRemixAnchor ? { generic_remix: { proposal: stage.proposal, anchor: work.genericRemixAnchor,
           semantics: isInteractiveRemix(genericRemixOp) ? "interactive-v2" as const : "archive-v2" as const } } : {}),

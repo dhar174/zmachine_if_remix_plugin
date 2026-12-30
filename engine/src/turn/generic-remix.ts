@@ -1,3 +1,4 @@
+import { canPinSpoolThread, spoolThread } from "./spool-thread.ts";
 import { canonicalDigest, canonicalJson } from "../contracts.ts";
 import type { Json } from "../contracts.ts";
 import { failure, ok } from "./contracts.ts";
@@ -512,6 +513,11 @@ export function applyGenericRemixTransition(before: GenericTransitionSource, act
   }
 
   if (action.kind === "remix.fact") {
+    if (action.field === spoolThread.field && (action.subject !== "room" || anchor_id !== spoolThread.anchor ||
+        scope !== "native_room" || !planning.persists_on_revisit ||
+        action.op === "set" && (action.value !== spoolThread.ready || action.visibility === "owner"))) {
+      return failure("CAPABILITY_MISSING", "The exact thread-pinning action can only be approved in the qualified Weaving Gallery.");
+    }
     const subjectId = action.subject === "room" ? anchor_id : action.subject;
     if (action.subject !== "room") {
       const entity = base.entities.find((entry) => entry.id === action.subject);
@@ -965,7 +971,8 @@ export function projectGenericRemixContext(image: TurnImage, inspection: Generic
   }
 
   const roomFacts = (state?.facts ?? []).filter((fact) =>
-    visibleIds.has(fact.subject_id) && (editor || fact.visibility === "player"));
+    visibleIds.has(fact.subject_id) && (editor || fact.visibility === "player") &&
+    (fact.subject_id !== spoolThread.anchor || fact.field !== spoolThread.field || editor || canPinSpoolThread(image)));
   const beliefActors = new Set<string>([genericRemixPlayer, ...visibleIds]);
   const scopedBeliefs = (state?.beliefs ?? []).filter((belief) => beliefActors.has(belief.actor_id));
   const visibleBeliefs = scopedBeliefs.filter((belief): belief is PlayerVisibleBelief => belief.visibility === "player").slice(-64);

@@ -11,11 +11,12 @@ import type { IncomingMessage } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import { Readable } from "node:stream";
 import { test } from "node:test";
 import { z } from "zod";
 import { Authority } from "../src/auth/authority.ts";
 import { OwnerId, RequestIdentity, canonicalDigest, canonicalJson } from "../src/contracts.ts";
-import { decodePortable, encodePortable, importedSession } from "../src/fixture/portable-session.ts";
+import { decodePortable, encodePortable, importedSession, portableBytes } from "../src/fixture/portable-session.ts";
 import { compilerView, fixtureContext, receiptView } from "../src/fixture/session-contracts.ts";
 import { publicReference, redactPlayerWarnings } from "../src/fixture/context.ts";
 import { checkNarration, groundedReceipt } from "../src/fixture/narration.ts";
@@ -27,7 +28,7 @@ import { createDemoTrace } from "../src/mcp/demo-trace.ts";
 import { chunkBytes, inlineZ5Upload, pickerResourceUri, uploadComplete, uploadProgress } from "../src/mcp/inline-z5-upload.ts";
 import { scopes } from "../src/mcp/tools.ts";
 import { capture, checkpointView, fingerprint, heidiStory, matchesCurrentNativeAdapter, nativeIdentity, nativePayload, nativeStory, openStory, priorGlkAdapter, priorOverlapAdapter, priorFixtureAdapter,
-  priorInspectionAdapter, priorRelocationAdapter, priorWorkerTransportAdapter, restore, send, storyBytes } from "../src/native/checkpoint.ts";
+  priorInspectionAdapter, priorRelocationAdapter, priorWorkerTransportAdapter, restore, send, storyBytes, storyUploadBytes } from "../src/native/checkpoint.ts";
 import { genericView, runGeneric } from "../src/native/generic.ts";
 import { lookupFixtureCapability } from "../src/native/inspector.ts";
 import { createNativeFixtureExecutor, openNativeFixture } from "../src/native/executor.ts";
@@ -113,7 +114,7 @@ async function harness(directory: string, browserEnabled = true, fault?: (point:
     const raw = await rpc("tools/call", { name, arguments: args }, token);
     return z.object({ structuredContent: z.object({ version: z.literal(version), result: z.unknown() }) }).parse(raw).structuredContent.result;
   }
-  function browserRequest(path: string, method: string, browser: string, requestOrigin: string, body?: string | Buffer,
+  function browserRequest(path: string, method: string, browser: string, requestOrigin: string, body?: string | Buffer | Buffer[],
     extra: Record<string, string> = {}) {
     return new Promise<Response>((resolve, reject) => {
       const call = request(base + path, { method,
@@ -133,7 +134,11 @@ async function harness(directory: string, browserEnabled = true, fault?: (point:
       });
       call.on("error", reject);
       if (extra.expect === "100-continue") call.flushHeaders();
-      else call.end(body);
+      else if (Array.isArray(body)) {
+        assert.equal(call.hasHeader("content-length"), false);
+        call.setTimeout(5_000, () => call.destroy(new Error("Streamed upload timed out.")));
+        Readable.from(body).pipe(call);
+      } else call.end(body);
     });
   }
   function post(path: string, payload: Record<string, unknown>, browser = "owner", requestOrigin = origin) {
@@ -164,6 +169,10 @@ async function harness(directory: string, browserEnabled = true, fault?: (point:
     upload(path: string, bytes: Buffer, browser = "owner", headers: Record<string, string> = {}) {
       return browserRequest(path, "POST", browser, origin, bytes, { "content-type": "application/octet-stream",
         "x-csrf-token": "csrf-" + browser, "x-upload-consent": "yes", "content-length": String(bytes.length), ...headers });
+    },
+    streamUpload(path: string, chunks: Buffer[], headers: Record<string, string>) {
+      return browserRequest(path, "POST", "owner", origin, chunks, { "content-type": "application/octet-stream",
+        "x-csrf-token": "csrf-owner", "x-upload-consent": "yes", "transfer-encoding": "chunked", ...headers });
     },
     launch: () => reference("/fixture-launch", {}, /launch:[0-9a-f-]{36}/u),
     async approve({ candidate_id, diff_digest }: z.infer<typeof prepared>) {
@@ -3183,6 +3192,217 @@ void test("v1 store upgrade preserves the prior head and stored receipt", async 
   } finally { rmSync(directory, { recursive: true, force: true }); }
 });
 
+void test("private story streaming enforces the upload limit before story processing", async (t) => {
+  const directory = mkdtempSync(join(tmpdir(), "zirp-private-story-stream-"));
+  const databasePath = join(directory, "fixture.sqlite");
+  const fixture = await harness(directory, true, undefined, "native-z5", Date.now, true, false);
+  t.after(async () => {
+    await fixture.close();
+    rmSync(directory, { recursive: true, force: true });
+  });
+
+  function streamStory(chunks: readonly Buffer[]) {
+    return new Promise<{ status: number | undefined; body: string }>((resolve, reject) => {
+      const upload = request(fixture.base + "/private-story", {
+        method: "POST", headers: {
+          host: "fixture.test", origin, cookie: "fixture=owner", "content-type": "application/octet-stream",
+          "x-csrf-token": "csrf-owner", "x-upload-consent": "yes", "x-upload-purpose": "open",
+          "transfer-encoding": "chunked",
+        },
+      }, (response) => {
+        let body = "";
+        response.setEncoding("utf8").on("data", (chunk: string) => { body += chunk; });
+        response.on("error", reject);
+        response.on("end", () => resolve({ status: response.statusCode, body }));
+      });
+      assert.equal(upload.hasHeader("content-length"), false);
+      upload.on("error", reject);
+      upload.setTimeout(5_000, () => upload.destroy(new Error("Private story upload timed out.")));
+      for (const chunk of chunks) upload.write(chunk);
+      upload.end();
+    });
+  }
+
+  function stagedUploads() {
+    const database = new DatabaseSync(databasePath, { readOnly: true });
+    try {
+      return database.prepare("SELECT id, owner, purpose, length(bytes) AS size FROM private_uploads ORDER BY id")
+        .all().map((row) => ({ ...row }));
+    } finally { database.close(); }
+  }
+
+  const stage = t.mock.method(fixture.service, "uploadPrivateStory");
+  const before = [fixtureRows(databasePath), stagedUploads()];
+  const rejected = await streamStory([Buffer.alloc(storyUploadBytes), Buffer.alloc(1)]);
+  assert.equal(rejected.status, 413, rejected.body);
+  assert.deepEqual(JSON.parse(rejected.body), { error: "REQUEST_LIMIT" });
+  assert.equal(stage.mock.callCount(), 0);
+  assert.deepEqual([fixtureRows(databasePath), stagedUploads()], before);
+
+  const story = storyBytes();
+  const accepted = await streamStory([story.subarray(0, chunkBytes), story.subarray(chunkBytes)]);
+  assert.equal(accepted.status, 200, accepted.body);
+  const { value: id } = z.object({ ok: z.literal(true), value: z.string() }).parse(JSON.parse(accepted.body));
+  assert.equal(stage.mock.callCount(), 1);
+  assert.ok(stage.mock.calls[0]?.arguments[2].equals(story));
+  assert.deepEqual(stagedUploads(), [{ id, owner, purpose: "open", size: story.length }]);
+});
+
+void test("private story staging preserves the owner quota across restart and reuses an expired slot", async (t) => {
+  const directory = mkdtempSync(join(tmpdir(), "zirp-private-story-quota-"));
+  const databasePath = join(directory, "fixture.sqlite");
+  const started = Date.now();
+  let now = started;
+  const open = () => harness(directory, true, undefined, "native-z5", () => now, true, false);
+  let fixture = await open();
+  t.after(async () => {
+    await fixture.close();
+    rmSync(directory, { recursive: true, force: true });
+  });
+
+  const story = storyBytes();
+  const oldest = take(fixture.service.uploadPrivateStory(owner, "open", story));
+  now++;
+  const remaining = Array.from({ length: 7 }, () => take(fixture.service.uploadPrivateStory(owner, "combined", story)));
+  const otherUpload = take(fixture.service.uploadPrivateStory(other, "open", story));
+  const ownerHandles = (id: z.infer<typeof OwnerId>) => {
+    const database = new DatabaseSync(databasePath, { readOnly: true });
+    try {
+      return database.prepare("SELECT id FROM private_uploads WHERE owner=? ORDER BY id").all(id).map((row) => row.id);
+    } finally { database.close(); }
+  };
+
+  const expires = started + 3_600_000;
+  now = expires - 1;
+  await fixture.close();
+  fixture = await open();
+  const full = fixture.service.uploadPrivateStory(owner, "open", story);
+  assert.ok(!full.ok);
+  assert.equal(full.error.status, "ABORTED");
+  assert.deepEqual(ownerHandles(owner), [oldest, ...remaining].sort());
+  assert.deepEqual(ownerHandles(other), [otherUpload]);
+
+  now = expires;
+  const replacement = take(fixture.service.uploadPrivateStory(owner, "open", story));
+  assert.deepEqual(ownerHandles(owner), [replacement, ...remaining].sort());
+  assert.deepEqual(ownerHandles(other), [otherUpload]);
+  const fullAgain = fixture.service.uploadPrivateStory(owner, "combined", story);
+  assert.ok(!fullAgain.ok);
+  assert.equal(fullAgain.error.status, "ABORTED");
+  assert.deepEqual(ownerHandles(owner), [replacement, ...remaining].sort());
+});
+
+void test("private portable import rejects a streamed oversize body and preserves the same import request", async (t) => {
+  const sourceDir = mkdtempSync(join(tmpdir(), "zirp-portable-stream-source-"));
+  const targetDir = mkdtempSync(join(tmpdir(), "zirp-portable-stream-target-"));
+  const targetPath = join(targetDir, "fixture.sqlite");
+  const source = await harness(sourceDir, true, undefined, "native-z5", Date.now, true, false);
+  const target = await harness(targetDir, true, undefined, "native-z5", Date.now, true, false);
+  t.after(async () => {
+    await source.close();
+    await target.close();
+    rmSync(sourceDir, { recursive: true, force: true });
+    rmSync(targetDir, { recursive: true, force: true });
+  });
+
+  const story = storyBytes();
+  const launch = take(source.service.uploadPrivateStory(owner, "open", story));
+  const ref = await activateFixture(source, await source.open(launch));
+  const { head } = context.parse(await source.call("get_turn_context", ref)).context;
+  const saveId = await saveCombined(source, head, "request:portable-stream-save");
+  const access = { owner_id: owner, session_id: ref.session_id, branch_id: ref.branch_id };
+  const grant = take(source.service.authorizePrivateDownload(access, saveId));
+  const archive = take(source.service.exportPrivateSession(access, saveId, grant));
+
+  const handle = take(target.service.uploadPrivateStory(owner, "combined", story));
+  const headers = { "x-story-handle": handle, "x-import-request": randomUUID() };
+  const importSession = t.mock.method(target.service, "importPrivateSession");
+  const transferRows = () => {
+    const database = new DatabaseSync(targetPath, { readOnly: true });
+    try {
+      const uploads = database.prepare("SELECT id FROM private_uploads ORDER BY id").all().map(({ id }) => id);
+      const imported = database.prepare("SELECT count(*) AS total FROM private_imports").get()?.total;
+      return { uploads, imported };
+    } finally { database.close(); }
+  };
+
+  const before = fixtureRows(targetPath);
+  const part = Buffer.alloc(portableBytes / 64);
+  const tooLarge = await target.streamUpload("/private-import", [...new Array<Buffer>(64).fill(part), Buffer.alloc(1)], headers);
+  assert.equal(tooLarge.status, 413, await tooLarge.clone().text());
+  assert.deepEqual(await tooLarge.json(), { error: "REQUEST_LIMIT" });
+  assert.equal(importSession.mock.callCount(), 0);
+  assert.deepEqual(transferRows(), { uploads: [handle], imported: 0 });
+  assert.deepEqual(fixtureRows(targetPath), before);
+
+  const midpoint = Math.floor(archive.length / 2);
+  const imported = await target.streamUpload("/private-import", [archive.subarray(0, midpoint), archive.subarray(midpoint)], headers);
+  assert.equal(imported.status, 200, await imported.clone().text());
+  const { value } = z.object({ ok: z.literal(true), value: importedSession }).parse(await imported.json());
+  assert.equal(importSession.mock.callCount(), 1);
+  assert.ok(importSession.mock.calls[0]?.arguments[3].equals(archive));
+  assert.deepEqual(transferRows(), { uploads: [], imported: 1 });
+  const importedHead = publishedImage(targetPath).snapshot.head;
+  assert.equal(importedHead.owner_id, owner);
+  assert.equal(importedHead.session_id, value.head.session_id);
+  assert.equal(importedHead.branch_id, value.head.branch_id);
+});
+
+void test("private download approval remains bound to the exact saved session and save", async (t) => {
+  const directory = mkdtempSync(join(tmpdir(), "zirp-export-session-scope-"));
+  const databasePath = join(directory, "fixture.sqlite");
+  const fixture = await harness(directory, true, undefined, "native-z5", Date.now, true, false);
+  t.after(async () => {
+    await fixture.close();
+    rmSync(directory, { recursive: true, force: true });
+  });
+
+  const story = storyBytes();
+  async function savedAdventure() {
+    const launch = take(fixture.service.uploadPrivateStory(owner, "open", story));
+    const ref = await activateFixture(fixture, await fixture.open(launch));
+    const { head } = context.parse(await fixture.call("get_turn_context", ref)).context;
+    const saveId = await saveCombined(fixture, head, "request:download-scope-save");
+    return { head, selection: { session_id: ref.session_id, branch_id: ref.branch_id, save_id: saveId } };
+  }
+
+  function downloadGrants() {
+    const database = new DatabaseSync(databasePath, { readOnly: true });
+    try { return database.prepare("SELECT * FROM private_downloads ORDER BY id").all(); }
+    finally { database.close(); }
+  }
+
+  const first = await savedAdventure();
+  const second = await savedAdventure();
+  assert.notEqual(first.selection.session_id, second.selection.session_id);
+  assert.equal(first.selection.branch_id, second.selection.branch_id);
+  const anotherSave = await saveCombined(fixture, first.head, "request:download-scope-other-save");
+  assert.notEqual(anotherSave, first.selection.save_id);
+  const review = await fixture.post("/private-export-review", first.selection);
+  assert.equal(review.status, 200);
+  const download = /download:[0-9a-f-]{36}/u.exec(await review.text())?.[0];
+  assert.ok(download);
+
+  const grants = downloadGrants();
+  assert.equal(grants.length, 1);
+  const before = fixtureRows(databasePath);
+  for (const wrong of [second.selection, { ...first.selection, save_id: anotherSave }]) {
+    const rejected = await fixture.post("/private-export", { ...wrong, download });
+    assert.equal(rejected.status, 404);
+    assert.equal(rejected.headers.get("content-disposition"), null);
+    assert.equal(z.object({ ok: z.literal(false), error: outcome }).parse(await rejected.json()).error.status, "VALIDATION_FAILED");
+    assert.deepEqual(downloadGrants(), grants);
+    assert.deepEqual(fixtureRows(databasePath), before);
+  }
+
+  const file = await fixture.post("/private-export", { ...first.selection, download });
+  assert.equal(file.status, 200);
+  assert.match(file.headers.get("content-disposition") ?? "", /^attachment;/u);
+  assert.ok((await file.arrayBuffer()).byteLength > 0);
+  assert.deepEqual(downloadGrants(), []);
+  assert.deepEqual(fixtureRows(databasePath), before);
+});
+
 for (const profile of ["fixture-line", "fixture-character", "heidi"] as const) {
   void test("private portable " + profile + " round trip transfers committed state and denies stale access", async (t) => {
     const sourceDir = mkdtempSync(join(tmpdir(), "zirp-transfer-source-"));
@@ -3662,6 +3882,113 @@ void test("inline Z5 MCP relay protects the picker, bounds transfers and recover
 
 const pickerResponse = z.object({ structuredContent: z.object({ result: z.unknown() }) });
 
+void test("inline Z5 picker reuses only the expired slot at capacity", () => {
+  const start = 1_000;
+  let now = start;
+  const unexpectedServiceCall = () => assert.fail("Staging must not call the upload service.");
+  const pool = inlineZ5Upload({ uploadBeta: unexpectedServiceCall, recoverBetaUpload: unexpectedServiceCall }, () => now);
+  const bytes = Buffer.alloc(64);
+  const sha256 = createHash("sha256").update(bytes).digest("hex");
+
+  const stage = (player: z.infer<typeof OwnerId>) => {
+    const capability = pool.issue(player);
+    assert.ok(capability);
+    const identity = { upload_id: randomUUID(), choice: "original" as const, sha256 };
+    const segment = { ...identity, capability, offset: 0, size: bytes.length,
+      data: bytes.subarray(0, 4).toString("base64") };
+    assert.equal(take(pool.append(player, segment)).next_offset, 4);
+    return { player, identity, segment };
+  };
+
+  const oldest = stage(owner);
+  now++;
+  const remaining = [other, OwnerId.parse("owner:third"), OwnerId.parse("owner:fourth")].map(stage);
+  const waiting = OwnerId.parse("owner:waiting");
+  const staged = { ok: true, value: { status: "UPLOAD_PROGRESS", next_offset: 4 } };
+  const oldestExpiry = start + 5 * 60 * 1000;
+  now = oldestExpiry - 1;
+  assert.equal(pool.issue(waiting), undefined);
+  assert.deepEqual(pool.status(oldest.player, oldest.identity), staged);
+
+  now = oldestExpiry;
+  stage(waiting);
+  const expired = pool.append(oldest.player, oldest.segment);
+  assert.ok(!expired.ok);
+  assert.equal(expired.error.status, "VALIDATION_FAILED");
+  assert.equal(pool.issue(oldest.player), undefined);
+  for (const { player, identity, segment } of remaining) {
+    assert.deepEqual(pool.status(player, identity), staged);
+    assert.equal(take(pool.append(player, { ...segment, offset: 4 })).next_offset, 8);
+  }
+});
+
+void test("inline Z5 upload rolls back an interrupted SQLite publication and retries once", async (t) => {
+  const directory = mkdtempSync(join(tmpdir(), "zirp-inline-z5-publication-"));
+  const path = join(directory, "fixture.sqlite");
+  const open = () => harness(directory, true, undefined, "native-z5", Date.now, true, false, undefined, true, true);
+  let fixture = await open();
+  t.after(async () => {
+    await fixture.close();
+    rmSync(directory, { recursive: true, force: true });
+  });
+
+  const bytes = storyBytes();
+  const existing = take(await fixture.service.uploadBeta(owner, randomUUID(), "original", bytes));
+  const publicationState = () => {
+    const database = new DatabaseSync(path, { readOnly: true });
+    try {
+      const tables = ["private_stories", "beta_adventures", "fixture_records", "active_lineage", "active_lineage_meta", "story_profiles"];
+      return Object.fromEntries(tables.map((table) => [table, database.prepare("SELECT * FROM " + table + " ORDER BY rowid").all()]));
+    } finally { database.close(); }
+  };
+  const before = [fixtureRows(path), publicationState()];
+  const writes = t.mock.method(SQLiteTurns.prototype, "saveFixtureRecord");
+  const database = new DatabaseSync(path);
+  try {
+    // Fail the final session marker only after the story and published head have been staged.
+    database.exec(`CREATE TRIGGER test_fail_inline_publication BEFORE INSERT ON fixture_records
+      WHEN NEW.area = 'session'
+        AND EXISTS (SELECT 1 FROM private_stories WHERE branch = NEW.key)
+        AND EXISTS (SELECT 1 FROM heads JOIN checkpoints ON checkpoints.id = heads.checkpoint
+                    WHERE heads.branch = NEW.key AND checkpoints.published = 1)
+        AND EXISTS (SELECT 1 FROM active_lineage_meta WHERE branch = NEW.key)
+      BEGIN SELECT RAISE(ABORT, 'test upload publication failure'); END`);
+  } finally { database.close(); }
+
+  const launch = await fixture.rpc("tools/call", { name: "open_z5_picker", arguments: { version } });
+  const picker = z.object({ _meta: z.object({ upload_capability: z.string() }) }).parse(launch);
+  const identity = { version, upload_id: randomUUID(), choice: "original", sha256: createHash("sha256").update(bytes).digest("hex") };
+  const finish = { ...identity, capability: picker._meta.upload_capability };
+  for (let offset = 0; offset < bytes.length; offset += chunkBytes) {
+    const chunk = bytes.subarray(offset, offset + chunkBytes);
+    assert.equal(uploadProgress.parse(await fixture.call("append_z5_chunk", {
+      ...finish, offset, size: bytes.length, data: chunk.toString("base64"),
+    })).next_offset, offset + chunk.length);
+  }
+  const failed = z.object({ status: z.string(), retry: z.string() }).parse(await fixture.call("finish_z5_upload", finish));
+  assert.deepEqual(failed, { status: "ABORTED", retry: "same_request" });
+  const failedMarker = writes.mock.calls.find(({ arguments: [area] }) => area === "session");
+  assert.match(String(failedMarker?.error), /test upload publication failure/u);
+  assert.deepEqual([fixtureRows(path), publicationState()], before);
+  assert.equal(uploadProgress.parse(await fixture.call("get_z5_upload_status", identity)).next_offset, bytes.length);
+
+  const recoveredDatabase = new DatabaseSync(path);
+  try { recoveredDatabase.exec("DROP TRIGGER test_fail_inline_publication"); } finally { recoveredDatabase.close(); }
+  const opened = uploadComplete.parse(await fixture.call("finish_z5_upload", finish));
+  assert.notEqual(opened.adventure.session_id, existing.original.session_id);
+  const committed = publicationState();
+  assert.equal(committed["beta_adventures"]?.length, 2);
+  const committedRows = fixtureRows(path);
+  assert.deepEqual(await fixture.call("finish_z5_upload", finish), opened);
+  assert.deepEqual([fixtureRows(path), publicationState()], [committedRows, committed]);
+  await fixture.close();
+  fixture = await open();
+  // Startup deliberately invalidates old authority epochs. The upload receipt and publication still survive.
+  const reopenedRows = fixtureRows(path);
+  assert.deepEqual(await fixture.call("get_z5_upload_status", identity), opened);
+  assert.deepEqual([fixtureRows(path), publicationState()], [reopenedRows, committed]);
+});
+
 void test("inline Z5 picker Upload & open recovers a lost finish response without replaying chunks", async () => {
   const directory = mkdtempSync(join(tmpdir(), "zirp-picker-lost-finish-"));
   const fixture = await harness(directory, true, undefined, "native-z5", Date.now, true, false, undefined, true, true);
@@ -3758,6 +4085,150 @@ void test("inline Z5 picker reopens a partial transfer before expiry and preserv
     await fixture.close();
     rmSync(directory, { recursive: true, force: true });
   }
+});
+
+void test("#123 qualified generic aliases follow visible and carried objects in Modified Play", async (t) => {
+  const directory = mkdtempSync(join(tmpdir(), "zirp-visible-aliases-"));
+  const fixture = await harness(directory, true, undefined, "native-z5", Date.now, true, false, undefined, true);
+  t.after(async () => {
+    await fixture.close();
+    rmSync(directory, { recursive: true, force: true });
+  });
+
+  const story = readFileSync(new URL("../../tests/fixtures/zmachine/visible-aliases/visible-aliases.z5", import.meta.url));
+  const { original, modified } = take(await fixture.service.uploadBeta(owner, randomUUID(), "original", story));
+  const read = async (scope: typeof original, caller = "owner") =>
+    context.parse(await fixture.call("get_turn_context", { version, ...scope }, caller)).context;
+  const originalContext = await read(original);
+  assert.equal(originalContext.native_inspection?.object_visibility, "withheld");
+  assert.deepEqual(originalContext.native_inspection?.visible_objects, []);
+
+  assert.equal((await fixture.post("/beta-version", { ...original, version: "edit" })).status, 303);
+  const draft = await read(modified);
+  const edit = {
+    version, target: { ...draft.head, request_id: "request:visible-aliases-scene" },
+    action: { kind: "presentation.scene", name: "Glass Atrium" },
+  };
+  const stage = prepared.parse(await fixture.call("prepare_turn", edit));
+  await fixture.approve(stage);
+  assert.equal(receipt.parse(await fixture.call("commit_turn", { ...edit, ...stage })).receipt.status, "COMMITTED");
+  assert.equal((await fixture.post("/beta-version", { ...modified, version: "modified" })).status, 303);
+
+  const aliases = (value: Context) => {
+    assert.equal(value.mode, "PLAY");
+    assert.equal(value.native_vocabulary, undefined);
+    assert.equal(value.native_inspection?.object_visibility, "verified");
+    assert.doesNotMatch(JSON.stringify(value), /ivory|cipher|cryptic/u);
+    const lists = z.object({
+      visible_objects: z.array(z.object({ name: z.string(), synonyms: z.array(z.string()) })),
+      inventory: z.array(z.object({ name: z.string(), synonyms: z.array(z.string()) })),
+    }).parse(value.native_inspection);
+    return { visible: lists.visible_objects, inventory: lists.inventory };
+  };
+  const lamp = { name: "copper lamp", synonyms: ["copper", "lamp", "beacon"] };
+  const spool = { name: "woven spool", synonyms: ["woven", "spool", "bobbin"] };
+  const opening = await read(modified);
+  assert.deepEqual(aliases(opening), { visible: [lamp], inventory: [] });
+  assert.doesNotMatch(JSON.stringify(opening), /woven|spool|bobbin/u);
+  const foreign = await fixture.call("get_turn_context", { version, ...modified }, "other");
+  assert.equal(outcome.parse(foreign).status, "VALIDATION_FAILED");
+  assert.doesNotMatch(JSON.stringify(foreign), /beacon|cryptic|bobbin/u);
+
+  const play = async (text: string) => {
+    const current = await read(modified);
+    const result = receipt.parse(await fixture.call("play_adventure_turn", {
+      version, target: { ...current.head, request_id: "request:visible-aliases-" + randomUUID() },
+      action: { kind: "play", input: { kind: "line", text } },
+    })).receipt;
+    assert.equal(result.status, "COMMITTED");
+    return read(modified);
+  };
+  const carried = await play("take beacon");
+  assert.deepEqual(aliases(carried), { visible: [], inventory: [lamp] });
+  assert.doesNotMatch(JSON.stringify(carried), /woven|spool|bobbin/u);
+
+  const stale = await fixture.call("get_turn_context", { version, ...modified, expected_head: opening.head });
+  assert.equal(outcome.parse(stale).status, "STALE_REVISION");
+  assert.doesNotMatch(JSON.stringify(stale), /beacon|cryptic|bobbin/u);
+  const gallery = await play("east");
+  assert.deepEqual(aliases(gallery), { visible: [spool], inventory: [lamp] });
+  assert.deepEqual(aliases(await play("west")), { visible: [], inventory: [lamp] });
+  assert.deepEqual((await read(original)).native_inspection?.inventory, []);
+});
+
+void test("#123 restored aliases use the saved checkpoint across a cold StoryProfile read", async (t) => {
+  const directory = mkdtempSync(join(tmpdir(), "zirp-restored-aliases-"));
+  const path = join(directory, "fixture.sqlite");
+  const open = () => harness(directory, true, undefined, "native-z5", Date.now, true, false, undefined, true);
+  let fixture = await open();
+  t.after(async () => {
+    await fixture.close();
+    rmSync(directory, { recursive: true, force: true });
+  });
+
+  const story = readFileSync(new URL("../../tests/fixtures/zmachine/visible-aliases/visible-aliases.z5", import.meta.url));
+  const { original, modified } = take(await fixture.service.uploadBeta(owner, randomUUID(), "original", story));
+  const scope = { owner_id: owner, ...modified };
+  const ref = { version, ...modified };
+  const read = async () => context.parse(await fixture.call("get_turn_context", ref)).context;
+  assert.equal((await fixture.post("/beta-version", { ...original, version: "edit" })).status, 303);
+  const edit = {
+    version, target: { ...(await read()).head, request_id: "request:restore-aliases-scene" },
+    action: { kind: "presentation.scene", name: "Glass Atrium" },
+  };
+  const stage = prepared.parse(await fixture.call("prepare_turn", edit));
+  await fixture.approve(stage);
+  assert.equal(receipt.parse(await fixture.call("commit_turn", { ...edit, ...stage })).receipt.status, "COMMITTED");
+  assert.equal((await fixture.post("/beta-version", { ...modified, version: "modified" })).status, 303);
+
+  const play = async (text: string, request_id: string) => {
+    const current = await read();
+    const result = receipt.parse(await fixture.call("play_adventure_turn", {
+      version, target: { ...current.head, request_id },
+      action: { kind: "play", input: { kind: "line", text } },
+    })).receipt;
+    assert.equal(result.status, "COMMITTED");
+    return read();
+  };
+  const saved = await play("take beacon", "request:restore-aliases-take");
+  assert.equal(saved.native_inspection?.object_visibility, "verified");
+  assert.deepEqual(saved.native_inspection.inventory.map(({ synonyms }) => synonyms), [["copper", "lamp", "beacon"]]);
+  const savedImage = publishedImage(path, scope);
+  const save_id = await saveCombined(fixture, saved.head, "request:restore-aliases-save");
+  const gallery = await play("east", "request:restore-aliases-east");
+  assert.deepEqual(gallery.native_inspection?.visible_objects.map(({ synonyms }) => synonyms), [["woven", "spool", "bobbin"]]);
+  assert.notDeepEqual(gallery.native_inspection?.room, saved.native_inspection.room);
+
+  const profiles = () => {
+    const db = new DatabaseSync(path, { readOnly: true });
+    try { return db.prepare("SELECT * FROM story_profiles ORDER BY branch").all(); }
+    finally { db.close(); }
+  };
+  const retained = profiles();
+  assert.equal(retained.length, 1);
+  const restore = await fixture.post("/beta-load", { ...gallery.head, save_id, request_id: "request:restore-aliases-load" });
+  assert.equal(restore.status, 303);
+  const restored = await read();
+  assert.notEqual(restored.head.generation_id, gallery.head.generation_id);
+  assert.deepEqual(restored.restored_from, saved.head);
+  assert.deepEqual(restored.native_inspection, saved.native_inspection);
+  assert.doesNotMatch(JSON.stringify(restored), /ivory|cipher|cryptic|woven|spool|bobbin/u);
+  const restoredImage = publishedImage(path, scope);
+  assert.deepEqual(restoredImage.native, savedImage.native);
+  assert.deepEqual(restoredImage.checkpoint.clocks, savedImage.checkpoint.clocks);
+  assert.deepEqual(profiles(), retained);
+
+  await fixture.close();
+  fixture = await open();
+  const stale = await fixture.call("get_turn_context", { ...ref, expected_head: gallery.head });
+  assert.equal(outcome.parse(stale).status, "STALE_REVISION");
+  assert.doesNotMatch(JSON.stringify(stale), /beacon|cryptic|bobbin/u);
+  const cold = await read();
+  assert.deepEqual(cold.head, restored.head);
+  assert.deepEqual(cold.native_inspection, saved.native_inspection);
+  assert.doesNotMatch(JSON.stringify(cold), /ivory|cipher|cryptic|woven|spool|bobbin/u);
+  assert.deepEqual(publishedImage(path, scope), restoredImage);
+  assert.deepEqual(profiles(), retained);
 });
 
 void test("StoryProfile write rollback preserves the upload response and bounded hot reuse", async (t) => {
@@ -5742,6 +6213,114 @@ void test("#119 Freestyle preserves a stopped request across coordinator replace
   }
 });
 
+void test("A38 exact transcript links remain bound to one same-owner adventure", async (t) => {
+  const story = readFileSync(new URL("../../tests/fixtures/zmachine/two-room/two-room.z5", import.meta.url));
+  const directory = mkdtempSync(join(tmpdir(), "zirp-transcript-session-scope-"));
+  const databasePath = join(directory, "fixture.sqlite");
+  const fixture = await harness(directory, true, undefined, "native-z5", Date.now, true, false, undefined, true);
+  t.after(async () => {
+    await fixture.close();
+    rmSync(directory, { recursive: true, force: true });
+  });
+
+  const request_id = "request:transcript-session-scope";
+  const linkSchema = z.object({ transcript_url: z.url() });
+  async function commitAndLink(text: string) {
+    const { original } = take(await fixture.service.uploadBeta(owner, randomUUID(), "original", story));
+    const { head } = context.parse(await fixture.call("get_turn_context", { version, ...original })).context;
+    const turn = receipt.parse(await fixture.call("play_adventure_turn", {
+      version, target: { ...head, request_id }, action: { kind: "play", input: { kind: "line", text } },
+    })).receipt;
+    assert.equal(turn.status, "COMMITTED");
+    const { transcript_url } = linkSchema.parse(await fixture.call("inspect_session", {
+      version, ...original, query: { kind: "transcript", from_revision: turn.revision, limit: 1, include_opening: false },
+    }));
+    const link = new URL(transcript_url);
+    link.searchParams.set("format", "json");
+    return { original, turn, link };
+  }
+
+  const first = await commitAndLink("look");
+  const second = await commitAndLink("north");
+  assert.notEqual(first.original.session_id, second.original.session_id);
+  assert.equal(first.original.branch_id, second.original.branch_id);
+  assert.equal(first.turn.revision, second.turn.revision);
+  assert.equal(first.turn.request_id, second.turn.request_id);
+  assert.notEqual(first.turn.generation_id, second.turn.generation_id);
+  assert.notDeepEqual(first.turn.native_output, second.turn.native_output);
+  for (const { turn, link } of [first, second]) {
+    assert.equal(link.searchParams.get("request_id"), turn.request_id);
+    assert.equal(link.searchParams.get("generation_id"), turn.generation_id);
+    const response = await fixture.get(link.pathname + link.search);
+    assert.equal(response.status, 200);
+    const transcript = NativeTranscript.parse(await response.json());
+    assert.equal(transcript.entries.length, 1);
+    assert.deepEqual(transcript.entries[0]?.native_output, turn.native_output);
+  }
+
+  const before = fixtureRows(databasePath);
+  const wrongSession = new URL(first.link);
+  wrongSession.searchParams.set("session_id", second.original.session_id);
+  const response = await fixture.get(wrongSession.pathname + wrongSession.search);
+  assert.equal(response.status, 404);
+  assert.deepEqual(await response.json(), { error: "UNAVAILABLE" });
+  assert.deepEqual(fixtureRows(databasePath), before);
+});
+
+void test("A38 approval for one same-owner draft cannot authorize a pending change in another", async (t) => {
+  const story = readFileSync(new URL("../../tests/fixtures/zmachine/two-room/two-room.z5", import.meta.url));
+  const directory = mkdtempSync(join(tmpdir(), "zirp-approval-session-scope-"));
+  const databasePath = join(directory, "fixture.sqlite");
+  const fixture = await harness(directory, true, undefined, "native-z5", Date.now, true, false, undefined, true);
+  t.after(async () => {
+    await fixture.close();
+    rmSync(directory, { recursive: true, force: true });
+  });
+
+  const read = async (ref: { session_id: string; branch_id: string }) =>
+    context.parse(await fixture.call("get_turn_context", { version, ...ref })).context;
+  const name = "Sunlit Courtyard";
+  async function stageDraft() {
+    const { modified } = take(await fixture.service.uploadBeta(owner, randomUUID(), "edit", story));
+    const draft = await read(modified);
+    assert.equal(draft.state, "draft");
+    assert.equal(draft.mode, "EDITOR");
+    const request = {
+      version,
+      target: { ...draft.head, request_id: "request:approval-session-scope" },
+      action: { kind: "presentation.opening", name },
+    };
+    const candidate = prepared.parse(await fixture.call("prepare_turn", request));
+    return { modified, draft, candidate, commit: { ...request, ...candidate } };
+  }
+
+  const first = await stageDraft();
+  const second = await stageDraft();
+  assert.notEqual(first.modified.session_id, second.modified.session_id);
+  assert.notEqual(first.candidate.candidate_id, second.candidate.candidate_id);
+  await fixture.approve(first.candidate);
+
+  const before = fixtureRows(databasePath);
+  const rebound = { ...second.commit, ...first.candidate };
+  assert.equal(outcome.parse(await fixture.call("commit_turn", rebound)).status, "VALIDATION_FAILED");
+  assert.equal(outcome.parse(await fixture.call("commit_turn", second.commit)).status, "NEEDS_APPROVAL");
+  assert.deepEqual(fixtureRows(databasePath), before);
+
+  const firstReceipt = receipt.parse(await fixture.call("commit_turn", first.commit)).receipt;
+  assert.equal(firstReceipt.status, "COMMITTED");
+  assert.equal(firstReceipt.opening_presentation?.name, name);
+  const firstPublished = await read(first.modified);
+  assert.equal(firstPublished.head.expected_revision, first.draft.head.expected_revision + 1);
+  assert.deepEqual(await read(second.modified), second.draft);
+
+  await fixture.approve(second.candidate);
+  const secondReceipt = receipt.parse(await fixture.call("commit_turn", second.commit)).receipt;
+  assert.equal(secondReceipt.status, "COMMITTED");
+  assert.equal(secondReceipt.opening_presentation?.name, name);
+  assert.equal((await read(second.modified)).head.expected_revision, second.draft.head.expected_revision + 1);
+  assert.deepEqual(await read(first.modified), firstPublished);
+});
+
 void test("#120 preserves lineage-aware exact native transcript, authenticated browser view, and generic narration grounding", async () => {
   const story = readFileSync(new URL("../../tests/fixtures/zmachine/two-room/two-room.z5", import.meta.url));
   const directory = mkdtempSync(join(tmpdir(), "zirp-issue-120-"));
@@ -6651,6 +7230,175 @@ void test("#118 MCP contracts advertise typed actions and reject authority or ow
     assert.deepEqual(readStored(modified), storedBefore);
   } finally {
     db.close();
+    await fixture.close();
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+void test("#119 disposable parser diagnostic distinguishes identical prose without publishing a turn", async () => {
+  const story = readFileSync(new URL("../../tests/fixtures/zmachine/parser-diagnostic/parser-diagnostic.z5", import.meta.url));
+  const directory = mkdtempSync(join(tmpdir(), "zirp-parser-diagnostic-"));
+  const fixture = await harness(directory, true, undefined, "native-z5", Date.now, true, false, undefined, true);
+  try {
+    const { original, modified } = take(await fixture.service.uploadBeta(owner, randomUUID(), "original", story));
+    const read = async (reference = modified) => context.parse(await fixture.call("get_turn_context", { version, ...reference })).context;
+    assert.equal((await fixture.post("/beta-version", { ...original, version: "edit" })).status, 303);
+    const edit = { version, target: { ...(await read()).head, request_id: "request:diagnostic-opening" },
+      action: { kind: "presentation.opening", name: "Diagnostic Workshop" } };
+    const draft = prepared.parse(await fixture.call("prepare_turn", edit));
+    await fixture.approve(draft);
+    assert.equal(outcome.parse(await fixture.call("commit_turn", { ...edit, ...draft })).status, "COMMITTED");
+    assert.equal((await fixture.post("/beta-version", { ...modified, version: "modified" })).status, 303);
+    const database = join(directory, "fixture.sqlite");
+    const scope = { owner_id: owner, ...modified };
+    const image = () => publishedImage(database, scope);
+    const play = (head: Context["head"], text: string, request_id: string) => fixture.call("play_adventure_turn", {
+      version, target: { ...head, request_id }, action: { kind: "play", input: { kind: "line", text } },
+    });
+    const opening = (await read()).head;
+    assert.equal(outcome.parse(await play(opening, "look", "request:diagnostic-look")).status, "COMMITTED");
+    const head = (await read()).head;
+    assert.equal((await fixture.post("/beta-play-style", { ...head, style: "freestyle", style_revision: "" })).status, 303);
+    const selection_id = (await read()).adventure?.freestyle?.selection_id;
+    assert.ok(selection_id);
+    const save = await saveCombined(fixture, head, "request:diagnostic-save");
+    const saved = () => {
+      const db = new DatabaseSync(database, { readOnly: true });
+      try { return db.prepare("SELECT * FROM saved_sessions ORDER BY id").all(); } finally { db.close(); }
+    };
+    const transcript = async () => z.object({ transcript: NativeTranscript }).parse(await fixture.call("inspect_session", {
+      version, ...modified, query: { kind: "transcript" },
+    })).transcript;
+    const before = { image: image(), rows: fixtureRows(database), saves: saved(), transcript: await transcript() };
+    assert.ok(before.saves.some(({ id }) => id === save));
+    assert.equal(before.transcript.entries.at(-1)?.input, "look");
+    const source = nativePayload.parse(before.image.native).checkpoint;
+    const simulate = (text: string) => runGeneric(story, { kind: "execute", checkpoint: source, input: { kind: "line", text } });
+    const unknown = simulate("xyzzy"), authored = simulate("unseal");
+    assert.match(genericView(unknown.checkpoint).observation.text, /not a verb/u);
+    assert.equal(genericView(unknown.checkpoint).observation.text, genericView(authored.checkpoint).observation.text);
+
+    const probe = (word: string, expected_head = head, token?: string, selection = selection_id) => fixture.call("probe_freestyle_parser", {
+      version, expected_head, selection_id: selection, word,
+    }, token);
+    for (const [word, result] of [["xyzzy", "parser_rejection"], ["unseal", "authored_refusal"], ["look", "inconclusive"], ["again", "inconclusive"]] as const) {
+      assert.deepEqual(await probe(word), { status: "DIAGNOSTIC", outcome: result });
+      assert.deepEqual(image(), before.image);
+      assert.deepEqual(fixtureRows(database), before.rows);
+      assert.deepEqual(saved(), before.saves);
+      assert.deepEqual(await transcript(), before.transcript);
+    }
+    assert.equal(outcome.parse(await probe("xyzzy", opening)).status, "STALE_REVISION");
+    assert.equal(outcome.parse(await probe("xyzzy", head, undefined, randomUUID())).status, "STALE_REVISION");
+    assert.equal(outcome.parse(await probe("xyzzy", head, "reader")).status, "INSUFFICIENT_SCOPE");
+    assert.equal(outcome.parse(await probe("xyzzy", head, "other")).status, "VALIDATION_FAILED");
+    assert.equal(outcome.parse(await probe("xyzzy", (await read(original)).head)).status, "VALIDATION_FAILED");
+    z.object({ isError: z.literal(true) }).parse(await fixture.rpc("tools/call", {
+      name: "probe_freestyle_parser", arguments: { version, expected_head: head, selection_id, word: "look then north" },
+    }));
+    assert.deepEqual(fixtureRows(database), before.rows);
+    assert.deepEqual(saved(), before.saves);
+    assert.deepEqual(await transcript(), before.transcript);
+  } finally {
+    await fixture.close();
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+void test("#119 separately approved spool thread pin survives revisiting without changing native state", async () => {
+  const story = readFileSync(new URL("../../tests/fixtures/zmachine/visible-aliases/visible-aliases.z5", import.meta.url));
+  const directory = mkdtempSync(join(tmpdir(), "zirp-spool-thread-"));
+  const fixture = await harness(directory, true, undefined, "native-z5", Date.now, true, false, undefined, true);
+  try {
+    const { original, modified } = take(await fixture.service.uploadBeta(owner, randomUUID(), "original", story));
+    const read = async () => context.parse(await fixture.call("get_turn_context", { version, ...modified })).context;
+    const target = async (request_id: string) => ({ ...(await read()).head, request_id });
+    const switchMode = async (value: "edit" | "modified") =>
+      assert.equal((await fixture.post("/beta-version", { ...(value === "edit" ? original : modified), version: value })).status, 303);
+    const prepare = async (request_id: string, action: object) => {
+      const input = { version, target: await target(request_id), action };
+      const draft = prepared.parse(await fixture.call("prepare_turn", input));
+      return { draft, commit: () => fixture.call("commit_turn", { ...input, ...draft }) };
+    };
+    const play = async (request_id: string, text: string) => receipt.parse(await fixture.call("play_adventure_turn", {
+      version, target: await target(request_id), action: { kind: "play", input: { kind: "line", text } },
+    })).receipt;
+    const image = () => publishedImage(join(directory, "fixture.sqlite"), { owner_id: owner, ...modified });
+    const change = { kind: "remix.interact", verb: "feature", feature: "zirp-pin-spool-thread" };
+    const field = "feature:zirp-pin-spool-thread";
+    const ready = "Use the copper lamp to weigh down the loose end of the spool’s thread.";
+    const pinned = "The copper lamp weighs down the loose end of the spool’s thread.";
+    const getFact = (ctx: Context) => ctx.generic_remix?.room_facts.find(fact => fact.field === field)?.value;
+    await switchMode("edit");
+    const opening = await prepare("request:thread-opening", { kind: "presentation.opening", name: "Glass Atrium Test" });
+    await fixture.approve(opening.draft);
+    assert.equal(outcome.parse(await opening.commit()).status, "COMMITTED");
+    await switchMode("modified");
+    assert.match((await play("request:thread-get-lamp", "take copper lamp")).native_output[0]!, /Taken\./u);
+    assert.match((await play("request:thread-enter-gallery", "east")).native_output[0]!, /Weaving Gallery/u);
+    assert.match((await play("request:thread-drop-lamp", "drop copper lamp")).native_output[0]!, /Dropped\./u);
+    const enabled = await read();
+    assert.equal((await fixture.post("/beta-play-style", { ...enabled.head, style: "freestyle", style_revision: "" })).status, 303);
+    const selection_id = (await read()).adventure?.freestyle?.selection_id;
+    assert.ok(selection_id);
+    const freestyle = async (request_id: string) => ({
+      version, selection_id, target: await target(request_id), step: { kind: "standalone", action: change },
+    });
+    const before = image();
+    assert.equal(outcome.parse(await fixture.call("play_freestyle_step", await freestyle("request:thread-unapproved"))).status, "CAPABILITY_MISSING");
+    assert.deepEqual(image(), before);
+    await switchMode("edit");
+    const approval = await prepare("request:thread-authorize", {
+      kind: "remix.fact", op: "set", subject: "room", field, value: ready, visibility: "player",
+    });
+    assert.equal(outcome.parse(await approval.commit()).status, "NEEDS_APPROVAL");
+    assert.deepEqual(image(), before);
+    await fixture.approve(approval.draft);
+    assert.equal(outcome.parse(await approval.commit()).status, "COMMITTED");
+    await switchMode("modified");
+    const available = await read();
+    assert.equal(getFact(available), ready);
+    assert.deepEqual(available.generic_remix?.scene_features, [{ id: change.feature, description: ready }]);
+    assert.equal(outcome.parse(await fixture.call("play_adventure_turn", {
+      version, target: await target("request:thread-standard-denied"), action: change,
+    })).status, "CAPABILITY_MISSING");
+    const beforePin = image();
+    const pin = await freestyle("request:thread-pin");
+    const applied = await fixture.call("play_freestyle_step", pin);
+    assert.equal(outcome.parse(applied).status, "COMMITTED", JSON.stringify(applied));
+    const committed = receipt.parse(applied).receipt;
+    assert.equal(committed.in_fiction_result, "success");
+    assert.equal(committed.time_cost, 1);
+    assert.deepEqual(committed.native_output, []);
+    const pinTranscript = z.object({ transcript: NativeTranscript }).parse(await fixture.call("inspect_session", {
+      version, ...modified, query: { kind: "transcript", from_revision: committed.revision, limit: 1, include_opening: false },
+    })).transcript.entries[0];
+    assert.ok(pinTranscript);
+    assert.equal(pinTranscript.input, null);
+    assert.deepEqual(pinTranscript.native_output, []);
+    assert.equal(pinTranscript.remix_events.length, 1);
+    assert.equal(getFact(await read()), pinned);
+    assert.deepEqual(image().native, beforePin.native);
+    assert.equal(image().checkpoint.clocks.native, beforePin.checkpoint.clocks.native);
+    assert.equal(image().checkpoint.clocks.overlay, beforePin.checkpoint.clocks.overlay + 1);
+    assert.deepEqual(await fixture.call("play_freestyle_step", pin), applied);
+    const saved = await saveCombined(fixture, (await read()).head, "request:thread-save");
+
+    assert.match((await play("request:thread-leave", "west")).native_output[0]!, /Glass Atrium/u);
+    assert.equal(getFact(await read()), undefined);
+    const outside = image();
+    assert.equal(outcome.parse(await fixture.call("play_freestyle_step", await freestyle("request:thread-outside"))).status, "CAPABILITY_MISSING");
+    assert.deepEqual(image(), outside);
+    assert.match((await play("request:thread-return", "east")).native_output[0]!, /copper lamp and a woven spool/u);
+    assert.equal(getFact(await read()), pinned);
+    assert.match((await play("request:thread-release-lamp", "take copper lamp")).native_output[0]!, /Taken\./u);
+    assert.equal(getFact(await read()), undefined);
+    assert.match((await play("request:thread-return-lamp", "drop copper lamp")).native_output[0]!, /Dropped\./u);
+    assert.equal(getFact(await read()), ready);
+    const load = await fixture.post("/beta-load", { ...await target("request:thread-restore"), save_id: saved });
+    assert.equal(load.status, 303, await load.text());
+    assert.equal(getFact(await read()), pinned);
+  } finally {
     await fixture.close();
     rmSync(directory, { recursive: true, force: true });
   }

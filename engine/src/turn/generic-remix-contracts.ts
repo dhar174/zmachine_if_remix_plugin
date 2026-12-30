@@ -557,6 +557,7 @@ export const GenericRemixEvent = z.discriminatedUnion("kind", [
   z.strictObject({
     kind: z.literal("remix.interact"),
     verb: GenericInteractVerb,
+    feature: shortLabel.optional(),
     anchor_id: GenericAnchorId,
     target_id: RemixEntityId.optional(),
     with_target_id: RemixEntityId.optional(),
@@ -637,6 +638,7 @@ export type GenericPlayRemixContext = z.infer<typeof GenericPlayRemixContext>;
 export const GenericRemixContext = z.strictObject({
   ...genericRemixContextBaseFields,
   room_facts: z.array(GenericRemixFact).max(512),
+  scene_features: z.array(z.strictObject({ id: shortLabel, description: bodyText })).max(8).optional(),
   owner_beliefs: z.array(OwnerOnlyBelief).max(64).optional(),
 });
 export type GenericRemixContext = z.infer<typeof GenericRemixContext>;
@@ -648,6 +650,7 @@ export const GenericRemixPlanningSnapshot = z.strictObject({
   eligible: z.boolean(),
   interaction_semantics: GenericInteractionSemantics.optional(),
   interaction_anchor_digest: digest.optional(),
+  spool_thread_ready: z.literal(true).optional(),
   location_scope: z.enum(["native_room", "overlay_room", "checkpoint"]),
   anchor_id: GenericAnchorId,
   persists_on_revisit: z.boolean(),
